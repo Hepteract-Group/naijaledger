@@ -1,0 +1,50 @@
+name: Spec or story proposal
+description: Propose a feature, loader, or change. It gets a spec in `specs/` before any build PR.
+title: "spec: "
+labels: ["story", "needs-spec"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Agree the idea here first. Then write the spec from
+        [`specs/TEMPLATE.md`](https://github.com/Hepteract-Group/naijaledger/blob/main/specs/TEMPLATE.md)
+        and open one spec PR for this issue.
+  - type: textarea
+    id: story
+    attributes:
+      label: User story
+      description: "As a ___, I want to ___, so that ___."
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is wrong or missing today, and why it matters now.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Checks specific enough to write tests from.
+      placeholder: |
+        - [ ] ...
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: In scope and out of scope
+    validations:
+      required: true
+  - type: textarea
+    id: provenance
+    attributes:
+      label: Provenance and public claims
+      description: Where each datum comes from, and whether anything shown publicly needs a human review decision.
+  - type: textarea
+    id: sources
+    attributes:
+      label: Data sources involved
+      description: If this uses a source that is not already in the catalogue, file a data source proposal too.

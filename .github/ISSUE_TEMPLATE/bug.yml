@@ -1,0 +1,51 @@
+name: Bug report
+description: Something in the engine, web app, or CI does not work as documented.
+title: "bug: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Do not post secrets or personal data here. For a security or privacy problem, use the
+        [private report form](https://github.com/Hepteract-Group/naijaledger/security/advisories/new).
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Exact commands or clicks, starting from a clean clone if you can.
+      placeholder: |
+        1. make install
+        2. make docker-up migrate
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - engine (Python)
+        - web (TypeScript/React)
+        - docker / local setup
+        - CI / workflows
+        - docs / specs
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: OS, `uv --version`, `node --version`, `pnpm --version`, and the commit you are on.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or output
+      description: Paste only what is relevant. Remove tokens, keys and personal data first.
+      render: shell

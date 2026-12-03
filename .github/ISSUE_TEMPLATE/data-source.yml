@@ -1,0 +1,78 @@
+name: Data source proposal
+description: Propose a new public-data source or publisher for NaijaLedger to ingest.
+title: "source: "
+labels: ["needs-human", "needs-spec"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A new source needs a licence record in `docs/licences/` and a decision from the maintainer
+        before any ingestion code is written. See
+        [CONTRIBUTING.md](https://github.com/Hepteract-Group/naijaledger/blob/main/CONTRIBUTING.md#rules-for-data-sources).
+        Do not bypass logins, paywalls, TLS checks or a site's terms.
+  - type: input
+    id: publisher
+    attributes:
+      label: Publisher
+      description: The body that publishes the data.
+      placeholder: e.g. Ogun State Bureau of Public Procurement
+    validations:
+      required: true
+  - type: input
+    id: source-url
+    attributes:
+      label: Source URL
+      description: The page or file where the data is published.
+    validations:
+      required: true
+  - type: input
+    id: licence-url
+    attributes:
+      label: Licence URL
+      description: The page that states the licence or terms of use. Write "none found" if there is none.
+    validations:
+      required: true
+  - type: textarea
+    id: licence-wording
+    attributes:
+      label: Exact licence wording
+      description: Copy the sentence or clause exactly as published. Do not paraphrase.
+    validations:
+      required: true
+  - type: dropdown
+    id: access-method
+    attributes:
+      label: Access method
+      options:
+        - Bulk file download (CSV, JSON, XLSX)
+        - Documented public API
+        - HTML pages (no login)
+        - PDF documents
+        - Needs signup or an account
+        - Needs a Freedom of Information request
+        - Other (explain below)
+    validations:
+      required: true
+  - type: textarea
+    id: access-notes
+    attributes:
+      label: Access details
+      description: Format, update frequency, rate limits, robots.txt, and anything that might need permission.
+    validations:
+      required: true
+  - type: textarea
+    id: contents
+    attributes:
+      label: What the data contains
+      description: Which fields, what years, roughly how many records, and whether it holds personal data.
+    validations:
+      required: true
+  - type: checkboxes
+    id: confirmations
+    attributes:
+      label: Confirm
+      options:
+        - label: I read the source's terms and the access method does not break them.
+          required: true
+        - label: I will not start ingestion code until the maintainer signs the licence record.
+          required: true
