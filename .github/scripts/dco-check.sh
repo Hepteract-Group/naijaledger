@@ -2,6 +2,7 @@
 # Fails if any non-merge commit in the PR lacks a "Signed-off-by: Name <email>" trailer whose
 # email matches the commit's author or committer email (the DCO app's rule).
 # Fails closed: an unresolvable range is an error, never a pass.
+# The workflow reads this file from the base commit by path; do not move it without a transition.
 set -euo pipefail
 
 base="${1:?usage: dco-check.sh <base-sha> <head-sha>}"
@@ -24,7 +25,7 @@ while IFS= read -r sha; do
 
   signed=0
   while IFS= read -r line; do
-    [[ "$line" =~ ^.+\ \<([^<>]+)\>$ ]] || continue
+    [[ "$line" =~ ^.+\ \<([^<>]+)\>[[:space:]]*$ ]] || continue
     email="${BASH_REMATCH[1]}"
     if [ "$email" = "$author_email" ] || [ "$email" = "$committer_email" ]; then
       signed=1
