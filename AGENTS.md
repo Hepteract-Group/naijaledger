@@ -102,6 +102,9 @@ You **may** merge your own PR **only if ALL of these hold**:
 Otherwise: open the PR, apply `needs-human`, and **wait**. Always prefer escalation when uncertain —
 the user has asked to be involved specifically in **areas of uncertainty**.
 
+Self-merge never applies to PRs from forks or outside contributors. A maintainer merges those; see
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 Never: `push --force` to `main`, hard-reset shared history, delete branches with unmerged work,
 skip hooks, or bypass CI.
 
