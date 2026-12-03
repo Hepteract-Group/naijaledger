@@ -10,8 +10,8 @@ Use GitHub's private reporting instead:
 2. Describe what you found, how to reproduce it, and what it exposes.
 3. Send it. Only the maintainers can see it.
 
-We will reply as soon as we can. The project is early and maintained part-time, so a reply can take
-a few days. We will tell you when it is fixed, and credit you if you want that.
+Reports are handled on a best-effort basis, with no guaranteed response time, because the project
+is paused. We will tell you when it is fixed, and credit you if you want that.
 
 ## What is in scope
 
@@ -19,7 +19,8 @@ a few days. We will tell you when it is fixed, and credit you if you want that.
 - Leaked secrets, tokens or keys in the repository history or in a published build.
 - Server-side request forgery (SSRF) or path problems in any endpoint that fetches a URL.
 - Ways to publish an unreviewed claim, or to change or delete archived source documents.
-- **Privacy and data-protection concerns.** This includes personal data in the repository, in
+- **Privacy and data-protection concerns.** A separate privacy contact has not been chosen yet,
+  so use the private report above. This includes personal data in the repository, in
   test fixtures, or on a public page that should not be there, and requests from a person to
   correct or remove their own data.
 

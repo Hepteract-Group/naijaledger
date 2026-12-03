@@ -1,7 +1,8 @@
 name: DCO
 
-# Uses `pull_request` (not `pull_request_target`) so fork code never runs with write
-# credentials. In-org PRs are skipped; the self-merge agents commit without sign-off.
+# Plain `pull_request` with a read-only token: fork code never runs with secrets.
+# The check script is read from the base branch, so a fork cannot edit its own gate.
+# In-org PRs are skipped; the project's agents commit without sign-off.
 on:
   pull_request:
 
@@ -13,10 +14,13 @@ jobs:
     name: DCO sign-off
     if: github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
       - name: Check Signed-off-by on every commit
-        run: .github/scripts/dco-check.sh "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
+        run: git show "$BASE_SHA:.github/scripts/dco-check.sh" | bash -s -- "$BASE_SHA" "$HEAD_SHA"

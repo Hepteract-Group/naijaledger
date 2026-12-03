@@ -29,8 +29,8 @@ evasion, anonymity, or targeting individuals. Read the [README](README.md) for t
 
 ## Project status and review times
 
-The project is early, and work is currently paused. Reviews depend on maintainer time, so a PR
-may wait a while. A small PR tied to an agreed issue is the easiest to review quickly.
+The project is early, and work is currently paused. Reviews are best effort, with no guaranteed
+response time. A small PR tied to an agreed issue is the easiest to review.
 
 If you plan something large, open an issue first and say so. That saves you from building
 something we cannot accept.
@@ -41,11 +41,13 @@ Every change starts with an issue. The rules the project's agents follow are in
 [`AGENTS.md`](AGENTS.md). You follow the same flow.
 
 1. **Find or open an issue.** Search [open issues](https://github.com/Hepteract-Group/naijaledger/issues)
-   first. Issues labelled `contributor-welcome` are good places to start. Comment on the issue
-   to say you want it, and wait for a maintainer to agree before you build.
+   first. Issues labelled `good first issue` or `help wanted` are good places to start. Comment
+   on the issue to say you want it, and wait for a maintainer to agree before you build.
 2. **Write a spec.** Anything non-trivial gets a spec in [`specs/`](specs/). Copy
-   [`specs/TEMPLATE.md`](specs/TEMPLATE.md) to `specs/NNNN-short-slug.md`, using the next unused
-   number. Keep it short. The acceptance criteria must be specific enough to write tests from.
+   [`specs/TEMPLATE.md`](specs/TEMPLATE.md) to `specs/draft-<issue>-<slug>.md`, for example
+   `specs/draft-192-lagos-award-register.md`. Do not pick a number. The maintainer assigns the
+   spec number when the spec merges, which avoids two drafts claiming the same one. Keep the spec
+   short. The acceptance criteria must be specific enough to write tests from.
 3. **Open the spec PR.** One spec PR per issue. Wait for the maintainer to approve the spec.
 4. **Open the build PR.** Link the spec it satisfies. If the build shows the spec was wrong,
    update the spec in the same PR.
@@ -109,9 +111,9 @@ That expands to:
 | `/engine` | `ruff check` and `ruff format --check` | `mypy src` | `pytest` |
 | `/web` | `pnpm lint` (ESLint and Prettier) | `pnpm typecheck` | `pnpm --filter @naijaledger/web test` |
 
-Engine tests that need a database skip themselves when `DATABASE_URL` is not set. CI runs them
-against Postgres, so run `make docker-up migrate` before `make test` to see the same result.
-`make format` fixes formatting problems.
+`make test` always sets `DATABASE_URL`, so the engine tests that need a database will fail if the
+containers are not running. Run `make docker-up migrate` first, which is also what CI does against
+Postgres. `make format` fixes formatting problems.
 
 ## Rules for data sources
 
@@ -126,7 +128,8 @@ Data is the part of this project with legal and reputational risk, so these rule
   the FOI and legal workstream, not scraping.
 - **Keep provenance on every row.** Each datum must link to its source document, the page or
   region, and a fetch record. If you cannot say where a number came from, do not load it.
-- **Fixtures hold no personal data.** Trim or redact test files. Never commit real names of
+- **Fixtures say where they came from.** State the source and the licence of every fixture you
+  add. Fixtures hold no personal data: trim or redact test files, and never commit real names of
   private individuals, phone numbers, addresses, or identity numbers.
 - **Never commit secrets.** Use `.env` locally. `.env.example` holds placeholders only.
 
@@ -144,15 +147,18 @@ shows an unreviewed accusation on a public page. See
 - The self-merge rule in [`AGENTS.md`](AGENTS.md) applies only to the project's own agents. It
   never applies to a PR from a fork or from an outside contributor.
 - Keep each PR small and tied to one issue. Fill in the PR template.
-- CODEOWNERS (`.github/CODEOWNERS`) asks the maintainer to review everything, and in particular
-  `specs/`, `docs/architecture/` and `docs/licences/`.
+- CODEOWNERS (`.github/CODEOWNERS`) routes review requests to the maintainer, and in particular
+  for `specs/`, `docs/architecture/` and `docs/licences/`.
 - Changes that touch published claims, security, secrets, deletion of evidence data, or
   destructive migrations always need a human decision.
 
 ## Licensing and sign-off
 
-The code is under the [MIT licence](LICENSE). When you contribute, you agree your contribution
-is licensed the same way.
+The code is under the [MIT licence](LICENSE). When you contribute code, you agree it is licensed
+the same way.
+
+**Data licence: TBD.** The licence for the data NaijaLedger itself publishes has not been decided,
+and MIT does not cover it. Do not assume one.
 
 We use the [Developer Certificate of Origin](https://developercertificate.org/) (DCO), not a
 CLA. You state that you wrote the change, or have the right to submit it, by signing off each
@@ -167,9 +173,9 @@ committer email of the commit. To add it to commits you already made:
 `git rebase --signoff origin/main`, then push with `--force-with-lease` to your own fork branch.
 CI checks this on PRs from forks.
 
-Data has its own licences, which are separate from the code licence. Each source's licence is
-recorded in `docs/licences/`. Your contribution does not change a source's licence, and you
-cannot publish data from a source that has no signed record there.
+Source data has its own licences, separate from the code licence. Each source's licence is
+recorded in `docs/licences/`. Your contribution does not change a source's licence, and data
+from a source with no signed record there must not be published.
 
 ## Reporting a security or privacy problem
 
