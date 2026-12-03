@@ -102,6 +102,9 @@ You **may** merge your own PR **only if ALL of these hold**:
 Otherwise: open the PR, apply `needs-human`, and **wait**. Always prefer escalation when uncertain —
 the user has asked to be involved specifically in **areas of uncertainty**.
 
+Self-merge never applies to PRs from forks or outside contributors. A maintainer merges those; see
+[`CONTRIBUTING.md`](CONTRIBUTING.md).
+
 Never: `push --force` to `main`, hard-reset shared history, delete branches with unmerged work,
 skip hooks, or bypass CI.
 
@@ -170,3 +173,13 @@ Hierarchy is expressed with sub-issues (gh api … addSubIssue) so the board sho
 - Temporary git worktrees for parallel agents must be deleted when the work finishes — no leftover worktrees.
 - When you mention a GitHub issue to the founder, put the title beside the number. `#1423` alone is not enough. Write `#173 NOCOPO Open-Data per-row JSON child fetch + normalize`.
 - When you encounter an issue whose body does not follow `.github/ISSUE_TEMPLATE/story.md`, rewrite that body to the template before you move on. Keep decisions that are already confirmed. If an assumption is still unconfirmed or a question is still open, label `needs-info` and do not mark the issue `ready-for-agent`. Before close, fill **Learnings (closeout)** to Ready; put reusable lessons in `docs/learnings/`.
+- Public UI copy must be user-facing and civic, not private developer notes; prefer info tips / hover for secondary explanations instead of walls of text.
+- Landing and analytics surfaces should tell a civic story (accountability, agency) with heavy intentional motion — not sparse placeholder layouts or generic decorative orbs/circles.
+- Do not use the Nigerian coat of arms in product UI (not permitted).
+- If local work is already sitting on `main`, open a PR for it before branching into a related spike.
+- For gated but lawful data sources that need signup, the founder can provision an AgentMail inbox so the agent can register and extract what it needs.
+
+## Learned Workspace Facts
+
+- Full local runs expect MinIO (object store) and Memgraph as designed dependencies; do not treat them as optional without a replacement plan. Stick with MinIO for now; Garage/WORM fitness is a separate spike.
+- Approved landing hero line: "Public money leaves a trail. We keep the map. Follow it. Ask questions. Keep the record."

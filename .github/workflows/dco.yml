@@ -1,0 +1,37 @@
+name: DCO
+
+# Plain `pull_request` with a read-only token: fork code never runs with secrets.
+# The check script is read from the base branch, so a fork cannot edit its own gate.
+# The job always runs (so it can be a required check) but only checks fork PRs; the
+# project's own agents commit without sign-off.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-latest
+    env:
+      IS_FORK: ${{ github.event.pull_request.head.repo.full_name != github.repository }}
+      BASE_SHA: ${{ github.event.pull_request.base.sha }}
+      HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+    steps:
+      - name: Skip in-org PRs
+        if: env.IS_FORK != 'true'
+        run: echo "Not a fork PR; DCO sign-off is not required."
+
+      - uses: actions/checkout@v4
+        if: env.IS_FORK == 'true'
+        with:
+          fetch-depth: 0
+
+      # Written to a file first: in a pipe, a failed `git show` would feed bash an empty script
+      # and pass (the default step shell has no pipefail).
+      - name: Check Signed-off-by on every commit
+        if: env.IS_FORK == 'true'
+        run: |
+          git show "$BASE_SHA:.github/scripts/dco-check.sh" > "$RUNNER_TEMP/dco-check.sh"
+          bash "$RUNNER_TEMP/dco-check.sh" "$BASE_SHA" "$HEAD_SHA"
