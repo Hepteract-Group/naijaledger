@@ -29,8 +29,8 @@ evasion, anonymity, or targeting individuals. Read the [README](README.md) for t
 
 ## Project status and review times
 
-The project is early, and work is currently paused. Reviews are best effort, with no guaranteed
-response time. A small PR tied to an agreed issue is the easiest to review.
+The project is active and still early. Reviews are best effort, with no guaranteed response
+time. A small PR tied to an agreed issue is the easiest to review.
 
 If you plan something large, open an issue first and say so. That saves you from building
 something we cannot accept.

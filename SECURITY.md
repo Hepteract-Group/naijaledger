@@ -10,8 +10,7 @@ Use GitHub's private reporting instead:
 2. Describe what you found, how to reproduce it, and what it exposes.
 3. Send it. Only the maintainers can see it.
 
-Reports are handled on a best-effort basis, with no guaranteed response time, because the project
-is paused. We will tell you when it is fixed, and credit you if you want that.
+Reports are handled on a best-effort basis, with no guaranteed response time. We will tell you when it is fixed, and credit you if you want that.
 
 ## What is in scope
 
