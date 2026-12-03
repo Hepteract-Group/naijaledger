@@ -36,7 +36,7 @@ This Code of Conduct applies within all community spaces, and also applies when 
 
 ## Enforcement
 
-Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement by opening a private report at [github.com/Hepteract-Group/naijaledger/security/advisories/new](https://github.com/Hepteract-Group/naijaledger/security/advisories/new) (start the title with "Conduct report"). Only the maintainers can see it. All complaints will be reviewed and investigated promptly and fairly.
+Instances of abusive, harassing, or otherwise unacceptable behavior may be reported to the community leaders responsible for enforcement by email to [waleopakunle@hepteractgroup.com](mailto:waleopakunle@hepteractgroup.com). All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the reporter of any incident.
 
