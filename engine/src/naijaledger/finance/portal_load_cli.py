@@ -26,6 +26,9 @@ from naijaledger.sources.service import list_sources
 
 logger = logging.getLogger("naijaledger.finance.portal_load")
 
+# Single source of truth for HTML portal leaves. Adding a key here (plus adapter
+# + URL constant) auto-includes the portal in ``naijaledger-demo-load`` startup.
+PORTAL_SOURCES: tuple[str, ...] = ("ekiti", "anambra", "osun")
 PortalSource = Literal["ekiti", "anambra", "osun"]
 
 _PORTAL_URLS: dict[PortalSource, str] = {
@@ -33,6 +36,9 @@ _PORTAL_URLS: dict[PortalSource, str] = {
     "anambra": ANAMBRA_URL,
     "osun": OSUN_URL,
 }
+
+# Keep Literal choices and PORTAL_SOURCES aligned (tests assert this).
+assert set(PORTAL_SOURCES) == set(_PORTAL_URLS)
 
 
 def _latest_html_document(connection: Connection, source_id: UUID) -> Document | None:

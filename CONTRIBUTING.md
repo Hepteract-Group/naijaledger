@@ -76,12 +76,12 @@ git clone https://github.com/Hepteract-Group/naijaledger.git
 cd naijaledger
 cp .env.example .env          # local overrides; never commit .env
 make install                  # uv sync in /engine, pnpm install at the root
-make local-up                 # docker-up + bootstrap (includes multi-state demo-load)
+make local-up                 # docker-up + bootstrap (includes all-sources demo-load)
 # Or: make docker-up && make bootstrap
 # Empty-stack escape hatch: SKIP_DEMO_LOAD=1 make bootstrap
 ```
 
-`bootstrap` / `local-up` load capped **Ekiti + Anambra + Osun** portal rows into the local DB (idempotent; ≠ national coverage), then rebuild the graph. Re-run with `make demo-load` anytime.
+`bootstrap` / `local-up` run the startup registry (`demo_load_registry.py`): every ready HTML portal, then CLIs `naijaledger-ocp-load` / `naijaledger-govspend-load` when ready — uncapped by default, sequential, importing shared `loader_pacing` (#290) — then rebuild the graph. Re-run with `make demo-load`; inspect with `make demo-load-list`. Optional smoke caps: `MAX_ROWS` / `MAX_RELEASES` / `MAX_PAGES`. New sources opt in via the registry, not a Makefile state list.
 
 Then run the two apps in separate terminals:
 

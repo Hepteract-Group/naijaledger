@@ -44,8 +44,11 @@ Prerequisites: [uv](https://docs.astral.sh/uv/), [pnpm](https://pnpm.io/), Make.
 
 ```bash
 make install          # uv sync + pnpm install
-make local-up         # docker-up + bootstrap (migrate/seed/archive + multi-state demo-load)
+make local-up         # docker-up + bootstrap (migrate/seed/archive + all-sources demo-load)
 # Equivalent pieces: make docker-up && make bootstrap
+# Escape hatch: SKIP_DEMO_LOAD=1 make bootstrap
+make demo-load        # re-run registry load (alias: bootstrap-demo)
+make demo-load-list   # readiness table, no fetch
 make dev-engine       # API on http://localhost:8000/health
 make dev-web          # UI on http://localhost:5173 (or next free port)
 make lint typecheck test
@@ -53,18 +56,16 @@ make lint typecheck test
 
 ### Demo data (Explore / Map / Graph non-empty)
 
-**Local startup triggers the load.** `make bootstrap` (and `make local-up`) runs `demo-load` after migrate/seed/archive so Explore is not empty and not Ekiti-only. Escape hatch for empty-stack work: `SKIP_DEMO_LOAD=1 make bootstrap`.
+**Local startup triggers the load.** `make bootstrap` (and `make local-up`) runs `demo-load` after migrate/seed/archive. Escape hatch: `SKIP_DEMO_LOAD=1 make bootstrap`.
 
-`make demo-load` (alias `bootstrap-demo`) is idempotent and safe to re-run: **full uncapped** portal loads for **Ekiti + Anambra + Osun**, then graph-rebuild. Partial portal failure warns and continues if at least one source loads. Optional smoke: `MAX_ROWS=N make demo-load`.
+`make demo-load` runs the **startup registry** (`demo_load_registry.py` / `naijaledger-demo-load`): every ready HTML portal leaf, then OCP + GovSpend CLIs when installed, then graph-rebuild. Product default is **uncapped**. Optional smoke overrides only: `MAX_ROWS` / `MAX_RELEASES` / `MAX_PAGES`. Shared HTTP pacing/backoff is `loader_pacing.py` + `LOADER_*` (landed via #290); this PR imports it — it does not fork pacing.
 
-**Defaults are full loads, not sample caps.** Pacing (delay / backoff / concurrency) is separate — see `engine/src/naijaledger/finance/loader_pacing.py` and `LOADER_*` env vars. Pacing ≠ capping rows.
-
-**HTML portals ≠ national coverage.** Lagos (#192) and Jigawa (#193) still need loaders. Add OCP / GovSpend with the targets below.
+**Not national coverage.** Lagos (#192) and Jigawa (#193) still need loaders. New sources opt in via the registry / `PORTAL_SOURCES`, not a Makefile state list.
 
 ```bash
 make local-up                         # founder / local-run one-command data plane + load
-make demo-load                        # re-run load only (idempotent, uncapped)
-# Per-source pieces (still available):
+make demo-load                        # re-run registry load (idempotent)
+make demo-load-list                   # readiness table, no fetch
 make portal-load-ekiti
 make portal-load-anambra              # Anambra awarded-contracts HTML (identity=legacy; #189/#246)
 make portal-load-osun                 # Osun awarded-contracts HTML (identity=ocp; converges with OCP archive)
@@ -77,7 +78,7 @@ make graph-rebuild
 # MAX_PAGES=2 make govspend-load
 ```
 
-Bare `make docker-up` / `dev-web` / `dev-engine` do not fetch portal data by themselves — the load runs when you `bootstrap` / `local-up` (or call `demo-load`). The target refuses non-local `DATABASE_URL` hosts unless you set `DEMO_LOAD_ALLOW_REMOTE=1`.
+Bare `make docker-up` / `dev-web` / `dev-engine` do not fetch by themselves — the load runs on `bootstrap` / `local-up` (or `demo-load`). The target refuses non-local `DATABASE_URL` hosts unless you set `DEMO_LOAD_ALLOW_REMOTE=1`.
 
 Anambra live load (`make portal-load-anambra`) tries the DataTables API
 (`POST /api/api-request.php`, `AwardContract.fetchAwardedContracts`), then falls back to
