@@ -333,6 +333,19 @@ describe("App routes", () => {
         if (url.includes("/v1/awards")) {
           return { ok: false, status: 404 };
         }
+        if (url.includes(`/v1/tenders/${tender.id}/provenance`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              subject_type: "tender",
+              subject_id: tender.id,
+              edge_count: 0,
+              status: "missing",
+              documents: [],
+              edges: [],
+            }),
+          };
+        }
         if (url.includes("/v1/tenders")) {
           return {
             ok: true,
@@ -359,6 +372,7 @@ describe("App routes", () => {
     // Awards/contract/status APIs absent → unavailable, not a false empty-archive claim.
     expect(within(detail).getAllByText("Not available yet").length).toBeGreaterThanOrEqual(3);
     expect(within(detail).getByText("Not in this archive yet")).toBeTruthy();
+    expect(await within(detail).findByText("Provenance missing")).toBeTruthy();
   });
 
   it("lists sources and drills into detail", async () => {

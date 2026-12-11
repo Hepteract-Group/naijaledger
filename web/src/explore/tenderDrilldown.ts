@@ -1,5 +1,6 @@
 import { fetchAwards, type PublicAward } from "../api/awards";
 import { fetchParty } from "../api/parties";
+import { fetchSubjectProvenance, type PublicProvenance } from "../api/provenance";
 import {
   fetchTenderJourney,
   type PublicJourneyAward,
@@ -30,6 +31,9 @@ export type TenderDrilldownView = {
   statusLabel: string;
   /** Bidding window when known; empty archive label otherwise (not contract period). */
   biddingWindowLabel: string;
+  /** Live edges from journey or `/provenance`; null when API unavailable. */
+  provenance: PublicProvenance | null;
+  provenanceApiReady: boolean;
 };
 
 function dateOnly(value: string | null | undefined): string | null {
@@ -173,6 +177,8 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
         journey.tender.bidding_opens_at ?? tender.bidding_opens_at,
         journey.tender.bidding_closes_at ?? tender.bidding_closes_at,
       ),
+      provenance: journey.provenance,
+      provenanceApiReady: true,
     };
   } catch {
     /* journey missing or failed — fall through */
@@ -197,6 +203,15 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
     awardsApiReady = false;
   }
 
+  let provenance: PublicProvenance | null = null;
+  let provenanceApiReady = false;
+  try {
+    provenance = await fetchSubjectProvenance("tender", tender.id);
+    provenanceApiReady = true;
+  } catch {
+    provenanceApiReady = false;
+  }
+
   return {
     agencyName,
     ocid: tender.ocid,
@@ -206,5 +221,7 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
     contractLabel: UNAVAILABLE_LABEL,
     statusLabel: UNAVAILABLE_LABEL,
     biddingWindowLabel,
+    provenance,
+    provenanceApiReady,
   };
 }

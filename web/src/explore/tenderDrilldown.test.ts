@@ -151,7 +151,31 @@ describe("resolveTenderDrilldown", () => {
               ],
               contracts: [],
               payments: [],
-              provenance: { edge_count: 0, documents: [] },
+              provenance: {
+                edge_count: 1,
+                status: "present",
+                documents: [
+                  {
+                    id: "doc-1",
+                    sha256: "abcdef0123456789",
+                    format: "html",
+                    source_id: "src-1",
+                    source_name: "Ekiti OCDS Portal",
+                    title: "Portal HTML",
+                    archive_available: true,
+                  },
+                ],
+                edges: [
+                  {
+                    id: "edge-1",
+                    document_id: "doc-1",
+                    extraction_id: "ext-1",
+                    method: "json",
+                    derivation: "extracted",
+                    confidence: 1,
+                  },
+                ],
+              },
             }),
           };
         }
@@ -167,6 +191,9 @@ describe("resolveTenderDrilldown", () => {
     expect(view.awards[0]?.awardedAtLabel).toBe("2024-06-15");
     expect(view.contractLabel).toBe(EMPTY_ARCHIVE_LABEL);
     expect(view.statusLabel).toBe(EMPTY_ARCHIVE_LABEL);
+    expect(view.provenanceApiReady).toBe(true);
+    expect(view.provenance?.status).toBe("present");
+    expect(view.provenance?.documents[0]?.source_name).toBe("Ekiti OCDS Portal");
   });
 
   it("falls back to party GET + awards list when journey is missing", async () => {
@@ -239,6 +266,19 @@ describe("resolveTenderDrilldown", () => {
             }),
           };
         }
+        if (url.includes(`/v1/tenders/${tender.id}/provenance`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              subject_type: "tender",
+              subject_id: tender.id,
+              edge_count: 0,
+              status: "missing",
+              documents: [],
+              edges: [],
+            }),
+          };
+        }
         return { ok: false, status: 500 };
       }),
     );
@@ -257,6 +297,8 @@ describe("resolveTenderDrilldown", () => {
     ]);
     expect(view.contractLabel).toBe(UNAVAILABLE_LABEL);
     expect(view.statusLabel).toBe(UNAVAILABLE_LABEL);
+    expect(view.provenanceApiReady).toBe(true);
+    expect(view.provenance?.status).toBe("missing");
   });
 
   it("ships name + OCID when awards APIs are absent without claiming empty archive", async () => {
@@ -264,7 +306,7 @@ describe("resolveTenderDrilldown", () => {
       "fetch",
       vi.fn(async (input: RequestInfo) => {
         const url = String(input);
-        if (url.includes("/journey") || url.includes("/v1/awards")) {
+        if (url.includes("/journey") || url.includes("/v1/awards") || url.includes("/provenance")) {
           return { ok: false, status: 404 };
         }
         if (url.includes(`/v1/parties/${tender.agency_id}`)) {
@@ -293,6 +335,8 @@ describe("resolveTenderDrilldown", () => {
     expect(view.statusLabel).toBe(UNAVAILABLE_LABEL);
     expect(view.contractLabel).toBe(UNAVAILABLE_LABEL);
     expect(view.biddingWindowLabel).toBe(EMPTY_ARCHIVE_LABEL);
+    expect(view.provenanceApiReady).toBe(false);
+    expect(view.provenance).toBeNull();
   });
 
   it("uses empty-archive copy when awards API returns zero rows", async () => {
@@ -321,6 +365,19 @@ describe("resolveTenderDrilldown", () => {
           return {
             ok: true,
             json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }),
+          };
+        }
+        if (url.includes("/provenance")) {
+          return {
+            ok: true,
+            json: async () => ({
+              subject_type: "tender",
+              subject_id: tender.id,
+              edge_count: 0,
+              status: "missing",
+              documents: [],
+              edges: [],
+            }),
           };
         }
         return { ok: false, status: 500 };

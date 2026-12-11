@@ -2,11 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { demoFallbackReason } from "../api/failureMessage";
 import { fetchGraphSubgraph, toGraphDocument } from "../api/graph";
+import type { ProvenanceSubjectKind } from "../api/provenance";
 import { CitedSource } from "../components/CitedSource";
 import { DataModeBanner } from "../components/DataModeBanner";
 import { FacetBar } from "../components/FacetBar";
 import { GraphCanvas } from "../components/GraphCanvas";
 import { InfoTip } from "../components/InfoTip";
+import { ProvenanceStrip } from "../components/ProvenanceStrip";
+import { SubjectProvenanceStrip } from "../components/SubjectProvenanceStrip";
 import { geoYearFacetPatch, parseGeoYearFacets } from "../explore/facets";
 import { getDemoGraph } from "../graph/fixtures";
 import {
@@ -33,6 +36,21 @@ const KIND_BLURB: Record<GraphNodeKind, string> = {
   award: "Award decision linked to a supplier",
   contract: "Signed contract record",
 };
+
+function provenanceKindForNode(kind: GraphNodeKind): ProvenanceSubjectKind | null {
+  switch (kind) {
+    case "party":
+    case "tender":
+    case "award":
+      return kind;
+    case "contract":
+      return null;
+    default: {
+      const _exhaustive: never = kind;
+      return _exhaustive;
+    }
+  }
+}
 
 type LoadState =
   | { kind: "loading" }
@@ -352,6 +370,14 @@ export function GraphPage() {
                 ) : (
                   <p className="graph-side__hint">No neighbours in this view yet.</p>
                 )}
+                {(() => {
+                  const provKind = provenanceKindForNode(selected.kind);
+                  if (!provKind || showingSample) {
+                    // Sample nodes and contract seeds: never invent citations.
+                    return <ProvenanceStrip provenance={null} />;
+                  }
+                  return <SubjectProvenanceStrip kind={provKind} subjectId={selected.id} />;
+                })()}
                 {!showingSample ? (
                   <Link className="btn btn--primary" to={exploreHref}>
                     Open in Explore
