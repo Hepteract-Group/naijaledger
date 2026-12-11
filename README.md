@@ -65,13 +65,16 @@ make demo-load                        # opt-in after docker-up / bootstrap
 # Equivalent pieces (still available):
 # make portal-load-ekiti MAX_ROWS=100
 # make graph-rebuild
-make portal-load-anambra MAX_ROWS=100   # Anambra awarded_contracts HTML (spec 0043 / #189)
+make portal-load-anambra MAX_ROWS=100 # Anambra awarded-contracts HTML (identity=legacy; #189)
+make portal-load-osun MAX_ROWS=100    # Osun awarded-contracts HTML (identity=ocp; converges with OCP archive)
 # optional denser load (skips states without an open licence record):
 # make ocp-load MAX_RELEASES=20
 # make graph-rebuild
 ```
 
 `make docker-up` / `dev-web` / `dev-engine` never fetch portal data. Use `demo-load` (or `DEMO_LOAD=1 make bootstrap`) when you want a demo-ready DB/graph. The target refuses non-local `DATABASE_URL` hosts unless you set `DEMO_LOAD_ALLOW_REMOTE=1`.
+
+Anambra’s live `awarded_contracts.php` fills its table via DataTables AJAX; static scrapling archives the shell. Prefer `--html-path` with a saved populated table (or follow-up #246) for live rows. Fixture tests cover the mapper without network.
 
 Acceptance curls (with engine up):
 
@@ -81,9 +84,7 @@ curl -s 'http://localhost:8000/v1/map/states'               # ≥1 state with te
 curl -s 'http://localhost:8000/v1/graph/subgraph?limit=10'  # available=true, nodes non-empty
 ```
 
-Re-running `demo-load` / `portal-load-ekiti` / `portal-load-anambra` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
-
-Note: Anambra’s live `awarded_contracts.php` page fills its table via DataTables AJAX; static scrapling archives the shell. Prefer `--html-path` with a saved table (or a follow-up dynamic fetch) when you need live rows. Fixture tests cover the mapper without network.
+Re-running `demo-load` / `portal-load-ekiti` / `portal-load-anambra` / `portal-load-osun` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
 
 Copy `.env.example` to `.env` for local overrides. OpenAPI → TS types: `make generate-api` (engine must be running).
 

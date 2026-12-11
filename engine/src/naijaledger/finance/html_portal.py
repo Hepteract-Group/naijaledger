@@ -1,9 +1,4 @@
-"""Parse state OCDS portal HTML award tables into release packages.
-
-Ekiti uses a fixed column layout (sampled 2026-07-11). Anambra uses a
-header-name map (probed 2026-12-11 on awarded_contracts.php) so layout drift
-is caught by missing headers rather than silent column shifts.
-"""
+"""Parse state OCDS portal HTML award tables into release packages."""
 
 from __future__ import annotations
 
@@ -19,6 +14,7 @@ _NAIRA_AMOUNT = re.compile(
     re.IGNORECASE,
 )
 _OCID = re.compile(r"^ocds-[a-z0-9]+-.+", re.IGNORECASE)
+_YEAR_IN_TEXT = re.compile(r"\b((?:19|20)\d{2})\b")
 
 # Ekiti Procurements table column layout (sampled 2026-07-11).
 _COL_TITLE = 1
@@ -32,10 +28,8 @@ _COL_LOCATION = 14
 _EKITI_STATE_CODE = "EK"
 _ANAMBRA_STATE_CODE = "AN"
 
-# Anambra awarded_contracts.php headers (probed 2026-12-11). Keys are logical
-# fields; values are accepted header labels (case-insensitive, whitespace-folded).
-# Index map when headers match exactly (SNO=0 … Award Date=9) is derived at parse
-# time — do not hard-code Ekiti indices for Anambra.
+# Anambra awarded_contracts.php headers (probed 2026-12-11). Index map is derived
+# at parse time — do not hard-code Ekiti indices for Anambra.
 _ANAMBRA_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "ocid": ("ocid id", "ocid"),
     "entity": ("procuring entity", "ministry", "entity"),
@@ -47,10 +41,29 @@ _ANAMBRA_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
 }
 _ANAMBRA_REQUIRED_FIELDS = ("ocid", "title", "entity", "contractor", "amount")
 
+# Osun awarded_contracts.php header labels (versioned map; fixture 2026-12-11).
+# Seed leaf: https://egp.osunstate.gov.ng/awarded_contracts.php
+# award_publication.php is a separate page with broken markup, not an alias.
+_OSUN_METHOD_VERSION = "osun-html-awarded-contracts-1"
+_OSUN_STATE_CODE = "OS"
+_OSUN_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
+    "ocid": ("ocid id", "ocid", "contract ref no.", "contract ref no"),
+    "title": ("project title", "contract description", "project name"),
+    "entity": ("procuring entity",),
+    "contractor": (
+        "contractor/supplier",
+        "contractor’s name",
+        "contractor's name",
+        "successful bidder",
+        "contractor",
+    ),
+    "amount": ("contract amount", "contract price", "project cost"),
+    "award_date": ("award date", "date of award"),
+    "year": ("budget year", "year"),
+}
+
 
 class _TableExtractor(HTMLParser):
-    """Minimal HTML table extractor (td + th) without pulling in BeautifulSoup."""
-
     def __init__(self) -> None:
         super().__init__()
         self._in_cell = False
@@ -62,13 +75,13 @@ class _TableExtractor(HTMLParser):
         lowered = tag.lower()
         if lowered == "tr":
             self._row = []
-        elif lowered in ("td", "th"):
+        elif lowered in {"td", "th"}:
             self._in_cell = True
             self._cell = ""
 
     def handle_endtag(self, tag: str) -> None:
         lowered = tag.lower()
-        if lowered in ("td", "th") and self._in_cell:
+        if lowered in {"td", "th"} and self._in_cell:
             self._in_cell = False
             self._row.append(re.sub(r"\s+", " ", self._cell).strip())
         elif lowered == "tr" and self._row:
@@ -95,14 +108,16 @@ def parse_portal_date(raw: str) -> str | None:
     text = raw.strip()
     if not text:
         return None
-    # Drop trailing time when present (e.g. "29-06-2026 13:29:29").
-    if "T" in text:
-        text = text.split("T", 1)[0].strip()
-    elif re.match(r"^\d{1,2}-\d{1,2}-\d{4}\s+\d", text):
+    # Drop trailing time when present (e.g. Anambra "29-06-2026 13:29:29").
+    if re.match(r"^\d{1,2}-\d{1,2}-\d{4}\s+\d", text):
         text = text.split(None, 1)[0]
+    # Drop fractional seconds / timezone suffixes for strptime variants below.
     for fmt in (
         "%A, %B %d, %Y",
         "%B %d, %Y",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
         "%Y-%m-%d",
         "%d-%m-%Y",
         "%d/%m/%Y",
@@ -126,28 +141,9 @@ def extract_table_rows(html: bytes) -> list[list[str]]:
 
 def _looks_like_header_row(row: list[str]) -> bool:
     joined = " ".join(cell.lower() for cell in row)
-    return "ocid" in joined and "project" in joined
-
-
-def _normalize_header_label(raw: str) -> str:
-    return re.sub(r"\s+", " ", raw.strip().lower())
-
-
-def resolve_anambra_column_map(header_row: list[str]) -> dict[str, int] | None:
-    """Map Anambra logical fields → column indices from a header row.
-
-    Returns None when required headers are missing (layout drift).
-    """
-    labels = [_normalize_header_label(cell) for cell in header_row]
-    resolved: dict[str, int] = {}
-    for field, aliases in _ANAMBRA_HEADER_ALIASES.items():
-        for index, label in enumerate(labels):
-            if label in aliases:
-                resolved[field] = index
-                break
-    if any(field not in resolved for field in _ANAMBRA_REQUIRED_FIELDS):
-        return None
-    return resolved
+    return ("ocid" in joined and "project" in joined) or (
+        "ocid id" in joined and "procuring" in joined
+    )
 
 
 def _party_id(prefix: str, name: str) -> str:
@@ -155,26 +151,71 @@ def _party_id(prefix: str, name: str) -> str:
     return f"{prefix}-{slug}"
 
 
-def _cells_to_ocds_release(
+def _normalize_header(cell: str) -> str:
+    return re.sub(r"\s+", " ", cell.strip().lower())
+
+
+def _header_column_map(
+    header_row: list[str],
+    aliases: dict[str, tuple[str, ...]],
     *,
-    ocid: str,
-    title: str,
-    entity: str,
-    contractor: str,
-    cost_raw: str,
-    award_raw: str,
-    year_raw: str,
-    location_raw: str,
-    state_code: str,
-    portal: str,
-    source_columns: int,
-) -> dict[str, Any] | None:
+    required: tuple[str, ...] = ("ocid",),
+) -> dict[str, int] | None:
+    """Map logical fields → column indices from a portal header row."""
+    normalized = [_normalize_header(cell) for cell in header_row]
+    found: dict[str, int] = {}
+    for field, field_aliases in aliases.items():
+        for index, label in enumerate(normalized):
+            if label in field_aliases:
+                found[field] = index
+                break
+    if any(field not in found for field in required):
+        return None
+    return found
+
+
+def resolve_anambra_column_map(header_row: list[str]) -> dict[str, int] | None:
+    """Anambra map — all required award columns must be present (layout drift → None)."""
+    return _header_column_map(
+        header_row,
+        _ANAMBRA_HEADER_ALIASES,
+        required=_ANAMBRA_REQUIRED_FIELDS,
+    )
+
+
+def _cell(row: list[str], index: int | None) -> str:
+    if index is None or index >= len(row):
+        return ""
+    return row[index].strip()
+
+
+def _year_from_text(raw: str) -> int | None:
+    fiscal = parse_fiscal_year(raw)
+    if fiscal is not None:
+        return fiscal
+    match = _YEAR_IN_TEXT.search(raw.strip())
+    if match is None:
+        return None
+    return int(match.group(1))
+
+
+def row_to_ocds_release(row: list[str]) -> dict[str, Any] | None:
+    if len(row) <= _COL_OCID:
+        return None
+    ocid = row[_COL_OCID].strip()
     if not _OCID.match(ocid):
         return None
+    title = row[_COL_TITLE].strip() if len(row) > _COL_TITLE else ""
+    entity = row[_COL_ENTITY].strip() if len(row) > _COL_ENTITY else ""
+    contractor = row[_COL_CONTRACTOR].strip() if len(row) > _COL_CONTRACTOR else ""
+    cost_raw = row[_COL_COST].strip() if len(row) > _COL_COST else ""
+    award_raw = row[_COL_AWARD_DATE].strip() if len(row) > _COL_AWARD_DATE else ""
+    year_raw = row[_COL_YEAR].strip() if len(row) > _COL_YEAR else ""
+    location_raw = row[_COL_LOCATION].strip() if len(row) > _COL_LOCATION else ""
     amount = parse_naira_amount(cost_raw)
     award_date = parse_portal_date(award_raw)
     fiscal_year = parse_fiscal_year(year_raw)
-    lga = normalize_lga(location_raw) if location_raw else None
+    lga = normalize_lga(location_raw)
 
     buyer_id = _party_id("buyer", entity or "unknown-agency")
     supplier_id = _party_id("supplier", contractor or "unknown-supplier")
@@ -189,7 +230,7 @@ def _cells_to_ocds_release(
         "title": title or ocid,
         "procuringEntity": {"id": buyer_id, "name": entity} if entity else None,
         # NaijaLedger extension fields (read by ocds._normalize_tender).
-        "nlStateCode": state_code,
+        "nlStateCode": _EKITI_STATE_CODE,
         "nlLga": lga,
         "nlFiscalYear": fiscal_year,
     }
@@ -213,75 +254,11 @@ def _cells_to_ocds_release(
         "parties": parties,
         "tender": {k: v for k, v in tender.items() if v is not None},
         "awards": awards,
-        "meta": {"portal": portal, "source_columns": source_columns},
+        "meta": {"portal": "ekiti-html-table", "source_columns": len(row)},
     }
     if entity:
         release["buyer"] = {"id": buyer_id, "name": entity}
     return release
-
-
-def row_to_ocds_release(row: list[str]) -> dict[str, Any] | None:
-    """Ekiti fixed-index row → OCDS release."""
-    if len(row) <= _COL_OCID:
-        return None
-    return _cells_to_ocds_release(
-        ocid=row[_COL_OCID].strip(),
-        title=row[_COL_TITLE].strip() if len(row) > _COL_TITLE else "",
-        entity=row[_COL_ENTITY].strip() if len(row) > _COL_ENTITY else "",
-        contractor=row[_COL_CONTRACTOR].strip() if len(row) > _COL_CONTRACTOR else "",
-        cost_raw=row[_COL_COST].strip() if len(row) > _COL_COST else "",
-        award_raw=row[_COL_AWARD_DATE].strip() if len(row) > _COL_AWARD_DATE else "",
-        year_raw=row[_COL_YEAR].strip() if len(row) > _COL_YEAR else "",
-        location_raw=row[_COL_LOCATION].strip() if len(row) > _COL_LOCATION else "",
-        state_code=_EKITI_STATE_CODE,
-        portal="ekiti-html-table",
-        source_columns=len(row),
-    )
-
-
-def anambra_row_to_ocds_release(
-    row: list[str],
-    column_map: dict[str, int],
-) -> dict[str, Any] | None:
-    """Anambra header-mapped row → OCDS release. Unparseable amounts stay null."""
-
-    def cell(field: str) -> str:
-        index = column_map.get(field)
-        if index is None or index >= len(row):
-            return ""
-        return row[index].strip()
-
-    return _cells_to_ocds_release(
-        ocid=cell("ocid"),
-        title=cell("title"),
-        entity=cell("entity"),
-        contractor=cell("contractor"),
-        cost_raw=cell("amount"),
-        award_raw=cell("award_date"),
-        year_raw=cell("year"),
-        location_raw="",
-        state_code=_ANAMBRA_STATE_CODE,
-        portal="anambra-html-table",
-        source_columns=len(row),
-    )
-
-
-def _package_from_releases(
-    releases: list[dict[str, Any]],
-    *,
-    uri: str,
-    converter: str,
-) -> dict[str, Any]:
-    return {
-        "uri": uri,
-        "version": "1.1",
-        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "releases": releases,
-        "meta": {
-            "converter": converter,
-            "release_count": len(releases),
-        },
-    }
 
 
 def ekiti_html_to_ocds_package(
@@ -305,11 +282,185 @@ def ekiti_html_to_ocds_package(
         releases.append(release)
         if max_rows is not None and len(releases) >= max_rows:
             break
-    return _package_from_releases(
-        releases,
-        uri="naijaledger:ekiti-html-table",
-        converter="ekiti_html_to_ocds_package",
-    )
+    return {
+        "uri": "naijaledger:ekiti-html-table",
+        "version": "1.1",
+        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": releases,
+        "meta": {
+            "converter": "ekiti_html_to_ocds_package",
+            "release_count": len(releases),
+        },
+    }
+
+
+def osun_row_to_ocds_release(
+    row: list[str],
+    columns: dict[str, int],
+) -> dict[str, Any] | None:
+    """Map one Osun awarded-contracts row using a header-derived column map."""
+    ocid = _cell(row, columns.get("ocid"))
+    if not _OCID.match(ocid):
+        return None
+    title = _cell(row, columns.get("title"))
+    entity = _cell(row, columns.get("entity"))
+    contractor = _cell(row, columns.get("contractor"))
+    cost_raw = _cell(row, columns.get("amount"))
+    award_raw = _cell(row, columns.get("award_date"))
+    year_raw = _cell(row, columns.get("year"))
+    amount = parse_naira_amount(cost_raw)
+    award_date = parse_portal_date(award_raw)
+    fiscal_year = _year_from_text(year_raw)
+
+    buyer_id = _party_id("buyer", entity or "unknown-agency")
+    supplier_id = _party_id("supplier", contractor or "unknown-supplier")
+    parties: list[dict[str, Any]] = []
+    if entity:
+        parties.append({"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]})
+    if contractor:
+        parties.append({"id": supplier_id, "name": contractor, "roles": ["supplier"]})
+
+    tender: dict[str, Any] = {
+        "id": ocid,
+        "title": title or ocid,
+        "procuringEntity": {"id": buyer_id, "name": entity} if entity else None,
+        "nlStateCode": _OSUN_STATE_CODE,
+        "nlFiscalYear": fiscal_year,
+    }
+    if amount is not None:
+        tender["value"] = {"amount": amount, "currency": "NGN"}
+
+    awards: list[dict[str, Any]] = []
+    if contractor:
+        # OCP identity: single-award HTML row → {ocid}:award:0 (spec 0041 / 0044).
+        # source_kind=live_portal is stamped after normalize in load_ocds_package.
+        award: dict[str, Any] = {
+            "id": f"{ocid}:award:0",
+            "suppliers": [{"id": supplier_id, "name": contractor}],
+        }
+        if amount is not None:
+            award["value"] = {"amount": amount, "currency": "NGN"}
+        if award_date is not None:
+            award["date"] = f"{award_date}T00:00:00Z"
+        awards.append(award)
+
+    release: dict[str, Any] = {
+        "ocid": ocid,
+        "parties": parties,
+        "tender": {k: v for k, v in tender.items() if v is not None},
+        "awards": awards,
+        "meta": {
+            "portal": "osun-html-awarded-contracts",
+            "method_version": _OSUN_METHOD_VERSION,
+            "source_columns": len(row),
+        },
+    }
+    if entity:
+        release["buyer"] = {"id": buyer_id, "name": entity}
+    return release
+
+
+def osun_html_to_ocds_package(
+    html: bytes,
+    *,
+    max_rows: int | None = None,
+) -> dict[str, Any]:
+    """Convert Osun awarded-contracts HTML into an OCDS release package."""
+    releases: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    columns: dict[str, int] | None = None
+    for row in extract_table_rows(html):
+        if columns is None:
+            maybe = _header_column_map(row, _OSUN_HEADER_ALIASES)
+            if maybe is not None:
+                columns = maybe
+                continue
+        if columns is None:
+            continue
+        if _looks_like_header_row(row):
+            continue
+        release = osun_row_to_ocds_release(row, columns)
+        if release is None:
+            continue
+        ocid = str(release["ocid"])
+        if ocid in seen:
+            continue
+        seen.add(ocid)
+        releases.append(release)
+        if max_rows is not None and len(releases) >= max_rows:
+            break
+    return {
+        "uri": "naijaledger:osun-html-awarded-contracts",
+        "version": "1.1",
+        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": releases,
+        "meta": {
+            "converter": "osun_html_to_ocds_package",
+            "method_version": _OSUN_METHOD_VERSION,
+            "release_count": len(releases),
+        },
+    }
+
+
+def anambra_row_to_ocds_release(
+    row: list[str],
+    columns: dict[str, int],
+) -> dict[str, Any] | None:
+    """Anambra header-mapped row → OCDS release. Unparseable amounts stay null."""
+    ocid = _cell(row, columns.get("ocid"))
+    if not _OCID.match(ocid):
+        return None
+    title = _cell(row, columns.get("title"))
+    entity = _cell(row, columns.get("entity"))
+    contractor = _cell(row, columns.get("contractor"))
+    cost_raw = _cell(row, columns.get("amount"))
+    award_raw = _cell(row, columns.get("award_date"))
+    year_raw = _cell(row, columns.get("year"))
+    amount = parse_naira_amount(cost_raw)
+    award_date = parse_portal_date(award_raw)
+    fiscal_year = parse_fiscal_year(year_raw)
+
+    buyer_id = _party_id("buyer", entity or "unknown-agency")
+    supplier_id = _party_id("supplier", contractor or "unknown-supplier")
+    parties: list[dict[str, Any]] = []
+    if entity:
+        parties.append({"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]})
+    if contractor:
+        parties.append({"id": supplier_id, "name": contractor, "roles": ["supplier"]})
+
+    tender: dict[str, Any] = {
+        "id": ocid,
+        "title": title or ocid,
+        "procuringEntity": {"id": buyer_id, "name": entity} if entity else None,
+        "nlStateCode": _ANAMBRA_STATE_CODE,
+        "nlFiscalYear": fiscal_year,
+    }
+    if amount is not None:
+        tender["value"] = {"amount": amount, "currency": "NGN"}
+
+    awards: list[dict[str, Any]] = []
+    if contractor:
+        # Legacy identity: {ocid}-award (spec 0043 — not an OCP convergence target).
+        award: dict[str, Any] = {
+            "id": f"{ocid}-award",
+            "suppliers": [{"id": supplier_id, "name": contractor}],
+        }
+        if amount is not None:
+            award["value"] = {"amount": amount, "currency": "NGN"}
+        if award_date is not None:
+            award["date"] = f"{award_date}T00:00:00Z"
+        awards.append(award)
+
+    release: dict[str, Any] = {
+        "ocid": ocid,
+        "parties": parties,
+        "tender": {k: v for k, v in tender.items() if v is not None},
+        "awards": awards,
+        "meta": {"portal": "anambra-html-table", "source_columns": len(row)},
+    }
+    if entity:
+        release["buyer"] = {"id": buyer_id, "name": entity}
+    return release
 
 
 def anambra_html_to_ocds_package(
@@ -322,34 +473,20 @@ def anambra_html_to_ocds_package(
     Column indices come from header labels (see ``_ANAMBRA_HEADER_ALIASES``).
     Amounts that fail ``parse_naira_amount`` are omitted — never invented.
     """
-    rows = extract_table_rows(html)
-    column_map: dict[str, int] | None = None
-    data_rows: list[list[str]] = []
-    for row in rows:
-        if column_map is None and _looks_like_header_row(row):
-            column_map = resolve_anambra_column_map(row)
-            continue
-        data_rows.append(row)
-
-    if column_map is None:
-        # thead used <th> only / no "project"+"ocid" header — try first row.
-        if rows:
-            column_map = resolve_anambra_column_map(rows[0])
-            if column_map is not None:
-                data_rows = rows[1:]
-        if column_map is None:
-            return _package_from_releases(
-                [],
-                uri="naijaledger:anambra-html-table",
-                converter="anambra_html_to_ocds_package",
-            )
-
     releases: list[dict[str, Any]] = []
     seen: set[str] = set()
-    for row in data_rows:
+    columns: dict[str, int] | None = None
+    for row in extract_table_rows(html):
+        if columns is None:
+            maybe = resolve_anambra_column_map(row)
+            if maybe is not None:
+                columns = maybe
+                continue
+        if columns is None:
+            continue
         if _looks_like_header_row(row):
             continue
-        release = anambra_row_to_ocds_release(row, column_map)
+        release = anambra_row_to_ocds_release(row, columns)
         if release is None:
             continue
         ocid = str(release["ocid"])
@@ -359,8 +496,13 @@ def anambra_html_to_ocds_package(
         releases.append(release)
         if max_rows is not None and len(releases) >= max_rows:
             break
-    return _package_from_releases(
-        releases,
-        uri="naijaledger:anambra-html-table",
-        converter="anambra_html_to_ocds_package",
-    )
+    return {
+        "uri": "naijaledger:anambra-html-table",
+        "version": "1.1",
+        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": releases,
+        "meta": {
+            "converter": "anambra_html_to_ocds_package",
+            "release_count": len(releases),
+        },
+    }
