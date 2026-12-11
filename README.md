@@ -47,10 +47,33 @@ make install          # uv sync + pnpm install
 make docker-up        # Postgres, MinIO, Memgraph (see docker-compose.yml)
 make migrate          # apply Alembic migrations
 make seed-sources     # seed approved federal + state sources (idempotent)
+make archive-init     # create MinIO archive bucket
 make dev-engine       # API on http://localhost:8000/health
 make dev-web          # UI on http://localhost:5173 (or next free port)
 make lint typecheck test
 ```
+
+### Demo data (Explore / Map / Graph non-empty)
+
+Seed alone leaves tenders/map/graph empty. After `docker-up`, `migrate`, and `archive-init`:
+
+```bash
+make portal-load-ekiti MAX_ROWS=100   # fetch + normalize Ekiti HTML portal (idempotent upsert)
+make graph-rebuild                    # project Postgres → Memgraph
+# optional denser load (skips states without an open licence record):
+# make ocp-load MAX_RELEASES=20
+# make graph-rebuild
+```
+
+Acceptance curls (with engine up):
+
+```bash
+curl -s 'http://localhost:8000/v1/tenders?limit=1'          # count/items > 0
+curl -s 'http://localhost:8000/v1/map/states'               # ≥1 state with tender_count > 0
+curl -s 'http://localhost:8000/v1/graph/subgraph?limit=10'  # available=true, nodes non-empty
+```
+
+Re-running `portal-load-ekiti` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
 
 Copy `.env.example` to `.env` for local overrides. OpenAPI → TS types: `make generate-api` (engine must be running).
 
