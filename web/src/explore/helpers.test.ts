@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { countBy, filterByText, sortBy, toggleCompareSelection } from "./helpers";
+import {
+  countBy,
+  filterByText,
+  sortBy,
+  tenderMethodDistribution,
+  toggleCompareSelection,
+} from "./helpers";
 
 describe("toggleCompareSelection", () => {
   it("adds, removes, and caps at two", () => {
@@ -31,5 +37,26 @@ describe("sortBy / filterByText / countBy", () => {
       { key: "agency", count: 2 },
       { key: "company", count: 1 },
     ]);
+  });
+});
+
+describe("tenderMethodDistribution", () => {
+  it("omits null and empty methods with no unknown bucket", () => {
+    expect(tenderMethodDistribution([null, null, "", "  "])).toEqual({
+      buckets: [],
+      statedCount: 0,
+      totalCount: 4,
+    });
+  });
+
+  it("counts only stated methods and reports partial coverage", () => {
+    expect(tenderMethodDistribution(["open", null, "direct", "open", undefined, ""])).toEqual({
+      buckets: [
+        { key: "open", count: 2 },
+        { key: "direct", count: 1 },
+      ],
+      statedCount: 3,
+      totalCount: 6,
+    });
   });
 });
