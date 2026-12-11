@@ -40,11 +40,11 @@ scrapling fetch Benue all-awards HTML → archive
 | --- | --- |
 | `id` | synthetic OCID suffix |
 | `title` | tender title |
-| `ministry` | buyer |
+| `ministry` | buyer (optional — keep row when null if id/title/contractor present) |
 | `contractor` | supplier |
 | `amount` | naira decimal string → value; null if unparseable |
 | `year` | fiscal year |
-| `award_status` / `project_status` | status raw (display via portal vocab when known) |
+| `award_status` / `project_status` | both stored in tender meta when present; status display prefers award_status |
 | `project_location` | LGA normalize when possible |
 
 Oct 2026 bake-off HTML-table note is superseded: do **not** force null amounts.

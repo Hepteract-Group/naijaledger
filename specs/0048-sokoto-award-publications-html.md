@@ -45,14 +45,17 @@ scrapling fetch Sokoto homepage → archive document
 | award date | Date of Award (`11 Dec 2024` style) |
 | duration | Contract Duration (often `—`; store only when real) |
 
-10 award rows observed on the homepage this pass. Tender-notices table (Opening/Closing Date) is
-ignored. No archive/pagination URLs verified — **coverage = homepage-award-table-only**.
+10 award rows observed on the homepage this pass. The tender-notices table (Opening/Closing Date)
+often precedes awards on the live homepage; the loader only parses rows under the award header and
+clears the column map when a notice (or other) header appears. No archive/pagination URLs verified
+— **coverage = homepage-award-table-only**.
 
 ## 4. Data contracts / schemas
 
 - `tenders.state_code` = `SO`.
 - Synthetic `ocid` prefix `ocds-nl-so-`; meta flags `ocid_synthetic=true`,
-  `coverage=homepage-award-table-only`.
+  `coverage=homepage-award-table-only` persist through the normalizer allowlist.
+- Real contract durations land on `release.meta.contract_duration` (same path as Lagos); dashes dropped.
 - Award id: `{ocid}:award:0`.
 
 ## 5. Acceptance criteria (testable)

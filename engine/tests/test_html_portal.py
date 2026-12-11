@@ -548,7 +548,7 @@ def test_adapter_for_anambra_html() -> None:
     assert adapter is not None
     assert adapter.adapter_id == "anambra-html-table"
     assert adapter.method_version == "anambra-html-table-2"
-    assert adapter.identity == "legacy"
+    assert adapter.identity == "ocp"
 
 
 def test_load_anambra_html_persists_idempotent_with_provenance(db_connection) -> None:
@@ -614,13 +614,21 @@ def test_load_anambra_html_persists_idempotent_with_provenance(db_connection) ->
     geo = db_connection.execute(
         text(
             """
-            SELECT state_code, fiscal_year FROM tenders
+            SELECT state_code, fiscal_year, meta->>'source_kind' AS source_kind,
+                   value_amount
+            FROM tenders
             WHERE ocid LIKE '%MOL%'
             """
         )
     ).one()
     assert geo.state_code == "AN"
     assert geo.fiscal_year == 2026
+    assert geo.source_kind == "live_portal"
+    live_amount = geo.value_amount
+    assert live_amount is not None and live_amount > 0
+    live_ocid = db_connection.execute(
+        text("SELECT ocid FROM tenders WHERE ocid LIKE '%MOL%'")
+    ).scalar_one()
 
     health_value = db_connection.execute(
         text(
@@ -657,6 +665,39 @@ def test_load_anambra_html_persists_idempotent_with_provenance(db_connection) ->
     assert second["release_count"] == 3
     assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count
 
+    # Publication 127 archive must not replace a non-null live Anambra amount.
+    archive = NormalizedRelease(
+        ocid=live_ocid,
+        parties={
+            "a": NormalizedParty(party_type="agency", canonical_name="Archive overwrite agency"),
+        },
+        tender=NormalizedTender(
+            ocid=live_ocid,
+            agency_ref="a",
+            title="Archive should not win",
+            method="direct",
+            value_amount=1,
+            currency="NGN",
+            state_code="AN",
+            meta={"source_kind": "ocp_registry", "ocp_publication_id": "127"},
+        ),
+        awards=[],
+        contracts=[],
+    )
+    load_normalized_release(db_connection, archive, identity="ocp")
+    protected = db_connection.execute(
+        text(
+            """
+            SELECT title, value_amount, meta->>'source_kind' AS source_kind
+            FROM tenders WHERE ocid = :ocid
+            """
+        ),
+        {"ocid": live_ocid},
+    ).one()
+    assert protected.value_amount == live_amount
+    assert protected.source_kind == "live_portal"
+    assert protected.title != "Archive should not win"
+
 
 def test_parse_sokoto_award_date() -> None:
     assert parse_portal_date("11 Dec 2024") == "2024-12-11"
@@ -666,11 +707,12 @@ def test_parse_sokoto_award_date() -> None:
 def test_kogi_html_to_ocds_package_fixture() -> None:
     html = (_FIXTURES / "kogi_award_contract.html").read_bytes()
     package = kogi_html_to_ocds_package(html, max_rows=10)
-    # Two good rows + one null-amount row (still a release).
-    assert package["meta"]["release_count"] == 3
-    assert package["meta"]["method_version"] == "kogi-html-awarded-contracts-1"
+    # Two 9-cell rows + one 10-cell Status row + one null-amount row.
+    assert package["meta"]["release_count"] == 4
+    assert package["meta"]["method_version"] == "kogi-html-awarded-contracts-2"
     ocids = {release["ocid"] for release in package["releases"]}
     assert "ocds-2xftg1-085340-KGS/MHUD/003-NG" in ocids
+    assert "ocds-2xftg1-085350-KGS/MHUD/010-NG" in ocids
     assert "ocds-2xftg1-fixture-null-amount-NG" in ocids
 
     hostel = next(r for r in package["releases"] if "085340" in r["ocid"])
@@ -678,13 +720,21 @@ def test_kogi_html_to_ocds_package_fixture() -> None:
     assert hostel["tender"]["nlStateCode"] == "KO"
     assert hostel["awards"][0]["suppliers"][0]["name"] == "QIBLAH GLOBAL OPTIONS LTD"
     assert "nlStatusRaw" not in hostel["tender"]  # Status cell absent — not invented
+    assert hostel["meta"]["status_column_absent"] is True
+
+    with_status = next(r for r in package["releases"] if "085350" in r["ocid"])
+    assert with_status["awards"][0]["suppliers"][0]["name"] == "DELTA ROCK BUILDERS LTD"
+    assert with_status["tender"]["nlStatusRaw"] == "Active"
+    assert with_status["tender"]["nlFiscalYear"] == 2026
+    assert with_status["awards"][0]["date"] == "2026-09-02T00:00:00Z"
+    assert with_status["meta"]["status_column_absent"] is False
 
     null_amt = next(r for r in package["releases"] if "null-amount" in r["ocid"])
     assert "value" not in null_amt["tender"]
     assert "value" not in null_amt["awards"][0]
 
     releases = normalize_ocds_document(package)
-    assert len(releases) == 3
+    assert len(releases) == 4
     first = next(r for r in releases if "085340" in r.ocid)
     assert first.tender is not None
     assert first.tender.state_code == "KO"
@@ -694,6 +744,7 @@ def test_adapter_for_kogi_html() -> None:
     adapter = adapter_for_source(source_url=KOGI_URL, document_format="html")
     assert adapter is not None
     assert adapter.adapter_id == "kogi-html-awarded-contracts"
+    assert adapter.method_version == "kogi-html-awarded-contracts-2"
     assert adapter.identity == "legacy"
 
 
@@ -747,9 +798,9 @@ def test_load_kogi_html_idempotent(db_connection) -> None:
         max_rows=10,
         data_override=html,
     )
-    assert first["release_count"] == 3
+    assert first["release_count"] == 4
     tender_count = db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one()
-    assert tender_count == 3
+    assert tender_count == 4
     second = run_normalize_load_for_document(
         db_connection,
         document_id,
@@ -758,13 +809,14 @@ def test_load_kogi_html_idempotent(db_connection) -> None:
         max_rows=10,
         data_override=html,
     )
-    assert second["release_count"] == 3
+    assert second["release_count"] == 4
     assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count
 
 
 def test_sokoto_html_to_ocds_package_fixture() -> None:
     html = (_FIXTURES / "sokoto_award_publications.html").read_bytes()
     package = sokoto_html_to_ocds_package(html, max_rows=10)
+    # Notice table contributes zero; only the two award rows.
     assert package["meta"]["release_count"] == 2
     assert package["meta"]["coverage"] == "homepage-award-table-only"
     again = sokoto_html_to_ocds_package(html, max_rows=10)
@@ -777,10 +829,19 @@ def test_sokoto_html_to_ocds_package_fixture() -> None:
     assert solar["tender"]["value"]["amount"] == 2_445_694_875.0
     assert solar["awards"][0]["date"] == "2024-12-11T00:00:00Z"
     assert "ABLEFIELD" in solar["awards"][0]["suppliers"][0]["name"]
+    assert "contract_duration" not in solar["meta"]  # dash duration dropped
+    orchard = next(r for r in package["releases"] if "ORCHARD" in r["tender"]["title"])
+    assert orchard["meta"]["contract_duration"] == "6 Months"
 
     releases = normalize_ocds_document(package)
     assert len(releases) == 2
     assert all(r.tender is not None and r.tender.state_code == "SO" for r in releases)
+    orchard_n = next(r for r in releases if r.ocid == orchard["ocid"])
+    assert orchard_n.tender is not None
+    assert orchard_n.tender.meta is not None
+    assert orchard_n.tender.meta["ocid_synthetic"] is True
+    assert orchard_n.tender.meta["coverage"] == "homepage-award-table-only"
+    assert orchard_n.tender.meta["contract_duration"] == "6 Months"
 
 
 def test_adapter_for_sokoto_html() -> None:
@@ -843,6 +904,20 @@ def test_load_sokoto_html_idempotent(db_connection) -> None:
     assert first["release_count"] == 2
     tender_count = db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one()
     assert tender_count == 2
+    meta_row = db_connection.execute(
+        text(
+            """
+            SELECT meta->>'ocid_synthetic' AS ocid_synthetic,
+                   meta->>'coverage' AS coverage,
+                   meta->>'contract_duration' AS contract_duration
+            FROM tenders
+            WHERE meta->>'contract_duration' = '6 Months'
+            """
+        )
+    ).one()
+    assert meta_row.ocid_synthetic == "true"
+    assert meta_row.coverage == "homepage-award-table-only"
+    assert meta_row.contract_duration == "6 Months"
     second = run_normalize_load_for_document(
         db_connection,
         document_id,
@@ -858,27 +933,42 @@ def test_load_sokoto_html_idempotent(db_connection) -> None:
 def test_benue_html_to_ocds_package_fixture() -> None:
     html = (_FIXTURES / "benue_all_awards.html").read_bytes()
     package = benue_html_to_ocds_package(html, max_rows=10)
-    assert package["meta"]["release_count"] == 3
+    assert package["meta"]["release_count"] == 4
     assert package["meta"]["method_version"] == "benue-data-page-awards-1"
     ocids = {r["ocid"] for r in package["releases"]}
     assert "ocds-nl-be-6313" in ocids
     assert "ocds-nl-be-999001" in ocids
+    assert "ocds-nl-be-6295" in ocids
 
     transformers = next(r for r in package["releases"] if r["ocid"] == "ocds-nl-be-6313")
     assert transformers["tender"]["value"]["amount"] == 1_196_898_671.97
     assert transformers["tender"]["nlStateCode"] == "BE"
     assert transformers["tender"]["nlFiscalYear"] == 2026
     assert "JATIMA" in transformers["awards"][0]["suppliers"][0]["name"]
+    assert transformers["meta"]["award_status"] == "Awarded"
+    assert transformers["meta"]["project_status"] == "Ongoing"
 
     null_amt = next(r for r in package["releases"] if r["ocid"] == "ocds-nl-be-999001")
     assert "value" not in null_amt["tender"]
     assert "value" not in null_amt["awards"][0]
 
+    no_ministry = next(r for r in package["releases"] if r["ocid"] == "ocds-nl-be-6295")
+    assert no_ministry["tender"]["value"]["amount"] == 85_060_410.5
+    assert no_ministry["tender"]["procuringEntity"]["name"] == "Unknown agency"
+
     releases = normalize_ocds_document(package)
-    assert len(releases) == 3
+    assert len(releases) == 4
     first = next(r for r in releases if r.ocid == "ocds-nl-be-6313")
     assert first.tender is not None
     assert first.tender.state_code == "BE"
+    assert first.tender.meta is not None
+    assert first.tender.meta["publisher_award_id"] == 6313
+    assert first.tender.meta["ocid_synthetic"] is True
+    assert first.tender.meta["award_status"] == "Awarded"
+    assert first.tender.meta["project_status"] == "Ongoing"
+    missing = next(r for r in releases if r.ocid == "ocds-nl-be-6295")
+    assert missing.tender is not None
+    assert missing.tender.agency_ref is not None
 
 
 def test_adapter_for_benue_html() -> None:
@@ -938,9 +1028,9 @@ def test_load_benue_html_idempotent(db_connection) -> None:
         max_rows=10,
         data_override=html,
     )
-    assert first["release_count"] == 3
+    assert first["release_count"] == 4
     tender_count = db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one()
-    assert tender_count == 3
+    assert tender_count == 4
     second = run_normalize_load_for_document(
         db_connection,
         document_id,
@@ -949,5 +1039,5 @@ def test_load_benue_html_idempotent(db_connection) -> None:
         max_rows=10,
         data_override=html,
     )
-    assert second["release_count"] == 3
+    assert second["release_count"] == 4
     assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count

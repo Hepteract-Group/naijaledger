@@ -37,20 +37,21 @@ scrapling fetch Kogi awards HTML → archive document
 Header: SNO, OCID ID, Procuring Entity, Project Title, Contract Amount, Release Date, Status,
 Contractor/Supplier, Budget Year, Award Date.
 
-**Body rows omit the Status cell** (9 cells for 10 headers). Loader uses versioned body indices
-(`kogi-html-awarded-contracts-1`) after detecting the header markers. Status is left blank — never
-invented as "Awarded".
+Live body rows are mixed: most include Status (10 cells); some omit it (9 cells). Loader
+(`kogi-html-awarded-contracts-2`) branches on row width after header detect. Status is blank only
+when that cell is absent — never invented.
 
-| Field | Source |
-| --- | --- |
-| ocid | body col 1 |
-| entity | body col 2 |
-| title | body col 3 |
-| amount | body col 4 → naira; null if unparseable |
-| publication date | body col 5 (Release Date) |
-| contractor | body col 6 |
-| budget year | body col 7 |
-| award date | body col 8 |
+| Field | 9-cell (Status absent) | 10-cell (Status present) |
+| --- | --- | --- |
+| ocid | col 1 | col 1 |
+| entity | col 2 | col 2 |
+| title | col 3 | col 3 |
+| amount | col 4 → naira; null if unparseable | col 4 |
+| publication date | col 5 (Release Date) | col 5 |
+| status | absent | col 6 |
+| contractor | col 6 | col 7 |
+| budget year | col 7 | col 8 |
+| award date | col 8 | col 9 |
 
 Table is complete in one HTML response (255 OCID rows; no pagination detected).
 
@@ -72,7 +73,7 @@ Table is complete in one HTML response (255 OCID rows; no pagination detected).
 
 | Risk | Mitigation |
 | --- | --- |
-| Header/body Status misalignment | Versioned body map; fixture documents the omit |
+| Header/body Status misalignment | Branch on row width; fixture covers 9- and 10-cell rows |
 | Portal later fills Status via AJAX | method_version bump; re-probe |
 
 ## 7. Open questions

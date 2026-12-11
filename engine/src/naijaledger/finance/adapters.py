@@ -110,7 +110,8 @@ ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
         method_version="anambra-html-table-2",
         formats=frozenset({"html"}),
         load_kind="ocds",
-        identity="legacy",
+        # Same as Osun: stamp live_portal so ocp-load (pub 127) cannot overwrite amounts.
+        identity="ocp",
         to_package=_anambra_to_package,
     ),
     OSUN_URL.rstrip("/"): AdapterSpec(
@@ -123,7 +124,7 @@ ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
     ),
     KOGI_URL.rstrip("/"): AdapterSpec(
         adapter_id="kogi-html-awarded-contracts",
-        method_version="kogi-html-awarded-contracts-1",
+        method_version="kogi-html-awarded-contracts-2",
         formats=frozenset({"html"}),
         load_kind="ocds",
         identity="legacy",
