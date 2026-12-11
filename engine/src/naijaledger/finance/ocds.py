@@ -402,6 +402,23 @@ def normalize_ocds_release(release: dict[str, Any]) -> NormalizedRelease:
     skipped: list[str] = []
     parties = _normalize_parties(release)
     tender = _normalize_tender(release, parties, ocid, skipped)
+    # Adapter release.meta (page, address, …) survives on tenders.meta for provenance.
+    release_meta = release.get("meta")
+    if tender is not None and isinstance(release_meta, dict):
+        tender_meta = dict(tender.meta or {})
+        for key in (
+            "page",
+            "region",
+            "contract_duration",
+            "address",
+            "contract_no",
+            "amount_kobo",
+            "portal",
+            "method_version",
+        ):
+            if key in release_meta and key not in tender_meta:
+                tender_meta[key] = release_meta[key]
+        tender = tender.model_copy(update={"meta": tender_meta or None})
     agency_ref = tender.agency_ref if tender is not None else _find_agency_ref(parties, release)
     awards = _normalize_awards(release, parties, skipped)
     contracts = _normalize_contracts(release, parties, agency_ref, skipped)

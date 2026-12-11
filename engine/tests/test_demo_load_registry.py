@@ -38,6 +38,20 @@ def test_startup_registry_registers_ocp_and_govspend_clis() -> None:
     assert gov.cli_args(DemoCaps(max_pages=2)) == ["--max-pages=2"]
 
 
+def test_startup_registry_registers_catalog_loaders() -> None:
+    by_id = {s.id: s for s in startup_sources()}
+    for key in ("lagos", "jigawa", "budget"):
+        entry = by_id[f"catalog-{key}"]
+        assert entry.kind == "cli"
+        assert entry.console_script == "naijaledger-catalog-load"
+        assert entry.cli_args is not None
+        assert entry.cli_args(DemoCaps()) == [f"--source={key}"]
+        assert entry.cli_args(DemoCaps(max_rows=5)) == [
+            f"--source={key}",
+            "--max-rows=5",
+        ]
+
+
 def test_ocp_ready_when_cli_installed_no_licence_gate() -> None:
     rows = {s.id: state for s, state in ready_startup_sources()}
     # Startup does not gate on signed licence count; unlock audit is a separate worker.

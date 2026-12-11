@@ -7,10 +7,12 @@ from typing import Any
 from uuid import UUID
 
 from minio import Minio
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from naijaledger.archive.storage import fetch_raw_bytes
 from naijaledger.config import Settings, load_settings
+from naijaledger.documents.models import Document
 from naijaledger.documents.service import get_document
 from naijaledger.extractions.models import ExtractionCreate
 from naijaledger.extractions.service import create_extraction
@@ -20,9 +22,38 @@ from naijaledger.finance.budget_map import infer_fiscal_year, map_docling_dict_t
 from naijaledger.finance.ocds import normalize_ocds_document
 from naijaledger.finance.ocds_load import load_normalized_release
 from naijaledger.finance.ocds_models import NormalizedRelease, ProvenanceContext
+from naijaledger.sources.models import SourceRecord
 from naijaledger.sources.service import get_source
 
 logger = logging.getLogger("naijaledger.finance.normalize_load")
+
+
+def _fiscal_year_candidates(
+    connection: Connection,
+    document: Document,
+    source: SourceRecord,
+) -> list[str | None]:
+    """Prefer child fetch URL + discovery catalog_url — titles are often ``download``."""
+    candidates: list[str | None] = []
+    meta = document.meta if isinstance(document.meta, dict) else {}
+    discovery = meta.get("discovery") if isinstance(meta.get("discovery"), dict) else {}
+    if document.first_fetch_id is not None:
+        fetch_url = connection.execute(
+            text("SELECT url FROM fetch_records WHERE id = :id"),
+            {"id": document.first_fetch_id},
+        ).scalar_one_or_none()
+        if fetch_url is not None:
+            candidates.append(str(fetch_url))
+    candidates.extend(
+        [
+            discovery.get("catalog_url") if isinstance(discovery, dict) else None,
+            discovery.get("url") if isinstance(discovery, dict) else None,
+            document.title,
+            source.name,
+            source.url,
+        ]
+    )
+    return candidates
 
 
 def _stamp_live_portal_source_kind(releases: list[NormalizedRelease]) -> None:
@@ -65,7 +96,7 @@ def load_ocds_package(
             status="parsed",
         ),
     )
-    provenance = ProvenanceContext(
+    base_provenance = ProvenanceContext(
         document_id=document_id,
         extraction_id=extraction.id,
         method="json",
@@ -82,6 +113,16 @@ def load_ocds_package(
     awards_skipped = 0
     contracts_skipped = 0
     for release in releases:
+        page = None
+        if release.tender is not None and isinstance(release.tender.meta, dict):
+            raw_page = release.tender.meta.get("page")
+            if isinstance(raw_page, int):
+                page = raw_page
+        provenance = (
+            base_provenance.model_copy(update={"page": page})
+            if page is not None
+            else base_provenance
+        )
         result = load_normalized_release(
             connection, release, provenance=provenance, identity=identity
         )
@@ -210,9 +251,7 @@ def run_normalize_load_for_document(
                 "max_bytes": config.budget_pdf_max_bytes,
             }
         year = fiscal_year_override or infer_fiscal_year(
-            document.title,
-            source.name,
-            source.url,
+            *_fiscal_year_candidates(connection, document, source)
         )
         if year is None:
             return {

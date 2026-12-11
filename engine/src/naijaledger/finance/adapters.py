@@ -6,6 +6,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from naijaledger.finance.award_registers import (
+    jigawa_xlsx_to_ocds_package,
+    lagos_pdf_to_ocds_package,
+)
 from naijaledger.finance.html_portal import (
     anambra_html_to_ocds_package,
     ekiti_html_to_ocds_package,
@@ -21,6 +25,8 @@ LoadIdentity = Literal["legacy", "ocp"]
 EKITI_URL = "https://ocdsportal.azurewebsites.net/Home/Procurements"
 ANAMBRA_URL = "https://eprocure.bpp.an.gov.ng/awarded_contracts.php"
 OSUN_URL = "https://egp.osunstate.gov.ng/awarded_contracts.php"
+LAGOS_URL = "https://www.lagosppa.gov.ng/registered-awards/"
+JIGAWA_URL = "https://dueprocess.jigawastate.gov.ng/contracts"
 BUDGET_OFFICE_URL = (
     "https://budgetoffice.gov.ng/index.php/resources/internal-resources/budget-documents"
 )
@@ -64,6 +70,14 @@ def _osun_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str, A
     return osun_html_to_ocds_package(data, max_rows=max_rows)
 
 
+def _lagos_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str, Any]:
+    return lagos_pdf_to_ocds_package(data, max_rows=max_rows)
+
+
+def _jigawa_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str, Any]:
+    return jigawa_xlsx_to_ocds_package(data, max_rows=max_rows)
+
+
 ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
     EKITI_URL.rstrip("/"): AdapterSpec(
         adapter_id="ekiti-html-table",
@@ -88,6 +102,22 @@ ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
         load_kind="ocds",
         identity="ocp",
         to_package=_osun_to_package,
+    ),
+    LAGOS_URL.rstrip("/"): AdapterSpec(
+        adapter_id="lagos-award-register",
+        method_version="lagos-award-register-1",
+        formats=frozenset({"pdf"}),
+        load_kind="ocds",
+        identity="legacy",
+        to_package=_lagos_to_package,
+    ),
+    JIGAWA_URL.rstrip("/"): AdapterSpec(
+        adapter_id="jigawa-contract-xlsx",
+        method_version="jigawa-contract-xlsx-1",
+        formats=frozenset({"xlsx"}),
+        load_kind="ocds",
+        identity="legacy",
+        to_package=_jigawa_to_package,
     ),
     BUDGET_OFFICE_URL.rstrip("/"): AdapterSpec(
         adapter_id="budget-office-appropriation",

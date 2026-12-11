@@ -1,4 +1,4 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun ocp-load govspend-load graph-rebuild demo-load-guard demo-load demo-load-list bootstrap-demo bootstrap local-up
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun catalog-load-lagos catalog-load-jigawa catalog-load-budget ocp-load govspend-load graph-rebuild demo-load-guard demo-load demo-load-list bootstrap-demo bootstrap local-up
 
 # Default when neither the caller nor .env provides DATABASE_URL.
 DATABASE_URL_DEFAULT := postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
@@ -135,6 +135,23 @@ amount-crosscheck-osun:
 		$(if $(HTML_PATH),--html-path $(HTML_PATH),) \
 		$(if $(SUPPLIER),--supplier "$(SUPPLIER)",) \
 		$(if $(LIMIT),--limit $(LIMIT),)
+
+# Catalog → child artifact loads (Lagos PDF / Jigawa XLSX / Budget Office PDF).
+# Optional smoke: MAX_ROWS=N MAX_DOCUMENTS=N make catalog-load-*.
+catalog-load-lagos: seed-sources archive-init
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-catalog-load --source lagos \
+		$(if $(MAX_ROWS),--max-rows $(MAX_ROWS),) \
+		$(if $(MAX_DOCUMENTS),--max-documents $(MAX_DOCUMENTS),)
+
+catalog-load-jigawa: seed-sources archive-init
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-catalog-load --source jigawa \
+		$(if $(MAX_ROWS),--max-rows $(MAX_ROWS),) \
+		$(if $(MAX_DOCUMENTS),--max-documents $(MAX_DOCUMENTS),)
+
+catalog-load-budget: seed-sources archive-init
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-catalog-load --source budget \
+		$(if $(MAX_ROWS),--max-rows $(MAX_ROWS),) \
+		$(if $(MAX_DOCUMENTS),--max-documents $(MAX_DOCUMENTS),)
 
 # OCP Data Registry state bulk awards (spec 0041). Requires signed docs/licences/ocp-state-*.md.
 # Full uncapped by default. Optional smoke: MAX_RELEASES=N make ocp-load
