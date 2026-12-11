@@ -114,6 +114,48 @@
   height: 100%;
 }
 
+.nigeria-map--coverage {
+  background: linear-gradient(165deg, #0c1712, #0a1218 55%, #0d1410);
+}
+
+.map-stage__empty {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  color: var(--ink-muted);
+  font-size: 0.95rem;
+}
+
+.map-coverage {
+  margin: 0;
+  display: grid;
+  gap: 0;
+}
+
+.map-coverage div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 0.55rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.map-coverage dt {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+}
+
+.map-coverage dd {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.map-legend__ramp--coverage {
+  background: linear-gradient(90deg, rgba(42, 64, 54, 0.9), rgb(62, 207, 148));
+}
+
 .map-legend {
   position: absolute;
   left: var(--space-4);

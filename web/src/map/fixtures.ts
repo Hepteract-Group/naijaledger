@@ -163,6 +163,76 @@ export function topStates(
   return [...rows].sort((a, b) => b[metric] - a[metric]).slice(0, limit);
 }
 
+/** True when at least one state has a positive value for the active metric. */
+export function hasPositiveMetric(rows: readonly StateMetric[], metric: MapMetric): boolean {
+  return maxMetric(rows, metric) > 0;
+}
+
+/** True when the national series has any archived value / tenders / flags. */
+export function hasAnyArchiveSignal(rows: readonly StateMetric[]): boolean {
+  return rows.some(
+    (row) =>
+      row.contract_volume > 0 ||
+      row.anomaly_density > 0 ||
+      (row.tender_count ?? 0) > 0 ||
+      (row.open_flag_count ?? 0) > 0 ||
+      (row.ocp_archive_tender_count ?? 0) > 0,
+  );
+}
+
+/** Known state centroids with metrics zeroed — coverage fallback when live items are empty. */
+export function emptyCoverageRows(): StateMetric[] {
+  return listStateMetrics().map((row) => ({
+    ...row,
+    contract_volume: 0,
+    anomaly_density: 0,
+    tender_count: 0,
+    open_flag_count: 0,
+    ocp_archive_tender_count: 0,
+    ocp_retrieved_on_min: null,
+    ocp_retrieved_on_max: null,
+    source: "live" as const,
+  }));
+}
+
+export type MapCoverageStats = {
+  statesWithSources: number;
+  statesWithTenders: number;
+  nationalValue: number;
+};
+
+/** Coverage summary for zero-metric / waiting-on-ingest side panel. */
+export function coverageStats(
+  rows: readonly StateMetric[],
+  sourceStateIds: ReadonlySet<string> = new Set(),
+): MapCoverageStats {
+  let statesWithTenders = 0;
+  let nationalValue = 0;
+  for (const row of rows) {
+    nationalValue += row.contract_volume;
+    if ((row.tender_count ?? 0) > 0 || (row.ocp_archive_tender_count ?? 0) > 0) {
+      statesWithTenders += 1;
+    }
+  }
+  const statesWithSources =
+    sourceStateIds.size > 0 ? rows.filter((row) => sourceStateIds.has(row.id)).length : 0;
+  return { statesWithSources, statesWithTenders, nationalValue };
+}
+
+/** Soft “awaiting archive” marker colour for coverage mode. */
+export function coverageMarkerColor(
+  highlighted: boolean,
+  hasSourceHint: boolean,
+): [number, number, number, number] {
+  if (highlighted) {
+    return [228, 193, 95, 230];
+  }
+  if (hasSourceHint) {
+    return [62, 207, 148, 200];
+  }
+  return [42, 64, 54, 180];
+}
+
 /** RGBA for column fill — forest scale for volume, indigo for anomaly. */
 export function columnFillColor(
   intensity: number,

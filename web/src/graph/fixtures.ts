@@ -1,6 +1,9 @@
 import type { GraphDocument } from "./types";
 
-/** Illustrative demo — not a live Memgraph projection. */
+/**
+ * Clearly fictional guided sample — not a live Memgraph projection and not a published claim.
+ * Names are invented so visitors never confuse the teaching graph with the archive.
+ */
 export const DEMO_GRAPH: GraphDocument = {
   id: "demo-procurement",
   title: "Sample procurement graph",
@@ -9,31 +12,31 @@ export const DEMO_GRAPH: GraphDocument = {
     {
       id: "agency-1",
       labels: ["Agency", "FinanceParty"],
-      name: "Federal Ministry of Works",
+      name: "Sample Works Agency",
       kind: "party",
     },
     {
       id: "company-1",
       labels: ["Company", "FinanceParty"],
-      name: "Sahel Construction Ltd",
+      name: "Example Builders Ltd",
       kind: "party",
     },
     {
       id: "tender-1",
       labels: ["Tender"],
-      name: "Lagos–Ibadan expressway maintenance",
+      name: "Sample road maintenance tender",
       kind: "tender",
     },
     {
       id: "award-1",
       labels: ["Award"],
-      name: "Award · NGN 4.2bn",
+      name: "Sample award · illustrative value",
       kind: "award",
     },
     {
       id: "contract-1",
       labels: ["Contract"],
-      name: "Contract · signed 2024",
+      name: "Sample contract · illustrative",
       kind: "contract",
     },
   ],
