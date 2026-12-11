@@ -59,6 +59,7 @@ Seed alone leaves tenders/map/graph empty. After `docker-up`, `migrate`, and `ar
 
 ```bash
 make portal-load-ekiti MAX_ROWS=100   # fetch + normalize Ekiti HTML portal (idempotent upsert)
+make portal-load-osun MAX_ROWS=100    # Osun awarded-contracts HTML (identity=ocp; converges with OCP archive)
 make graph-rebuild                    # project Postgres → Memgraph
 # optional denser load (skips states without an open licence record):
 # make ocp-load MAX_RELEASES=20
@@ -73,7 +74,7 @@ curl -s 'http://localhost:8000/v1/map/states'               # ≥1 state with te
 curl -s 'http://localhost:8000/v1/graph/subgraph?limit=10'  # available=true, nodes non-empty
 ```
 
-Re-running `portal-load-ekiti` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
+Re-running `portal-load-ekiti` / `portal-load-osun` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
 
 Copy `.env.example` to `.env` for local overrides. OpenAPI → TS types: `make generate-api` (engine must be running).
 
