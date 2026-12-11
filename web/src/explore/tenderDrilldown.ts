@@ -162,8 +162,7 @@ async function mapListedAwards(awards: PublicAward[]): Promise<AwardStripItem[]>
         supplierRoles,
         valueLabel: formatAwardValue(award.value_amount, award.currency, award.ocp_retrieved_on),
         placeAddress: award.place_address?.trim() || null,
-        communitySightingsLabel:
-          award.community_sightings_label ?? "No community sightings yet",
+        communitySightingsLabel: award.community_sightings_label ?? "No community sightings yet",
         corroboratedSightings: Boolean(award.corroborated_sightings),
       };
     }),
@@ -200,8 +199,7 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
         return {
           ...item,
           placeAddress: award.place_address?.trim() || item.placeAddress,
-          communitySightingsLabel:
-            award.community_sightings_label ?? item.communitySightingsLabel,
+          communitySightingsLabel: award.community_sightings_label ?? item.communitySightingsLabel,
           corroboratedSightings: Boolean(award.corroborated_sightings),
         };
       });

@@ -17,6 +17,7 @@ dependencies = [
     "psycopg[binary]>=3.2",
     "pydantic-settings>=2.6",
     "pypdfium2>=5.11.0",
+    "python-multipart>=0.0.9",
     "pytesseract>=0.3.13",
     "scrapling[fetchers]>=0.4",
     "sqlalchemy>=2.0",

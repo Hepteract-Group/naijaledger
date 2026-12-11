@@ -23,9 +23,7 @@ export function CommunitySightingsStrip({
       role="status"
     >
       <p className="community-sightings__label">{label}</p>
-      {trimmedPlace ? (
-        <p className="community-sightings__place">Near {trimmedPlace}</p>
-      ) : null}
+      {trimmedPlace ? <p className="community-sightings__place">Near {trimmedPlace}</p> : null}
       <p className="community-sightings__hint">
         Community photos are soft sightings, not a completion verdict.
       </p>
