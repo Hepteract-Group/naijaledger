@@ -17,7 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 from uuid import UUID
 
 import httpx
@@ -385,25 +385,52 @@ def _process_ok_page(
     )
 
 
+def _collapse_url_path(path: str) -> str | None:
+    """Resolve ``.`` / ``..`` path segments; return None if ``..`` escapes the root."""
+    parts: list[str] = []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                return None
+            parts.pop()
+            continue
+        parts.append(part)
+    return "/" + "/".join(parts)
+
+
 def normalize_govspend_next_url(raw_next: object, *, current_url: str) -> str | None:
-    """Accept only https://app.govspend.ng/api/payments… next links (SSRF-safe)."""
+    """Accept only https://app.govspend.ng/api/payments… next links (SSRF-safe).
+
+    Uses ``httpx.URL`` (the parser that sends the request) plus path-segment
+    collapse so ``..`` / ``%2e%2e`` cannot leave ``/api/payments``.
+    """
     if raw_next is None or raw_next is False:
         return None
     text = str(raw_next).strip()
     if not text:
         return None
-    absolute = urljoin(current_url, text)
-    parsed = urlparse(absolute)
-    if parsed.scheme != "https":
+    try:
+        candidate = httpx.URL(urljoin(current_url, text))
+    except httpx.InvalidURL:
         return None
-    if (parsed.hostname or "").lower().rstrip(".") != "app.govspend.ng":
+    if candidate.scheme != "https":
         return None
-    path = parsed.path or ""
-    if path != "/api/payments" and not path.startswith("/api/payments/"):
-        # Allow /api/payments/?page=N (path may be /api/payments/ or /api/payments)
-        if path.rstrip("/") != "/api/payments":
-            return None
-    return absolute
+    host = (candidate.host or "").lower().rstrip(".")
+    if host != "app.govspend.ng":
+        return None
+    if candidate.port not in (None, 443):
+        return None
+    normalized_path = _collapse_url_path(candidate.path or "")
+    if normalized_path is None:
+        return None
+    if normalized_path != "/api/payments" and not normalized_path.startswith("/api/payments/"):
+        return None
+    # Ensure trailing slash matches the API leaf when path is exactly payments.
+    if normalized_path == "/api/payments":
+        normalized_path = "/api/payments/"
+    return str(candidate.copy_with(path=normalized_path))
 
 
 def _fetch_govspend_page(

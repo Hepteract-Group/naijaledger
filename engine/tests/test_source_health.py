@@ -132,3 +132,34 @@ def test_probe_source_url_rejects_localhost() -> None:
     client = httpx.Client()
     with pytest.raises(ValueError, match="blocked hostname"):
         probe_source_url("http://localhost/nope", client=client)
+
+
+def test_probe_source_url_blocks_redirect_on_insecure_tls_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from naijaledger.config import Settings
+
+    settings = Settings(http_insecure_tls_hosts=["nocopo.bpp.gov.ng"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url).startswith("https://nocopo.bpp.gov.ng/")
+        return httpx.Response(302, headers={"location": "https://evil.example/"})
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(
+        "naijaledger.sources.health.fetch_tls_not_after",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        "naijaledger.sources.health.create_http_client",
+        lambda *_a, **_k: mock_client,
+    )
+    result = probe_source_url(
+        "https://nocopo.bpp.gov.ng/Open-Data",
+        client=httpx.Client(),
+        settings=settings,
+    )
+    assert result["http_status"] == 302
+    assert result["error"] is not None
+    assert "redirect blocked" in result["error"]

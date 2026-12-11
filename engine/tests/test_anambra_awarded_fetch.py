@@ -63,7 +63,7 @@ def test_fetch_prefers_datatables_api_when_authorized(
 ) -> None:
     payload = json.loads((_FIXTURES / "anambra_datatables_awarded.json").read_text())
 
-    def fake_try(client: httpx.Client, *, length: int = 100):  # noqa: ARG001
+    def fake_try(client: httpx.Client, **_kwargs: object):  # noqa: ARG001
         return payload, 200, None
 
     monkeypatch.setattr(
@@ -74,10 +74,153 @@ def test_fetch_prefers_datatables_api_when_authorized(
     assert result["strategy"] == "datatables_api"
     assert result["source_url"] == ANAMBRA_DATATABLES_API_URL
     assert result["row_count"] == 2
-    assert result["raw_body"] == json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    assert json.loads(result["raw_body"] or b"{}")["data"] == payload["data"]
     assert "json" in result["raw_content_type"]
     package = anambra_html_to_ocds_package(result["html"])
     assert package["meta"]["release_count"] == 2
+
+
+def test_datatables_pages_until_records_total(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[int] = []
+
+    def fake_try(
+        client: httpx.Client,
+        *,
+        length: int = 100,
+        start: int = 0,
+        draw: int = 1,
+        establish_session: bool = True,
+    ) -> tuple[dict, int, None]:
+        del client, length, draw, establish_session
+        calls.append(start)
+        if start == 0:
+            return (
+                {
+                    "draw": 1,
+                    "recordsTotal": 3,
+                    "recordsFiltered": 3,
+                    "data": [
+                        [
+                            "1",
+                            "ocds-j74acu-1-AN",
+                            "MDA",
+                            "T1",
+                            "1",
+                            "2024-01-01",
+                            "Awarded",
+                            "Co",
+                            "2024",
+                        ],
+                        [
+                            "2",
+                            "ocds-j74acu-2-AN",
+                            "MDA",
+                            "T2",
+                            "2",
+                            "2024-01-02",
+                            "Awarded",
+                            "Co",
+                            "2024",
+                        ],
+                    ],
+                },
+                200,
+                None,
+            )
+        return (
+            {
+                "draw": 2,
+                "recordsTotal": 3,
+                "recordsFiltered": 3,
+                "data": [
+                    [
+                        "3",
+                        "ocds-j74acu-3-AN",
+                        "MDA",
+                        "T3",
+                        "3",
+                        "2024-01-03",
+                        "Awarded",
+                        "Co",
+                        "2024",
+                    ],
+                ],
+            },
+            200,
+            None,
+        )
+
+    monkeypatch.setattr(
+        "naijaledger.finance.anambra_awarded_fetch.try_fetch_datatables_payload",
+        fake_try,
+    )
+    monkeypatch.setattr(
+        "naijaledger.finance.anambra_awarded_fetch._DATATABLES_PAGE_SIZE",
+        2,
+    )
+    result = fetch_anambra_awarded_contracts_html(client=httpx.Client(), max_rows=None)
+    assert result["strategy"] == "datatables_api"
+    assert result["row_count"] == 3
+    assert calls == [0, 2]
+
+
+def test_datatables_fails_closed_on_short_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    publication = (_FIXTURES / "anambra_award_publication_snippet.html").read_bytes()
+
+    def fake_try(client: httpx.Client, **_kwargs: object):  # noqa: ARG001
+        return (
+            {
+                "draw": 1,
+                "recordsTotal": 50,
+                "recordsFiltered": 50,
+                "data": [
+                    [
+                        "1",
+                        "ocds-j74acu-only-AN",
+                        "MDA",
+                        "T",
+                        "1",
+                        "2024-01-01",
+                        "Awarded",
+                        "Co",
+                        "2024",
+                    ]
+                ],
+            },
+            200,
+            None,
+        )
+
+    class _FakeResponse:
+        status_code = 200
+        content = publication
+        headers = {"content-type": "text/html; charset=UTF-8"}
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _FakeClient:
+        def get(self, url: str, **kwargs: object) -> _FakeResponse:  # noqa: ARG002
+            return _FakeResponse()
+
+        def close(self) -> None:
+            return None
+
+    monkeypatch.setattr(
+        "naijaledger.finance.anambra_awarded_fetch.try_fetch_datatables_payload",
+        fake_try,
+    )
+    monkeypatch.setattr(
+        "naijaledger.finance.anambra_awarded_fetch._DATATABLES_PAGE_SIZE",
+        1000,
+    )
+    result = fetch_anambra_awarded_contracts_html(client=_FakeClient(), max_rows=None)
+    # Short DataTables page → fall back to publication reshape, not silent sample.
+    assert result["strategy"] == "award_publication_reshape"
 
 
 def test_fetch_falls_back_to_award_publication(
@@ -85,7 +228,7 @@ def test_fetch_falls_back_to_award_publication(
 ) -> None:
     publication = (_FIXTURES / "anambra_award_publication_snippet.html").read_bytes()
 
-    def fake_try(client: httpx.Client, *, length: int = 100):  # noqa: ARG001
+    def fake_try(client: httpx.Client, **_kwargs: object):  # noqa: ARG001
         return (
             None,
             403,

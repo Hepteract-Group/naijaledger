@@ -28,7 +28,7 @@ Derives from `docs/architecture/SYSTEM_DESIGN.md` §4.5–4.7 and `specs/0012-oc
   - Live portal crawls (#198, #199, #204).
   - Ogun (#200). That API has no licence.
   - Emailing state bureaux. Freedom of Information requests.
-  - Copying Oyo or Plateau releases into the canonical store.
+  - Loading non-PDDL OCP states **without** a founder `Ingest override: founder-directed-…` token (Oyo/Plateau are in scope **with** that token — see §3.4).
   - Implementing the public API/UI chrome for the retrieval date in the same PR as the loader (#206).
 
 ## 3. Design
@@ -39,8 +39,11 @@ for each publication in the table below:
       if missing → skip_reason=no_licence_record, do not download
   GET the publication HTML page (timeout 30s)
   parse the licence field (fail closed if that field is missing)
-  if the licence field is not Open Data Commons Public Domain Dedication and Licence (PDDL):
-      record skip_reason=no_open_licence and do not download
+  if signed record has Ingest override: founder-directed-…:
+      require exact casefolded match to the signed non-PDDL phrase (§3.3)
+      else → skip_reason=licence_mismatch / licence_not_pddl as applicable
+  else if the licence field is not PDDL (Open Data Commons Public Domain Dedication and Licence):
+      record skip_reason=no_open_licence / licence_not_pddl and do not download
       continue
   if the page licence field names a different licence than the signed record (see §3.3):
       record skip_reason=licence_mismatch and do not download
@@ -196,12 +199,12 @@ One row per publication, including Oyo and Plateau (so the refusal is visible in
 | jurisdiction | `state` |
 | region | the state name in the table |
 | category | `procurement` |
-| url | the download URL. For Oyo and Plateau, the publication page URL, because we do not download |
+| url | the download URL for all nine states (including Oyo/Plateau under founder override) |
 | fetch_method | `api` |
 | format | `json` |
 | ingest_role | `leaf` |
 | expected_cadence | unset (`null`) — see §3 |
-| approved_by | `human:issue-203` |
+| approved_by | `human:issue-203` for the seven PDDL states; `human:founder-2026-12-11` for Oyo and Plateau |
 
 `apply_seed_catalog` takes one run-wide `approved_by`. Do not pass `human:issue-203` as that argument. Put it on the catalog entry. A fresh seed must leave the July sources on `human:decision-brief-2026-07-07`. If the per-entry `approved_by` field from `specs/0040-govspend-payments.md` (#179, may still be unmerged) is not on this branch yet, add it here. Same for widening `ProvenanceContext.region` to `dict[str, str | float] | None` if 0040 has not landed.
 
@@ -256,7 +259,7 @@ state publication_id retrieved_on releases awards_written awards_positive_amount
 - [ ] An award with a missing `id` still writes once, with `meta.ocds_award_id = "{ocid}:award:0"`, and a second load does not insert another award.
 - [ ] A tender-only release writes a tender and zero awards.
 - [ ] Missing `docs/licences/ocp-state-{slug}.md` produces `skip_reason=no_licence_record` and does not call the downloader.
-- [ ] A signed licence record whose phrase is not PDDL produces `skip_reason=licence_not_pddl` and does not call the downloader.
+- [ ] A signed licence record whose phrase is not PDDL and which lacks `Ingest override: founder-directed-…` produces `skip_reason=licence_not_pddl` and does not call the downloader. With the founder token and an exact page-phrase match, Oyo/Plateau download.
 - [ ] A publication page fixture whose licence field is empty or absent produces `skip_reason=no_open_licence` and does not call the downloader.
 - [ ] A publication page fixture that mentions “Public Domain Dedication” only outside the licence field produces `skip_reason=no_open_licence` and does not call the downloader.
 - [ ] A page whose licence field names a different licence (not PDDL / not containing “public domain dedication”) produces `skip_reason=licence_mismatch` and does not call the downloader.
@@ -269,7 +272,7 @@ state publication_id retrieved_on releases awards_written awards_positive_amount
 - [ ] `tenders.meta` contains `ocp_publication_id`, `ocp_retrieved_on` (`2022-06-03` for publication 102), `source_kind=ocp_registry`, and `attribution`.
 - [ ] Updating that tender with a payload whose amount is null and whose `meta` omits `ocp_retrieved_on` leaves both the stored amount and `ocp_retrieved_on` in place.
 - [ ] A stored tender with `source_kind=live_portal` and a non-null amount is not overwritten by a later archive load with a different non-null amount for the same `ocid`.
-- [ ] A fresh seed leaves July sources on `human:decision-brief-2026-07-07` and sets seven rows to `human:issue-203` and two rows (Oyo, Plateau) to `approved_by=None` (proposed). The nine rows have `expected_cadence` null. Seeding them and calling `enqueue_due_fetch_jobs` queues no `fetch_source` job for those source ids.
+- [ ] A fresh seed leaves July sources on `human:decision-brief-2026-07-07`, seven PDDL rows on `human:issue-203`, and Oyo/Plateau on `human:founder-2026-12-11`. The nine rows have `expected_cadence` null. Seeding them and calling `enqueue_due_fetch_jobs` queues no `fetch_source` job for those source ids.
 - [ ] Existing Ekiti / portal-load unit tests still pass under default `identity="legacy"` (overwrite-with-null and wholesale meta replace unchanged).
 - [ ] Unit tests use fixtures only.
 
