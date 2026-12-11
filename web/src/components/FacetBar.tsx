@@ -1,4 +1,5 @@
 import type { FacetState } from "../api/facets";
+import { sortByDisplayLabel } from "../explore/sortOptions";
 
 type FacetBarProps = {
   state: string;
@@ -23,13 +24,16 @@ export function FacetBar({
   showYear = true,
   onChange,
 }: FacetBarProps) {
+  const orderedStates = sortByDisplayLabel(states, (row) => row.name);
+  const orderedLgas = sortByDisplayLabel(lgas, (name) => name);
+
   return (
     <div className="facet-bar" role="group" aria-label="Geography and year">
       <label className="explore-field">
         <span>State</span>
         <select value={state} onChange={(event) => onChange({ state: event.target.value })}>
           <option value="">All states</option>
-          {states.map((row) => (
+          {orderedStates.map((row) => (
             <option key={row.code} value={row.code}>
               {row.name}
             </option>
@@ -39,10 +43,10 @@ export function FacetBar({
       {showLga ? (
         <label className="explore-field">
           <span>LGA</span>
-          {lgas.length > 0 ? (
+          {orderedLgas.length > 0 ? (
             <select value={lga} onChange={(event) => onChange({ lga: event.target.value })}>
               <option value="">All LGAs</option>
-              {lgas.map((name) => (
+              {orderedLgas.map((name) => (
                 <option key={name} value={name}>
                   {name}
                 </option>

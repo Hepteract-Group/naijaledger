@@ -429,22 +429,10 @@ def list_public_facets(
     *,
     state: str | None = None,
 ) -> dict[str, Any]:
-    from naijaledger.finance.geo import STATE_CODE_TO_NAME, list_known_state_codes
+    from naijaledger.finance.geo import list_known_states_by_display_name
 
     state_code = state.strip().upper() if state and state.strip() else None
 
-    used_states = {
-        row[0]
-        for row in connection.execute(
-            text(
-                """
-                SELECT DISTINCT state_code FROM tenders
-                WHERE state_code IS NOT NULL
-                ORDER BY state_code
-                """
-            )
-        ).all()
-    }
     years = [
         int(row[0])
         for row in connection.execute(
@@ -466,12 +454,13 @@ def list_public_facets(
         lga_sql += " AND state_code = :state"
         lga_params["state"] = state_code
     lga_sql += " ORDER BY lga LIMIT 200"
-    lgas = [str(row[0]) for row in connection.execute(text(lga_sql), lga_params).all()]
-    # Prefer known list; put states that appear in data first.
-    ordered = [code for code in list_known_state_codes() if code in used_states] + [
-        code for code in list_known_state_codes() if code not in used_states
-    ]
-    states = [{"code": code, "name": STATE_CODE_TO_NAME[code]} for code in ordered]
+    # Stable A–Z by label (SQL ORDER BY is locale-dependent; casefold matches product rule).
+    lgas = sorted(
+        (str(row[0]) for row in connection.execute(text(lga_sql), lga_params).all()),
+        key=str.casefold,
+    )
+    # Always A–Z by display name — never promote used/demo states (e.g. Ekiti) to the top.
+    states = [{"code": code, "name": name} for code, name in list_known_states_by_display_name()]
     return {"states": states, "years": years, "lgas": lgas}
 
 

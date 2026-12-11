@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { applyTheme, resolveInitialTheme, toggleTheme } from "./theme";
@@ -755,9 +755,12 @@ describe("App routes", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Where the money lands" })).toBeTruthy();
     expect(await screen.findByText(/guided sample map/i)).toBeTruthy();
-    const canvas = screen.getByTestId("nigeria-map");
-    expect(canvas.getAttribute("data-focus-id")).toBe("BY");
-    expect(canvas.getAttribute("data-selected-id")).toBe("BY");
+    // Selection syncs in an effect after demo rows load — wait rather than race.
+    await waitFor(() => {
+      const canvas = screen.getByTestId("nigeria-map");
+      expect(canvas.getAttribute("data-focus-id")).toBe("BY");
+      expect(canvas.getAttribute("data-selected-id")).toBe("BY");
+    });
     expect(screen.getByDisplayValue("Bayelsa")).toBeTruthy();
   });
 

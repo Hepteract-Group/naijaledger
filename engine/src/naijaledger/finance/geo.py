@@ -54,3 +54,8 @@ def parse_fiscal_year(raw: str | None) -> int | None:
 
 def list_known_state_codes() -> list[str]:
     return sorted(STATE_CODE_TO_NAME.keys())
+
+
+def list_known_states_by_display_name() -> list[tuple[str, str]]:
+    """Return ``(code, name)`` pairs sorted A–Z by display label (English, casefold)."""
+    return sorted(STATE_CODE_TO_NAME.items(), key=lambda item: item[1].casefold())
