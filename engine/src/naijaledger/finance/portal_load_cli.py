@@ -36,13 +36,21 @@ _PORTAL_URLS: dict[PortalSource, str] = {
 
 
 def _latest_html_document(connection: Connection, source_id: UUID) -> Document | None:
+    # Prefer Anambra derived awarded-contracts tables over any other HTML docs.
     row = connection.execute(
         text(
             """
             SELECT id
             FROM documents
             WHERE source_id = :source_id AND format = 'html'
-            ORDER BY created_at DESC
+            ORDER BY
+              CASE
+                WHEN meta -> 'anambra_awarded_fetch' ->> 'role'
+                     = 'derived_awarded_contracts_table'
+                THEN 0
+                ELSE 1
+              END,
+              created_at DESC
             LIMIT 1
             """
         ),

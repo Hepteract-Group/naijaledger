@@ -105,6 +105,7 @@ def scrapling_fetch_source(
             requested_at=when,
             settings=settings,
             http_client=http_client,
+            max_rows=None,
         )
 
     page = fetch_url_with_scrapling(source.url, settings=settings)

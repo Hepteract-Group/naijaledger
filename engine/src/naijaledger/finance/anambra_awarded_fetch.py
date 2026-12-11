@@ -43,7 +43,8 @@ from sqlalchemy.engine import Connection
 from naijaledger.archive.storage import store_raw_bytes
 from naijaledger.config import Settings, load_settings
 from naijaledger.documents.service import upsert_document_from_fetch
-from naijaledger.fetch.capture import FetchCaptureResult, now_utc, persist_fetch_capture
+from naijaledger.fetch.capture import FetchCaptureResult, fetch_ok, now_utc, persist_fetch_capture
+from naijaledger.fetch.service import create_fetch_record
 from naijaledger.finance.adapters import ANAMBRA_URL
 from naijaledger.finance.html_portal import parse_portal_date
 from naijaledger.http.client import create_http_client
@@ -68,7 +69,6 @@ _TR_SPLIT = re.compile(r"<tr\b[^>]*>", re.IGNORECASE)
 _TD_SPLIT = re.compile(r"<td\b[^>]*>", re.IGNORECASE)
 _TH_SPLIT = re.compile(r"<th\b[^>]*>", re.IGNORECASE)
 _TAG = re.compile(r"<[^>]+>")
-_YEAR = re.compile(r"\b((?:19|20)\d{2})\b")
 
 FetchStrategy = Literal["datatables_api", "award_publication_reshape"]
 
@@ -152,14 +152,6 @@ def _cell(row: list[str], index: int | None) -> str:
     if index is None or index >= len(row):
         return ""
     return row[index].strip()
-
-
-def _budget_year(*candidates: str) -> str:
-    for raw in candidates:
-        match = _YEAR.search(raw)
-        if match is not None:
-            return match.group(1)
-    return ""
 
 
 def _release_date_cell(raw: str) -> str:
@@ -341,10 +333,7 @@ def datatables_payload_to_awarded_contracts_html(
         if ocid in seen:
             continue
         seen.add(ocid)
-        if not row.get("budget_year"):
-            row["budget_year"] = _budget_year(
-                row.get("award_date", ""), row.get("release_date", "")
-            )
+        # Leave budget_year blank when the payload omits it — do not invent from dates.
         mapped.append(row)
         if max_rows is not None and len(mapped) >= max_rows:
             break
@@ -527,33 +516,36 @@ def anambra_awarded_fetch_source(
             bucket=bucket,
         )
 
-    # Always archive the unmodified upstream body first (even if reshape is empty).
-    raw_capture = persist_fetch_capture(
+    # Archive unmodified upstream on the fetch record only (no HTML document row).
+    raw_headers = {"content-type": fetched["raw_content_type"]}
+    raw_store = store_raw_bytes(
+        minio_client,
+        bucket,
+        fetched["raw_body"],
+        content_type=fetched["raw_content_type"],
+    )
+    raw_ok = fetch_ok(fetched["raw_status_code"])
+    raw_record = create_fetch_record(
         connection,
-        source,
+        source_id=source.id,
         url=fetched["source_url"],
         requested_at=when,
         status_code=fetched["raw_status_code"],
-        body=fetched["raw_body"],
-        headers={"content-type": fetched["raw_content_type"]},
-        error=None,
-        minio_client=minio_client,
-        bucket=bucket,
-        document_title="Anambra awards upstream capture",
-        document_meta={
-            "anambra_awarded_fetch": {
-                "role": "raw_upstream",
-                "strategy": fetched["strategy"],
-                "catalog_leaf": ANAMBRA_URL,
-                "datatables_admin_path_broken": ANAMBRA_DATATABLES_ADMIN_API_PATH,
-                "api_status_code": fetched["api_status_code"],
-                "api_error": fetched["api_error"],
-                "row_count": fetched["row_count"],
-            }
-        },
+        ok=raw_ok,
+        byte_count=len(fetched["raw_body"]),
+        sha256=raw_store["content_hash"],
+        headers=raw_headers,
+        error=None if raw_ok else f"HTTP {fetched['raw_status_code']}",
+        archive_key=raw_store["archive_key"],
     )
-    if not raw_capture["ok"] or raw_capture["archive_key"] is None:
-        return raw_capture
+    if not raw_ok:
+        return FetchCaptureResult(
+            fetch_record_id=raw_record.id,
+            ok=False,
+            archive_key=raw_store["archive_key"],
+            content_hash=raw_store["content_hash"],
+            document_id=None,
+        )
 
     if fetched["row_count"] < 1:
         logger.warning(
@@ -561,11 +553,11 @@ def anambra_awarded_fetch_source(
             fetched["api_error"],
         )
         return FetchCaptureResult(
-            fetch_record_id=raw_capture["fetch_record_id"],
+            fetch_record_id=raw_record.id,
             ok=False,
-            archive_key=raw_capture["archive_key"],
-            content_hash=raw_capture["content_hash"],
-            document_id=raw_capture["document_id"],
+            archive_key=raw_store["archive_key"],
+            content_hash=raw_store["content_hash"],
+            document_id=None,
         )
 
     derived = store_raw_bytes(
@@ -584,29 +576,30 @@ def anambra_awarded_fetch_source(
             "row_count": fetched["row_count"],
             "catalog_leaf": ANAMBRA_URL,
             "datatables_admin_path_broken": ANAMBRA_DATATABLES_ADMIN_API_PATH,
-            "raw_archive_key": raw_capture["archive_key"],
-            "raw_sha256": raw_capture["content_hash"],
-            "raw_fetch_record_id": str(raw_capture["fetch_record_id"]),
+            "raw_archive_key": raw_store["archive_key"],
+            "raw_sha256": raw_store["content_hash"],
+            "raw_fetch_record_id": str(raw_record.id),
         }
     }
     upsert = upsert_document_from_fetch(
         connection,
         source_id=source.id,
-        first_fetch_id=raw_capture["fetch_record_id"],
+        first_fetch_id=raw_record.id,
         sha256=derived["content_hash"],
         archive_key=derived["archive_key"],
         format="html",
         title="Anambra awarded contracts (populated)",
         meta=meta,
     )
+    # last_success_hash tracks the upstream payload, not the derived table.
     record_fetch_success(
         connection,
         source.id,
         fetched_at=when,
-        content_hash=derived["content_hash"],
+        content_hash=raw_store["content_hash"],
     )
     return FetchCaptureResult(
-        fetch_record_id=raw_capture["fetch_record_id"],
+        fetch_record_id=raw_record.id,
         ok=True,
         archive_key=derived["archive_key"],
         content_hash=derived["content_hash"],

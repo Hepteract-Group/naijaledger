@@ -12,6 +12,7 @@ from sqlalchemy import text
 
 from naijaledger.archive.types import ArchiveStoreResult
 from naijaledger.documents.service import get_document
+from naijaledger.fetch.scrapling_fetch import scrapling_fetch_source
 from naijaledger.finance.anambra_awarded_fetch import (
     ANAMBRA_AWARD_PUBLICATION_URL,
     ANAMBRA_DATATABLES_API_URL,
@@ -23,7 +24,7 @@ from naijaledger.finance.anambra_awarded_fetch import (
 from naijaledger.finance.html_portal import anambra_html_to_ocds_package
 from naijaledger.seeds.catalog import SEED_ADDED_BY
 from naijaledger.sources.models import SourceCreate
-from naijaledger.sources.service import create_source
+from naijaledger.sources.service import approve_source, create_source
 
 _FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -207,3 +208,61 @@ def test_anambra_awarded_fetch_source_archives_raw_and_derived(
 
     package = anambra_html_to_ocds_package(stored[document.sha256])
     assert package["meta"]["release_count"] == 2
+
+    html_docs = db_connection.execute(
+        text("SELECT count(*) FROM documents WHERE source_id = :id AND format = 'html'"),
+        {"id": source.id},
+    ).scalar_one()
+    # Only the derived awarded-contracts table is an HTML document (raw stays on fetch).
+    assert html_docs == 1
+
+
+def test_scrapling_fetch_routes_anambra_to_populated_path(
+    db_connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Anambra scrapling route",
+            jurisdiction="state",
+            region="Anambra",
+            category="procurement",
+            url="https://eprocure.bpp.an.gov.ng/awarded_contracts.php",
+            fetch_method="scrapling",
+            format="html",
+            added_by=SEED_ADDED_BY,
+        ),
+    )
+    approve_source(db_connection, source.id, approved_by="test")
+    called: dict[str, bool] = {"anambra": False}
+
+    def fake_anambra(*args: object, **kwargs: object) -> object:
+        called["anambra"] = True
+        assert kwargs.get("max_rows") is None
+        return {
+            "fetch_record_id": source.id,
+            "ok": True,
+            "archive_key": "sha256/x",
+            "content_hash": "x",
+            "document_id": source.id,
+        }
+
+    def boom(*args: object, **kwargs: object) -> object:
+        raise AssertionError("static scrapling must not run for Anambra awards leaf")
+
+    monkeypatch.setattr(
+        "naijaledger.fetch.scrapling_fetch.anambra_awarded_fetch_source",
+        fake_anambra,
+    )
+    monkeypatch.setattr(
+        "naijaledger.fetch.scrapling_fetch.fetch_url_with_scrapling",
+        boom,
+    )
+    scrapling_fetch_source(
+        db_connection,
+        source,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert called["anambra"] is True
