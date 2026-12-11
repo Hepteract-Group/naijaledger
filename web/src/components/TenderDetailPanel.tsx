@@ -59,9 +59,8 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
               awards: [],
               awardsApiReady: false,
               contractLabel: UNAVAILABLE_LABEL,
-              statusLabel: tender.portal_status?.trim()
-                ? tender.portal_status.trim()
-                : UNAVAILABLE_LABEL,
+              statusLabel: UNAVAILABLE_LABEL,
+              portalStatusLabel: formatPortalFieldSlot(tender.portal_status),
               publicationDateLabel: formatPortalFieldSlot(tender.publication_date),
               portalClassLabel: formatPortalFieldSlot(tender.portal_class),
               biddingWindowLabel: formatBiddingWindowSlot(
@@ -85,6 +84,7 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
   const ocidLabel = displayOrDash(view?.ocid ?? tender.ocid);
   const contractLabel = view?.contractLabel ?? UNAVAILABLE_LABEL;
   const statusLabel = view?.statusLabel ?? UNAVAILABLE_LABEL;
+  const portalStatusLabel = view?.portalStatusLabel ?? formatPortalFieldSlot(tender.portal_status);
   const publicationDateLabel =
     view?.publicationDateLabel ?? formatPortalFieldSlot(tender.publication_date);
   const portalClassLabel = view?.portalClassLabel ?? formatPortalFieldSlot(tender.portal_class);
@@ -155,6 +155,10 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
       <div>
         <dt>Status</dt>
         <dd>{loading ? "Loading…" : statusLabel}</dd>
+      </div>
+      <div>
+        <dt>Portal status</dt>
+        <dd>{loading ? "Loading…" : portalStatusLabel}</dd>
       </div>
       <div>
         <dt>Publication date</dt>

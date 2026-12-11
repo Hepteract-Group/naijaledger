@@ -46,9 +46,25 @@ describe("tender drill-down formatters", () => {
     expect(formatStatusSlot([])).toBe(EMPTY_ARCHIVE_LABEL);
   });
 
-  it("prefers portal listing status over empty contracts", () => {
-    expect(formatStatusSlot([], "Valid")).toBe("Valid");
-    expect(formatStatusSlot([], "  Ongoing  ")).toBe("Ongoing");
+  it("keeps contract Status separate from portal listing status", () => {
+    expect(formatStatusSlot([])).toBe(EMPTY_ARCHIVE_LABEL);
+    expect(
+      formatStatusSlot([
+        {
+          id: "c1",
+          award_id: null,
+          supplier_id: "s1",
+          agency_id: "a1",
+          value_amount: 1,
+          currency: "NGN",
+          signed_at: null,
+          status: "active",
+          ocp_retrieved_on: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ]),
+    ).toBe("active");
   });
 
   it("prefixes bidding window when present", () => {
@@ -206,6 +222,7 @@ describe("resolveTenderDrilldown", () => {
     expect(view.awards[0]?.awardedAtLabel).toBe("2024-06-15");
     expect(view.contractLabel).toBe(EMPTY_ARCHIVE_LABEL);
     expect(view.statusLabel).toBe(EMPTY_ARCHIVE_LABEL);
+    expect(view.portalStatusLabel).toBe(EMPTY_ARCHIVE_LABEL);
     expect(view.publicationDateLabel).toBe(EMPTY_ARCHIVE_LABEL);
     expect(view.portalClassLabel).toBe(EMPTY_ARCHIVE_LABEL);
     expect(view.provenanceApiReady).toBe(true);
@@ -251,9 +268,66 @@ describe("resolveTenderDrilldown", () => {
     );
 
     const view = await resolveTenderDrilldown(enriched);
-    expect(view.statusLabel).toBe("Valid");
+    expect(view.statusLabel).toBe(EMPTY_ARCHIVE_LABEL);
+    expect(view.portalStatusLabel).toBe("Valid");
     expect(view.publicationDateLabel).toBe("2026-07-06");
     expect(view.portalClassLabel).toBe("GOVERNMENT ORGANISATION (GO)");
+  });
+
+  it("keeps contract status visible when portal status is also present", async () => {
+    const enriched: PublicTender = {
+      ...tender,
+      portal_status: "Valid",
+      publication_date: "2026-07-06",
+      portal_class: null,
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/journey")) {
+          return {
+            ok: true,
+            json: async () => ({
+              tender: enriched,
+              agency: {
+                id: tender.agency_id,
+                canonical_name: "Ekiti State Ministry",
+                party_type: "agency",
+              },
+              awards: [],
+              contracts: [
+                {
+                  id: "c1",
+                  award_id: null,
+                  supplier_id: "s1",
+                  agency_id: tender.agency_id,
+                  value_amount: 1,
+                  currency: "NGN",
+                  signed_at: "2024-08-01T00:00:00Z",
+                  status: "active",
+                  ocp_retrieved_on: null,
+                  created_at: "2026-01-01T00:00:00Z",
+                  updated_at: "2026-01-01T00:00:00Z",
+                },
+              ],
+              payments: [],
+              provenance: {
+                edge_count: 0,
+                status: "missing",
+                documents: [],
+                edges: [],
+              },
+            }),
+          };
+        }
+        throw apiFailure(500);
+      }),
+    );
+
+    const view = await resolveTenderDrilldown(enriched);
+    expect(view.statusLabel).toBe("active");
+    expect(view.portalStatusLabel).toBe("Valid");
   });
 
   it("falls back to party GET + awards list when journey is missing", async () => {

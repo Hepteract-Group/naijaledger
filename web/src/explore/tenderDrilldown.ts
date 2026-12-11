@@ -31,7 +31,10 @@ export type TenderDrilldownView = {
   /** True when awards list/journey responded (even if empty). */
   awardsApiReady: boolean;
   contractLabel: string;
+  /** OCDS/contract lifecycle status when known — not portal listing status. */
   statusLabel: string;
+  /** Portal-declared listing status (human-readable when known). */
+  portalStatusLabel: string;
   /** Portal publication date (ISO) when known; empty-archive honesty otherwise. */
   publicationDateLabel: string;
   /** Portal contractor class when known; empty-archive honesty otherwise. */
@@ -85,14 +88,8 @@ export function formatContractSlot(contracts: PublicJourneyContract[]): string {
   return `On file${extra}`;
 }
 
-export function formatStatusSlot(
-  contracts: PublicJourneyContract[],
-  tenderMetaStatus?: string | null,
-): string {
-  const fromMeta = tenderMetaStatus?.trim();
-  if (fromMeta) {
-    return fromMeta;
-  }
+/** Contract lifecycle status only — portal listing status has its own slot. */
+export function formatStatusSlot(contracts: PublicJourneyContract[]): string {
   for (const contract of contracts) {
     const status = contract.status?.trim();
     if (status) {
@@ -188,7 +185,8 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
       ),
       awardsApiReady: true,
       contractLabel: formatContractSlot(journey.contracts),
-      statusLabel: formatStatusSlot(journey.contracts, portalStatus),
+      statusLabel: formatStatusSlot(journey.contracts),
+      portalStatusLabel: formatPortalFieldSlot(portalStatus),
       publicationDateLabel: formatPortalFieldSlot(publicationDate),
       portalClassLabel: formatPortalFieldSlot(portalClass),
       biddingWindowLabel: formatBiddingWindowSlot(
@@ -241,8 +239,9 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
     awardsApiReady,
     // Journey not obtained — do not claim contracts/status are absent from the archive.
     contractLabel: UNAVAILABLE_LABEL,
-    // Portal listing fields are on the tender DTO; use them when present.
-    statusLabel: tender.portal_status?.trim() ? tender.portal_status.trim() : UNAVAILABLE_LABEL,
+    statusLabel: UNAVAILABLE_LABEL,
+    // Portal listing fields live on the tender DTO even when journey fails.
+    portalStatusLabel: formatPortalFieldSlot(tender.portal_status),
     publicationDateLabel: formatPortalFieldSlot(tender.publication_date),
     portalClassLabel: formatPortalFieldSlot(tender.portal_class),
     biddingWindowLabel,

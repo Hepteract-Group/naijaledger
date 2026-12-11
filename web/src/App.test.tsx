@@ -394,14 +394,15 @@ describe("App routes", () => {
     expect(within(detail).getByText("Agency")).toBeTruthy();
     expect(within(detail).getByText("OCID")).toBeTruthy();
     expect(within(detail).getByText("Bidding window")).toBeTruthy();
+    expect(within(detail).getByText("Portal status")).toBeTruthy();
     expect(within(detail).getByText("Publication date")).toBeTruthy();
     expect(within(detail).getByText("Portal class")).toBeTruthy();
     // Portal listing fields come from the tender DTO even when journey fails.
     expect(await within(detail).findByText("Valid")).toBeTruthy();
     expect(within(detail).getByText("2024-06-01")).toBeTruthy();
     expect(within(detail).getByText("LIMITED LIABILITY COMPANY (LIMITED BY SHARES)")).toBeTruthy();
-    // Awards/contract APIs absent → unavailable, not a false empty-archive claim.
-    expect(within(detail).getAllByText("Not available yet").length).toBeGreaterThanOrEqual(2);
+    // Awards/contract/Status APIs absent → unavailable; portal fields stay separate.
+    expect(within(detail).getAllByText("Not available yet").length).toBeGreaterThanOrEqual(3);
     expect(within(detail).getByText("Not in this archive yet")).toBeTruthy();
     expect(await within(detail).findByText("Provenance missing")).toBeTruthy();
   });
