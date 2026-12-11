@@ -24,7 +24,11 @@ _MONTHS = {
 }
 
 # Real OCP pages use <dt>License:</dt><dd>…</dd> in the publication metadata block.
-_LICENCE_DT_DD = re.compile(r"(?is)<dt[^>]*>\s*Licen[cs]e\s*:?\s*</dt>\s*<dd[^>]*>(.*?)</dd>")
+# Live OCP pages (2026-12) label the field "Publisher's license:"; older fixtures
+# used bare "License:" / "Licence:". Match both; still require a labelled <dt>/<dd>.
+_LICENCE_DT_DD = re.compile(
+    r"(?is)<dt[^>]*>\s*(?:Publisher'?s\s+)?Licen[cs]e\s*:?\s*</dt>\s*<dd[^>]*>(.*?)</dd>"
+)
 # Real OCP pages use <dt>Last retrieved:</dt><dd>Mon D, YYYY</dd>.
 # Tolerate trailing tooltip markup inside the <dt> (same pattern as other OCP labels).
 _LAST_RETRIEVED_DT_DD = re.compile(

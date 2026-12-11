@@ -43,6 +43,7 @@ naijaledger-anomaly-backtest = "naijaledger.anomaly.backtest_cli:run"
 naijaledger-portal-load = "naijaledger.finance.portal_load_cli:run"
 naijaledger-amount-crosscheck = "naijaledger.finance.amount_crosscheck_cli:run"
 naijaledger-ocp-load = "naijaledger.finance.ocp_load_cli:run"
+naijaledger-govspend-load = "naijaledger.finance.govspend_load_cli:run"
 naijaledger-graph-rebuild = "naijaledger.graph.rebuild_cli:run"
 
 [build-system]
