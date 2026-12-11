@@ -19,11 +19,10 @@ export function describeApiLoadError(error: unknown): ApiLoadErrorCopy {
         showEngineHint: false,
       };
     }
-    // Engine answered with an error — do not diagnose as “engine down”.
     if (error.status >= 500) {
       return {
-        summary: "The API hit a server error. Try again in a moment.",
-        showEngineHint: false,
+        summary: "Could not reach the API.",
+        showEngineHint: true,
       };
     }
     return {

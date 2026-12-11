@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -24,6 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
 from naijaledger.archive.storage import store_raw_bytes
+from naijaledger.archive.types import ArchiveStoreResult
 from naijaledger.documents.service import upsert_document_from_fetch
 from naijaledger.extractions.models import ExtractionCreate, ProvenanceEdgeCreate
 from naijaledger.extractions.service import (
@@ -52,24 +54,6 @@ ATTRIBUTION = (
 )
 METHOD_VERSION = "govspend-load-1"
 
-_CORP_MARKERS = (
-    " LTD",
-    "LIMITED",
-    " PLC",
-    "NIGERIA",
-    "COMPANY",
-    "ENTERPRISE",
-    "VENTURES",
-    "SERVICES",
-    "AGENCY",
-    "BANK",
-    "MINISTRY",
-    "COMMISSION",
-    "CORPORATION",
-    "UNIVERSITY",
-    "HOSPITAL",
-)
-
 
 @dataclass(frozen=True)
 class GovSpendLoadSummary:
@@ -79,14 +63,8 @@ class GovSpendLoadSummary:
     skipped: int
 
 
-def beneficiary_party_type(name: str) -> str:
-    """Heuristic party_type for a GovSpend beneficiary display name."""
-    upper = name.upper()
-    if any(marker in upper for marker in _CORP_MARKERS) or upper.endswith(("LTD", "PLC")):
-        return "company"
-    parts = [part for part in name.strip().split() if part]
-    if 2 <= len(parts) <= 4 and all(part[:1].isalpha() for part in parts):
-        return "person"
+def beneficiary_party_type(_name: str) -> str:
+    """Interim GovSpend beneficiaries are always `company` (founder / spec 0040)."""
     return "company"
 
 
@@ -221,7 +199,7 @@ def _ensure_source(connection: Connection) -> UUID:
 def _load_page_rows(
     connection: Connection,
     *,
-    rows: list[dict[str, Any]],
+    rows: list[Any],
     page: int,
     document_id: UUID,
     extraction_id: UUID,
@@ -230,6 +208,9 @@ def _load_page_rows(
     updated = 0
     skipped = 0
     for row in rows:
+        if not isinstance(row, dict):
+            skipped += 1
+            continue
         payment_no = str(row.get("payment_no") or "").strip()
         org = str(row.get("organization_name") or "").strip()
         beneficiary = str(row.get("beneficiary_name") or "").strip()
@@ -297,12 +278,103 @@ def _load_page_rows(
                     derivation="extracted",
                     confidence=1.0,
                     page=page,
-                    region={"page": float(page)},
+                    region={"payment_no": payment_no},
                     subject_type="payment",
                     subject_id=payment_id,
                 ),
             )
     return inserted, updated, skipped
+
+
+def _record_failed_fetch(
+    connection: Connection,
+    *,
+    source_id: UUID,
+    url: str,
+    status_code: int | None,
+    body: bytes,
+    stored: ArchiveStoreResult | None,
+    error: str,
+) -> None:
+    create_fetch_record(
+        connection,
+        source_id=source_id,
+        url=url,
+        requested_at=datetime.now(tz=UTC),
+        status_code=status_code,
+        ok=False,
+        byte_count=len(body),
+        sha256=stored["content_hash"] if stored is not None else None,
+        headers=None,
+        error=error,
+        archive_key=stored["archive_key"] if stored is not None else None,
+    )
+
+
+def _process_ok_page(
+    connection: Connection,
+    *,
+    source_id: UUID,
+    url: str,
+    page: int,
+    response: httpx.Response,
+    body: bytes,
+    stored: ArchiveStoreResult,
+    payload: dict[str, Any],
+) -> tuple[int, int, int]:
+    fetch = create_fetch_record(
+        connection,
+        source_id=source_id,
+        url=url,
+        requested_at=datetime.now(tz=UTC),
+        status_code=response.status_code,
+        ok=True,
+        byte_count=len(body),
+        sha256=stored["content_hash"],
+        headers={k: str(v) for k, v in response.headers.items()},
+        error=None,
+        archive_key=stored["archive_key"],
+    )
+    doc = upsert_document_from_fetch(
+        connection,
+        source_id=source_id,
+        first_fetch_id=fetch.id,
+        sha256=stored["content_hash"],
+        archive_key=stored["archive_key"],
+        format="json",
+        title=f"GovSpend payments page {page}",
+        meta={
+            "export_source": "download_page_api",
+            "page": page,
+            "attribution": ATTRIBUTION,
+        },
+    )
+    document_id = doc["document_id"]
+    results = payload.get("results") or []
+    if not isinstance(results, list):
+        results = []
+    extraction = create_extraction(
+        connection,
+        ExtractionCreate(
+            document_id=document_id,
+            method="json",
+            method_version=METHOD_VERSION,
+            derivation="extracted",
+            confidence=1.0,
+            ok=True,
+            payload={"page": page, "row_count": len(results)},
+            content_type="application/json",
+            content_type_conf=1.0,
+            status="parsed",
+        ),
+    )
+    return _load_page_rows(
+        connection,
+        rows=results,
+        page=page,
+        document_id=document_id,
+        extraction_id=extraction.id,
+    )
 
 
 def run_govspend_load(
@@ -312,10 +384,17 @@ def run_govspend_load(
     bucket: str,
     max_pages: int = DEFAULT_MAX_PAGES,
     client: httpx.Client | None = None,
+    sleep: Callable[[float], None] | None = None,
 ) -> GovSpendLoadSummary:
+    """Load GovSpend payment pages with per-page commits.
+
+    Archive raw response bytes before JSON parse. Commit each page before the
+    next request so a later failure cannot roll back earlier fetch/payment rows.
+    """
     if max_pages < 1:
         raise ValueError("max_pages must be >= 1")
 
+    sleeper = sleep or time.sleep
     owns_client = client is None
     http = client or httpx.Client(
         timeout=60.0,
@@ -328,83 +407,97 @@ def run_govspend_load(
     try:
         with engine.begin() as connection:
             source_id = _ensure_source(connection)
-            for page in range(1, max_pages + 1):
-                url = f"{SOURCE_URL}?page={page}"
-                response = http.get(url)
-                if response.status_code in {401, 403}:
-                    response.raise_for_status()
-                response.raise_for_status()
-                body = response.content
+
+        for page in range(1, max_pages + 1):
+            url = f"{SOURCE_URL}?page={page}"
+            response = http.get(url)
+            body = response.content
+            status = response.status_code
+
+            # Fail-closed HTTP: archive what we got, record fetch, stop.
+            if status < 200 or status >= 300:
+                stored_err: ArchiveStoreResult | None = None
+                if body:
+                    stored_err = store_raw_bytes(
+                        minio_client,
+                        bucket,
+                        body,
+                        content_type="application/json",
+                    )
+                with engine.begin() as connection:
+                    _record_failed_fetch(
+                        connection,
+                        source_id=source_id,
+                        url=url,
+                        status_code=status,
+                        body=body,
+                        stored=stored_err,
+                        error=f"http_{status}",
+                    )
+                logger.warning("GovSpend stop page=%s status=%s", page, status)
+                break
+
+            # Happy path: archive bytes before parse so MinIO always has a fetch row.
+            stored = store_raw_bytes(
+                minio_client,
+                bucket,
+                body,
+                content_type="application/json",
+            )
+            try:
                 payload = response.json()
-                stored = store_raw_bytes(
-                    minio_client,
-                    bucket,
-                    body,
-                    content_type="application/json",
-                )
-                fetch = create_fetch_record(
+            except (json.JSONDecodeError, ValueError) as exc:
+                with engine.begin() as connection:
+                    _record_failed_fetch(
+                        connection,
+                        source_id=source_id,
+                        url=url,
+                        status_code=status,
+                        body=body,
+                        stored=stored,
+                        error=f"invalid_json:{exc}",
+                    )
+                logger.warning("GovSpend stop page=%s invalid JSON", page)
+                break
+
+            if not isinstance(payload, dict):
+                with engine.begin() as connection:
+                    _record_failed_fetch(
+                        connection,
+                        source_id=source_id,
+                        url=url,
+                        status_code=status,
+                        body=body,
+                        stored=stored,
+                        error="payload_not_object",
+                    )
+                logger.warning("GovSpend stop page=%s non-object payload", page)
+                break
+
+            with engine.begin() as connection:
+                page_ins, page_upd, page_skip = _process_ok_page(
                     connection,
                     source_id=source_id,
                     url=url,
-                    requested_at=datetime.now(tz=UTC),
-                    status_code=response.status_code,
-                    ok=True,
-                    byte_count=len(body),
-                    sha256=stored["content_hash"],
-                    headers={k: str(v) for k, v in response.headers.items()},
-                    error=None,
-                    archive_key=stored["archive_key"],
-                )
-                doc = upsert_document_from_fetch(
-                    connection,
-                    source_id=source_id,
-                    first_fetch_id=fetch.id,
-                    sha256=stored["content_hash"],
-                    archive_key=stored["archive_key"],
-                    format="json",
-                    title=f"GovSpend payments page {page}",
-                    meta={
-                        "export_source": "download_page_api",
-                        "page": page,
-                        "attribution": ATTRIBUTION,
-                    },
-                )
-                document_id = doc["document_id"]
-                extraction = create_extraction(
-                    connection,
-                    ExtractionCreate(
-                        document_id=document_id,
-                        method="json",
-                        method_version=METHOD_VERSION,
-                        derivation="extracted",
-                        confidence=1.0,
-                        ok=True,
-                        payload={"page": page, "row_count": len(payload.get("results") or [])},
-                        content_type="application/json",
-                        content_type_conf=1.0,
-                        status="parsed",
-                    ),
-                )
-                page_ins, page_upd, page_skip = _load_page_rows(
-                    connection,
-                    rows=list(payload.get("results") or []),
                     page=page,
-                    document_id=document_id,
-                    extraction_id=extraction.id,
+                    response=response,
+                    body=body,
+                    stored=stored,
+                    payload=payload,
                 )
-                inserted += page_ins
-                updated += page_upd
-                skipped += page_skip
-                pages_fetched += 1
-                logger.info(
-                    "GovSpend page=%s inserted=%s updated=%s skipped=%s",
-                    page,
-                    page_ins,
-                    page_upd,
-                    page_skip,
-                )
-                if page < max_pages:
-                    time.sleep(SLEEP_S)
+            inserted += page_ins
+            updated += page_upd
+            skipped += page_skip
+            pages_fetched += 1
+            logger.info(
+                "GovSpend page=%s inserted=%s updated=%s skipped=%s",
+                page,
+                page_ins,
+                page_upd,
+                page_skip,
+            )
+            if page < max_pages:
+                sleeper(SLEEP_S)
     finally:
         if owns_client:
             http.close()
