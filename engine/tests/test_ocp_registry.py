@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import httpx
 from sqlalchemy import text
 
+from naijaledger.finance.loader_pacing import LoaderPacing
 from naijaledger.finance.ocds import normalize_ocds_release
 from naijaledger.finance.ocds_load import load_normalized_release
 from naijaledger.finance.ocds_models import (
@@ -21,6 +22,7 @@ from naijaledger.finance.ocds_models import (
 )
 from naijaledger.finance.ocp_load import (
     LoadHooks,
+    _gate_publication,
     load_all_publications,
     load_publication_body,
     run_load_job,
@@ -695,6 +697,7 @@ def test_fetch_failed_retry_and_auth_stop(db_connection, monkeypatch, tmp_path) 
         _write_licence(tmp_path, pub.slug, pub.publication_id)
     pddl = (_FIXTURES / "ocp_page_pddl.html").read_text(encoding="utf-8")
     attempts: dict[str, int] = {}
+    pacing = LoaderPacing(max_retries=2)
 
     def http_get(url: str, timeout: float = 30.0):
         attempts[url] = attempts.get(url, 0) + 1
@@ -709,11 +712,11 @@ def test_fetch_failed_retry_and_auth_stop(db_connection, monkeypatch, tmp_path) 
         minio_client=MagicMock(),
         bucket="test",
         licences_dir=tmp_path,
-        hooks=LoadHooks(http_get=http_get, sleep=lambda _: None),
+        hooks=LoadHooks(http_get=http_get, sleep=lambda _: None, pacing=pacing),
         publications=pubs,
     )
     assert summaries[0].skip_reason == "fetch_failed"
-    assert attempts[publication_download_url("107")] == 2
+    assert attempts[publication_download_url("107")] == pacing.max_retries
     assert len(summaries) == 2
     assert summaries[1].skip_reason == "fetch_failed"
     assert summaries[1].auth_stop is True
@@ -1385,8 +1388,6 @@ def test_seed_approved_by_and_no_enqueue(db_connection) -> None:
 
 def test_oyo_plateau_approved_with_ingest_override(db_connection, monkeypatch, tmp_path) -> None:
     """Founder override: Oyo/Plateau are approved and load with non-PDDL records."""
-    from naijaledger.finance.ocp_load import _gate_publication
-
     _fake_store(monkeypatch)
     apply_seed_catalog(db_connection)
     oyo_url = "https://data.open-contracting.org/en/publication/106/download?name=full.jsonl.gz"
@@ -1417,13 +1418,13 @@ def test_oyo_plateau_approved_with_ingest_override(db_connection, monkeypatch, t
         publication_page_url("106"): (
             200,
             "<dl><dt>Publisher's license:</dt><dd>http://oyostate.gov.ng</dd></dl>"
-            "<dl><dt>Last retrieved:</dt><dd>2024-04-07</dd></dl>",
+            "<dl><dt>Last retrieved:</dt><dd>April 7, 2024</dd></dl>",
         ),
         publication_page_url("125"): (
             200,
             "<dl><dt>Publisher's license:</dt>"
             "<dd>The publisher has not declared a license</dd></dl>"
-            "<dl><dt>Last retrieved:</dt><dd>2025-11-12</dd></dl>",
+            "<dl><dt>Last retrieved:</dt><dd>November 12, 2025</dd></dl>",
         ),
     }
     hooks = LoadHooks(http_get=_http_factory(pages), sleep=lambda _: None)
