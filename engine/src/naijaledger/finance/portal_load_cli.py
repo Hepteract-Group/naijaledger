@@ -18,6 +18,7 @@ from naijaledger.documents.models import Document
 from naijaledger.documents.service import get_document
 from naijaledger.fetch.scrapling_fetch import scrapling_fetch_source
 from naijaledger.finance.adapters import ANAMBRA_URL, EKITI_URL, OSUN_URL
+from naijaledger.finance.anambra_awarded_fetch import anambra_awarded_fetch_source
 from naijaledger.finance.normalize_load import run_normalize_load_for_document
 from naijaledger.http.client import create_http_client
 from naijaledger.sources.models import SourceRecord
@@ -84,14 +85,26 @@ def run_portal_vertical_slice(
         if fetch and html_path is None:
             minio = create_minio_client(settings)
             with create_http_client(settings) as http_client:
-                result = scrapling_fetch_source(
-                    connection,
-                    portal,
-                    minio_client=minio,
-                    bucket=settings.minio_bucket,
-                    settings=settings,
-                    http_client=http_client,
-                )
+                if source == "anambra":
+                    # DataTables AJAX / award_publication reshape — not empty shell scrapling.
+                    result = anambra_awarded_fetch_source(
+                        connection,
+                        portal,
+                        minio_client=minio,
+                        bucket=settings.minio_bucket,
+                        settings=settings,
+                        http_client=http_client,
+                        max_rows=max_rows,
+                    )
+                else:
+                    result = scrapling_fetch_source(
+                        connection,
+                        portal,
+                        minio_client=minio,
+                        bucket=settings.minio_bucket,
+                        settings=settings,
+                        http_client=http_client,
+                    )
             if not result["ok"] or result["document_id"] is None:
                 msg = f"{source} fetch failed: {result}"
                 raise RuntimeError(msg)
