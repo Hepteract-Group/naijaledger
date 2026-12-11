@@ -159,8 +159,9 @@ shows an unreviewed accusation on a public page. See
 The code is under the [MIT licence](LICENSE). When you contribute code, you agree it is licensed
 the same way.
 
-**Data licence: TBD.** The licence for the data NaijaLedger itself publishes has not been decided,
-and MIT does not cover it. Do not assume one.
+**Data licence: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).** The data
+NaijaLedger itself publishes is under Creative Commons Attribution 4.0 International. MIT
+covers the code only; it does not cover that published data.
 
 We use the [Developer Certificate of Origin](https://developercertificate.org/) (DCO), not a
 CLA. You state that you wrote the change, or have the right to submit it, by signing off each
