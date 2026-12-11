@@ -4,10 +4,9 @@ import { demoFallbackReason } from "../api/failureMessage";
 import { fetchGraphSubgraph, toGraphDocument } from "../api/graph";
 import { CitedSource } from "../components/CitedSource";
 import { DataModeBanner } from "../components/DataModeBanner";
-import { FacetBar } from "../components/FacetBar";
 import { GraphCanvas } from "../components/GraphCanvas";
 import { InfoTip } from "../components/InfoTip";
-import { geoYearFacetPatch, parseGeoYearFacets } from "../explore/facets";
+import { parseGeoYearFacets } from "../explore/facets";
 import { getDemoGraph } from "../graph/fixtures";
 import {
   toForceGraphData,
@@ -15,16 +14,14 @@ import {
   type GraphDocument,
   type GraphNodeKind,
 } from "../graph/types";
-import { listStateMetrics } from "../map/fixtures";
 
-const KNOWN_STATES = listStateMetrics().map((row) => ({ code: row.id, name: row.name }));
 const DEMO_DOC = getDemoGraph();
 
 const KIND_OPTIONS: { kind: GraphNodeKind; label: string }[] = [
-  { kind: "party", label: "Parties" },
-  { kind: "tender", label: "Tenders" },
+  { kind: "party", label: "People & orgs" },
+  { kind: "tender", label: "Contracts" },
   { kind: "award", label: "Awards" },
-  { kind: "contract", label: "Contracts" },
+  { kind: "contract", label: "Signed deals" },
 ];
 
 const KIND_BLURB: Record<GraphNodeKind, string> = {
@@ -37,15 +34,17 @@ const KIND_BLURB: Record<GraphNodeKind, string> = {
 type LoadState =
   | { kind: "loading" }
   | { kind: "live"; doc: GraphDocument }
-  | { kind: "empty"; doc: GraphDocument }
   | { kind: "demo"; doc: GraphDocument; reason: string };
 
+type StarterMode = "sample" | "live";
+
 export function GraphPage() {
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const { state: facetState } = parseGeoYearFacets(params);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [selected, setSelected] = useState<ForceGraphNode | null>(null);
   const [query, setQuery] = useState("");
+  const [starter, setStarter] = useState<StarterMode>("live");
   const [enabledKinds, setEnabledKinds] = useState<GraphNodeKind[]>([
     "party",
     "tender",
@@ -67,20 +66,29 @@ export function GraphPage() {
             doc: DEMO_DOC,
             reason: "Memgraph unavailable",
           });
+          setStarter("sample");
           return;
         }
         const doc = toGraphDocument(payload);
+        // available + empty → guided sample (same fixture as offline), never a void
         if (doc.nodes.length === 0) {
-          setLoad({ kind: "empty", doc });
+          setLoad({
+            kind: "demo",
+            doc: DEMO_DOC,
+            reason: "live network has 0 nodes",
+          });
+          setStarter("sample");
           return;
         }
         setLoad({ kind: "live", doc });
+        setStarter("live");
       })
       .catch((error: unknown) => {
         if (cancelled) {
           return;
         }
         setLoad({ kind: "demo", doc: DEMO_DOC, reason: demoFallbackReason(error) });
+        setStarter("sample");
       });
     return () => {
       cancelled = true;
@@ -94,31 +102,22 @@ export function GraphPage() {
     nodes: [],
     links: [],
   };
-  const doc = load.kind === "loading" ? emptyLive : load.doc;
+  const showingSample = starter === "sample" || load.kind === "demo";
+  const liveDoc = load.kind === "live" ? load.doc : null;
+  const doc =
+    load.kind === "loading" ? emptyLive : showingSample ? DEMO_DOC : (liveDoc ?? DEMO_DOC);
   const data = useMemo(() => toForceGraphData(doc), [doc]);
   const focusKinds = useMemo(() => new Set(enabledKinds), [enabledKinds]);
-  const stateName = KNOWN_STATES.find((row) => row.code === facetState.toUpperCase())?.name ?? "";
+  const liveAvailable = load.kind === "live";
 
   const banner =
     load.kind === "loading"
       ? "Loading connections…"
-      : load.kind === "live"
-        ? "Live network of agencies, companies, and contracts"
-        : load.kind === "empty"
-          ? "No graph has been built for this view yet — try Explore after ingest"
-          : `Guided sample (${load.reason})`;
-
-  const patchParams = (patch: Record<string, string | null>) => {
-    const next = new URLSearchParams(params);
-    for (const [key, value] of Object.entries(patch)) {
-      if (value == null || value === "") {
-        next.delete(key);
-      } else {
-        next.set(key, value);
-      }
-    }
-    setParams(next, { replace: true });
-  };
+      : showingSample
+        ? load.kind === "demo"
+          ? `Live network is empty or offline (${load.reason}). Showing a labelled sample so the tool teaches itself. Not published claims.`
+          : "Showing the guided sample. Switch to live seed when the network has nodes."
+        : "Live network of agencies, companies, and contracts";
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -162,26 +161,31 @@ export function GraphPage() {
     });
   };
 
+  const exploreHref = selected
+    ? selected.kind === "party"
+      ? `/explore?resource=parties&q=${encodeURIComponent(selected.name)}`
+      : `/explore?resource=tenders&q=${encodeURIComponent(selected.name)}`
+    : facetState
+      ? `/explore?resource=tenders&state=${facetState}`
+      : "/explore";
+
   return (
     <div className="page page--graph">
       <header className="graph-hero">
         <div className="graph-hero__copy">
-          <h1 className="page__title">Graph</h1>
+          <h1 className="page__title">Who connects to whom</h1>
           <p className="page__lede">
-            Touch a node to meet an agency, company, or contract. Pull on the web — patterns of
-            winning and spending become harder to ignore
+            Never strand people on a blank canvas. Touch a node to meet an agency, company, or
+            contract — then walk the neighbours
             <InfoTip label="How to use the graph">
-              Filter by type, search a name, then click a node for a short briefing and source
-              links.
+              Filter by type, search a name, then click a node for a short briefing and an Explore
+              link.
             </InfoTip>
             .
           </p>
         </div>
-        {load.kind === "live" || load.kind === "demo" || load.kind === "empty" ? (
-          <DataModeBanner
-            mode={load.kind === "demo" ? "demo" : load.kind === "empty" ? "empty" : "live"}
-            message={banner}
-          />
+        {load.kind === "live" || load.kind === "demo" ? (
+          <DataModeBanner mode={showingSample ? "demo" : "live"} message={banner} />
         ) : (
           <p className="page__lede" role="status">
             {banner}
@@ -189,45 +193,32 @@ export function GraphPage() {
         )}
       </header>
 
-      <div className="explore-controls">
-        <FacetBar
-          state={facetState}
-          lga=""
-          year=""
-          states={KNOWN_STATES}
-          years={[]}
-          lgas={[]}
-          showLga={false}
-          showYear={false}
-          onChange={(patch) => {
-            patchParams(geoYearFacetPatch(patch));
-            if (patch.state) {
-              const name =
-                KNOWN_STATES.find((row) => row.code === patch.state?.toUpperCase())?.name ?? "";
-              if (name) {
-                setQuery(name);
-              }
-            }
-          }}
-        />
-      </div>
-
-      {facetState ? (
-        <p className="explore-hint">
-          Shared state facet with Explore/Map. Projection has no geo props yet — state seeds search
-          only
-          {stateName ? ` (${stateName})` : ""}.{" "}
-          <Link to={`/explore?resource=tenders&state=${facetState}`}>Open Explore</Link>
-        </p>
-      ) : null}
-
       <div className="graph-toolbar">
+        <label className="graph-search graph-starter">
+          <span>Start from</span>
+          <select
+            value={showingSample ? "sample" : "live"}
+            onChange={(event) => {
+              const next = event.target.value as StarterMode;
+              if (next === "live" && !liveAvailable) {
+                return;
+              }
+              setStarter(next);
+              setSelected(null);
+            }}
+          >
+            <option value="sample">Sample story</option>
+            <option value="live" disabled={!liveAvailable}>
+              Live seed{liveAvailable ? "" : " (unavailable)"}
+            </option>
+          </select>
+        </label>
         <label className="graph-search">
           <span className="sr-only">Search nodes</span>
           <input
             type="search"
             value={query}
-            placeholder="Search parties, tenders…"
+            placeholder="Search people, orgs, contracts…"
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
@@ -280,14 +271,18 @@ export function GraphPage() {
         </section>
 
         <aside className="graph-side">
-          <section className="graph-panel">
+          <section className="graph-panel graph-panel--selected">
             <h2 className="graph-side__title">Selected</h2>
             {selected ? (
               <div className="graph-fact">
                 <p className={`graph-fact__kind graph-fact__kind--${selected.kind}`}>
-                  {selected.kind}
+                  {KIND_OPTIONS.find((option) => option.kind === selected.kind)?.label ??
+                    selected.kind}
                 </p>
-                <p className="graph-fact__name">{selected.name}</p>
+                <p className="graph-fact__name">
+                  {selected.name}
+                  {showingSample ? " (sample)" : ""}
+                </p>
                 <p className="graph-fact__blurb">{KIND_BLURB[selected.kind]}</p>
                 {related.length > 0 ? (
                   <div className="graph-fact__related">
@@ -303,7 +298,12 @@ export function GraphPage() {
                       ))}
                     </ul>
                   </div>
-                ) : null}
+                ) : (
+                  <p className="graph-side__hint">No neighbours in this view yet.</p>
+                )}
+                <Link className="btn btn--primary" to={exploreHref}>
+                  Open in Explore
+                </Link>
               </div>
             ) : (
               <p className="graph-side__hint">
@@ -312,21 +312,23 @@ export function GraphPage() {
             )}
           </section>
 
+          <section className="graph-panel">
+            <h2 className="graph-side__title">How to read</h2>
+            <p className="graph-side__hint">
+              Green = people/orgs · Blue = contracts · Gold = awards. Drag the web; search focuses a
+              node.
+            </p>
+          </section>
+
           <div className="graph-side__actions">
             <CitedSource
               citation={{
                 id: "graph-sources",
                 label: "Source registry",
-                href: facetState ? `/sources?state=${facetState}` : "/sources",
+                href: "/sources",
                 kind: "registry",
               }}
             />
-            <Link
-              className="btn btn--ghost"
-              to={facetState ? `/explore?resource=tenders&state=${facetState}` : "/explore"}
-            >
-              Open explore
-            </Link>
           </div>
         </aside>
       </div>

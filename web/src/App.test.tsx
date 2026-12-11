@@ -8,11 +8,16 @@ vi.mock("react-force-graph-2d", () => ({
 }));
 
 vi.mock("./components/NigeriaMap", () => ({
-  NigeriaMap: (props: { focusId?: string | null; selectedId?: string | null }) => (
+  NigeriaMap: (props: {
+    focusId?: string | null;
+    selectedId?: string | null;
+    coverageMode?: boolean;
+  }) => (
     <div
       data-testid="nigeria-map"
       data-focus-id={props.focusId ?? ""}
       data-selected-id={props.selectedId ?? ""}
+      data-coverage-mode={props.coverageMode ? "true" : "false"}
     >
       map canvas
     </div>
@@ -115,11 +120,12 @@ describe("App routes", () => {
     expect(screen.getByRole("link", { name: /enter the ledger/i })).toBeTruthy();
 
     clickNav("Explore");
-    expect(await screen.findByRole("heading", { name: "Explore" })).toBeTruthy();
-    expect(await screen.findByText(/no parties match/i)).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Parties" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Tenders" })).toBeTruthy();
-    expect(screen.getByRole("tab", { name: "Flags" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Follow a trail" })).toBeTruthy();
+    expect(await screen.findByText(/meet the sources/i)).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "People & orgs" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Contracts" })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "Open questions" })).toBeTruthy();
+    expect(screen.queryByText(/seed data/i)).toBeNull();
   });
 
   it("opens methodology and shows a real 404 page", async () => {
@@ -155,13 +161,13 @@ describe("App routes", () => {
     expect(toggle.getAttribute("aria-expanded")).toBe("true");
     expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
     clickNav("Explore");
-    expect(await screen.findByRole("heading", { name: "Explore" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Follow a trail" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Menu" }).getAttribute("aria-expanded")).toBe(
       "false",
     );
   });
 
-  it("switches explore resource and shows flag hypothesis copy", async () => {
+  it("switches explore resource and shows open-question hypothesis copy", async () => {
     stubMatchMedia(false);
     stubObservers();
     vi.stubGlobal(
@@ -174,9 +180,9 @@ describe("App routes", () => {
 
     render(<App />);
     clickNav("Explore");
-    await screen.findByRole("heading", { name: "Explore" });
-    fireEvent.click(screen.getByRole("tab", { name: "Flags" }));
-    expect(await screen.findByText(/flags are questions with evidence/i)).toBeTruthy();
+    await screen.findByRole("heading", { name: "Follow a trail" });
+    fireEvent.click(screen.getByRole("tab", { name: "Open questions" }));
+    expect(await screen.findByText(/open questions are hypotheses with evidence/i)).toBeTruthy();
   });
 
   it("shows rate-limit copy on Explore for HTTP 429, not engine-start advice", async () => {
@@ -192,7 +198,7 @@ describe("App routes", () => {
 
     render(<App />);
     clickNav("Explore");
-    expect(await screen.findByRole("heading", { name: "Explore" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Follow a trail" })).toBeTruthy();
     expect(await screen.findByText(/too many requests right now/i)).toBeTruthy();
     expect(screen.queryByText(/make dev-engine/i)).toBeNull();
     expect(screen.queryByText(/HTTP 429/i)).toBeNull();
@@ -205,7 +211,7 @@ describe("App routes", () => {
 
     render(<App />);
     clickNav("Explore");
-    expect(await screen.findByRole("heading", { name: "Explore" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Follow a trail" })).toBeTruthy();
     expect(await screen.findByText(/could not reach the api/i)).toBeTruthy();
     expect(screen.getByText("make dev-engine")).toBeTruthy();
   });
@@ -223,7 +229,7 @@ describe("App routes", () => {
 
     render(<App />);
     clickNav("Map");
-    expect(await screen.findByRole("heading", { name: "Map" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Where the money lands" })).toBeTruthy();
     expect(await screen.findByText(/rate limited — try again shortly/i)).toBeTruthy();
     expect(screen.queryByText(/HTTP 429/i)).toBeNull();
     expect(screen.queryByText(/make dev-engine/i)).toBeNull();
@@ -271,7 +277,9 @@ describe("App routes", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: /compare vendor b/i }));
     expect(await screen.findByRole("heading", { name: "Compare" })).toBeTruthy();
     expect(screen.getAllByText("Vendor B").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByLabelText("Party types")).toBeTruthy();
+    // Distribution chart stays hidden until ≥3 rows.
+    expect(screen.queryByLabelText("Org types")).toBeNull();
+    expect(screen.queryByLabelText("Party types")).toBeNull();
   });
 
   it("lists sources and drills into detail", async () => {
@@ -382,12 +390,44 @@ describe("App routes", () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
     render(<App />);
     clickNav("Graph");
-    expect(await screen.findByRole("heading", { name: "Graph" })).toBeTruthy();
-    expect(await screen.findByText(/guided sample \(api unavailable\)/i)).toBeTruthy();
-    expect(screen.getByText("Demo")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Who connects to whom" })).toBeTruthy();
+    expect(await screen.findByText(/showing a labelled sample/i)).toBeTruthy();
+    expect(screen.getByText("Guided sample")).toBeTruthy();
     expect(screen.getByTestId("graph-canvas")).toBeTruthy();
-    expect(screen.getByPlaceholderText(/search parties/i)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Parties" })).toBeTruthy();
+    expect(screen.getByPlaceholderText(/search people, orgs, contracts/i)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "People & orgs" })).toBeTruthy();
+  });
+
+  it("uses guided sample when Memgraph is available but empty", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/v1/graph/subgraph")) {
+          return {
+            ok: true,
+            json: async () => ({
+              id: "empty-live",
+              title: "Empty finance graph",
+              demo: false,
+              available: true,
+              nodes: [],
+              links: [],
+            }),
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      }),
+    );
+    render(<App />);
+    clickNav("Graph");
+    expect(await screen.findByRole("heading", { name: "Who connects to whom" })).toBeTruthy();
+    expect(await screen.findByText(/live network is empty or offline/i)).toBeTruthy();
+    expect(screen.getByText("Guided sample")).toBeTruthy();
+    expect(screen.queryByText(/projection has no geo props/i)).toBeNull();
+    expect(screen.getByTestId("graph-canvas")).toBeTruthy();
   });
 
   it("uses live graph when the API returns nodes", async () => {
@@ -422,7 +462,7 @@ describe("App routes", () => {
     );
     render(<App />);
     clickNav("Graph");
-    expect(await screen.findByRole("heading", { name: "Graph" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Who connects to whom" })).toBeTruthy();
     expect(await screen.findByText(/live network of agencies/i)).toBeTruthy();
     expect(screen.getByText("Live")).toBeTruthy();
     expect(screen.getByTestId("graph-canvas")).toBeTruthy();
@@ -434,12 +474,12 @@ describe("App routes", () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
     render(<App />);
     clickNav("Map");
-    expect(await screen.findByRole("heading", { name: "Map" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Where the money lands" })).toBeTruthy();
     expect(await screen.findByText(/guided sample map/i)).toBeTruthy();
-    expect(screen.getByText("Demo")).toBeTruthy();
+    expect(screen.getByText("Guided sample")).toBeTruthy();
     expect(screen.getByTestId("nigeria-map")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Contract volume" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Anomaly density" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Contract value" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Open questions" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: /top /i })).toBeTruthy();
   });
 
@@ -449,7 +489,7 @@ describe("App routes", () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("offline")));
     window.history.pushState({}, "", "/map?state=BY");
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Map" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Where the money lands" })).toBeTruthy();
     expect(await screen.findByText(/guided sample map/i)).toBeTruthy();
     const canvas = screen.getByTestId("nigeria-map");
     expect(canvas.getAttribute("data-focus-id")).toBe("BY");
@@ -457,7 +497,98 @@ describe("App routes", () => {
     expect(screen.getByDisplayValue("Bayelsa")).toBeTruthy();
   });
 
-  it("uses live map aggregates when the API responds", async () => {
+  it("does not show LIVE for all-zero map metrics", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/v1/facets")) {
+          return {
+            ok: true,
+            json: async () => ({ states: [], years: [], lgas: [] }),
+          };
+        }
+        if (url.includes("/v1/map/states")) {
+          return {
+            ok: true,
+            json: async () => ({
+              items: [
+                {
+                  id: "LA",
+                  name: "Lagos",
+                  lat: 6.5,
+                  lng: 3.3,
+                  contract_volume: 0,
+                  tender_count: 0,
+                  open_flag_count: 0,
+                  anomaly_density: 0,
+                  ocp_archive_tender_count: 0,
+                  ocp_retrieved_on_min: null,
+                  ocp_retrieved_on_max: null,
+                },
+                {
+                  id: "FC",
+                  name: "FCT",
+                  lat: 9.0,
+                  lng: 7.4,
+                  contract_volume: 0,
+                  tender_count: 0,
+                  open_flag_count: 0,
+                  anomaly_density: 0,
+                  ocp_archive_tender_count: 0,
+                  ocp_retrieved_on_min: null,
+                  ocp_retrieved_on_max: null,
+                },
+              ],
+              limit: 2,
+              offset: 0,
+              count: 2,
+            }),
+          };
+        }
+        if (url.includes("/v1/sources")) {
+          return {
+            ok: true,
+            json: async () => ({
+              items: [
+                {
+                  id: "src-1",
+                  name: "Lagos PPA",
+                  url: "https://example.test",
+                  jurisdiction: "state",
+                  region: "Lagos",
+                  category: "procurement",
+                  format: "html",
+                  fetch_method: "http",
+                  status: "approved",
+                  health_status: "ok",
+                  expected_cadence: null,
+                  created_at: "2026-01-01T00:00:00Z",
+                  updated_at: "2026-01-01T00:00:00Z",
+                },
+              ],
+              limit: 100,
+              offset: 0,
+              count: 1,
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+      }),
+    );
+    render(<App />);
+    clickNav("Map");
+    expect(await screen.findByRole("heading", { name: "Where the money lands" })).toBeTruthy();
+    expect(await screen.findByText(/waiting on ingest/i)).toBeTruthy();
+    expect(screen.queryByText(/^Live$/)).toBeNull();
+    expect(screen.getByRole("heading", { name: /coverage, not ranking/i })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /top /i })).toBeNull();
+    expect(screen.getByTestId("nigeria-map").getAttribute("data-coverage-mode")).toBe("true");
+  });
+
+  it("uses live map aggregates when the API responds with values", async () => {
     stubMatchMedia(false);
     stubObservers();
     vi.stubGlobal(
@@ -505,5 +636,6 @@ describe("App routes", () => {
     expect(screen.getByText(/fiscal year 2026/i)).toBeTruthy();
     expect(screen.getByDisplayValue("2026")).toBeTruthy();
     expect(screen.getByTestId("nigeria-map").getAttribute("data-focus-id")).toBe("");
+    expect(screen.getByTestId("nigeria-map").getAttribute("data-coverage-mode")).toBe("false");
   });
 });

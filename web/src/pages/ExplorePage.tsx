@@ -4,9 +4,11 @@ import { describeApiLoadError, type ApiLoadErrorCopy } from "../api/failureMessa
 import { fetchFacets, type PublicFacets } from "../api/facets";
 import { fetchFlags, type PublicFlag } from "../api/flags";
 import { fetchParties, type PublicParty } from "../api/parties";
+import { fetchSources } from "../api/sources";
 import { fetchTenders, type PublicTender } from "../api/tenders";
 import { ApiErrorBanner } from "../components/ApiErrorBanner";
 import { CitedSource } from "../components/CitedSource";
+import { DataModeBanner } from "../components/DataModeBanner";
 import { DistributionChart } from "../components/DistributionChart";
 import { FacetBar } from "../components/FacetBar";
 import { InfoTip } from "../components/InfoTip";
@@ -30,6 +32,12 @@ type Detail =
   | { resource: "tenders"; row: PublicTender }
   | { resource: "flags"; row: PublicFlag };
 
+const TAB_LABELS: Record<ExploreResource, string> = {
+  parties: "People & orgs",
+  tenders: "Contracts",
+  flags: "Open questions",
+};
+
 function parseResource(value: string | null): ExploreResource {
   if (value === "tenders" || value === "flags" || value === "parties") {
     return value;
@@ -52,6 +60,14 @@ function formatAmount(
   return base;
 }
 
+function formatRetrieved(value: string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  const date = value.slice(0, 10);
+  return date || null;
+}
+
 export function ExplorePage() {
   const [params, setParams] = useSearchParams();
   const resource = parseResource(params.get("resource"));
@@ -65,6 +81,14 @@ export function ExplorePage() {
   const [facets, setFacets] = useState<PublicFacets>({ states: [], years: [], lgas: [] });
   const [selected, setSelected] = useState<string[]>([]);
   const [detail, setDetail] = useState<Detail | null>(null);
+  const [sourceCount, setSourceCount] = useState<number | null>(null);
+  const [ledgerCounts, setLedgerCounts] = useState<{
+    parties: number;
+    tenders: number;
+    flags: number;
+  } | null>(null);
+
+  const hasActiveFilters = Boolean(q || partyType || facetState || facetLga || facetYear);
 
   // Parties: server filter on type/q. Tenders: also facets.
   const partyQuery = resource === "parties" ? `${partyType}|${q}` : "";
@@ -85,6 +109,29 @@ export function ExplorePage() {
       cancelled = true;
     };
   }, [facetState]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all([
+      fetchSources({ limit: 1 }).then((page) => page.count ?? page.items.length),
+      fetchParties({ limit: 1 }).then((page) => page.count ?? page.items.length),
+      fetchTenders({ limit: 1 }).then((page) => page.count ?? page.items.length),
+      fetchFlags(1).then((page) => page.count ?? page.items.length),
+    ])
+      .then(([sources, parties, tenders, flags]) => {
+        if (cancelled) {
+          return;
+        }
+        setSourceCount(sources);
+        setLedgerCounts({ parties, tenders, flags });
+      })
+      .catch(() => {
+        /* banner counts are optional */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -215,26 +262,44 @@ export function ExplorePage() {
         ? tenders.length
         : flags.length;
 
+  const ledgerEmpty =
+    ledgerCounts != null &&
+    ledgerCounts.parties === 0 &&
+    ledgerCounts.tenders === 0 &&
+    ledgerCounts.flags === 0;
+
+  const showEmptyPaths = state.kind === "ok" && rowCount === 0 && !hasActiveFilters && ledgerEmpty;
+  const showFilteredEmpty = state.kind === "ok" && rowCount === 0 && !showEmptyPaths;
+  const showDistribution = rowCount >= 3;
+
   return (
     <div className="page page--explore">
-      <p className="page__kicker">Ledger</p>
-      <h1 className="page__title">Explore</h1>
+      <p className="page__kicker">Explore</p>
+      <h1 className="page__title">Follow a trail</h1>
       <p className="page__lede">
-        Search the people and organisations behind public contracts. Compare side by side. Red-flag
-        items stay marked as questions, not verdicts
-        <InfoTip label="About flags">
-          A flag means something looks unusual and needs human review. It is not an accusation.
+        Search the people and organisations behind public contracts. Compare side by side. Open
+        questions stay marked as questions, not verdicts
+        <InfoTip label="About open questions">
+          An open question means something looks unusual and needs human review. It is not an
+          accusation.
         </InfoTip>
         .
       </p>
+
+      {ledgerEmpty && ledgerCounts ? (
+        <DataModeBanner
+          mode="empty"
+          message={`${sourceCount ?? 0} sources registered · ${ledgerCounts.parties} parties · ${ledgerCounts.tenders} tenders. Pick a starting path below.`}
+        />
+      ) : null}
 
       <div className="explore-tabs-bar">
         <div className="explore-tabs" role="tablist" aria-label="Resource">
           {(
             [
-              ["parties", "Parties"],
-              ["tenders", "Tenders"],
-              ["flags", "Flags"],
+              ["parties", TAB_LABELS.parties],
+              ["tenders", TAB_LABELS.tenders],
+              ["flags", TAB_LABELS.flags],
             ] as const
           ).map(([id, label]) => (
             <button
@@ -260,7 +325,7 @@ export function ExplorePage() {
             </button>
           ))}
         </div>
-        <InfoTip label={`What are ${resource}?`}>
+        <InfoTip label={`What are ${TAB_LABELS[resource]}?`}>
           {resource === "parties"
             ? "The people and organisations in public finance: government agencies, companies, and persons. Each has a canonical name, aliases, and IDs such as RC, CAC, or TIN."
             : resource === "tenders"
@@ -271,84 +336,120 @@ export function ExplorePage() {
 
       {resource === "flags" ? (
         <p className="explore-hypothesis" role="note">
-          Flags are questions with evidence attached — not verdicts.
+          Open questions are hypotheses with evidence attached — not verdicts.
         </p>
       ) : null}
 
-      <div className="explore-controls">
-        {resource === "tenders" ? (
-          <FacetBar
-            state={facetState}
-            lga={facetLga}
-            year={facetYear}
-            states={facets.states}
-            years={facets.years}
-            lgas={facets.lgas}
-            onChange={(patch) => {
-              const next = { ...patch };
-              if (patch.state !== undefined && patch.state !== facetState) {
-                next.lga = "";
+      {!showEmptyPaths ? (
+        <div className="explore-controls">
+          {resource === "tenders" ? (
+            <FacetBar
+              state={facetState}
+              lga={facetLga}
+              year={facetYear}
+              states={facets.states}
+              years={facets.years}
+              lgas={facets.lgas}
+              onChange={(patch) => {
+                const next = { ...patch };
+                if (patch.state !== undefined && patch.state !== facetState) {
+                  next.lga = "";
+                }
+                patchParams(geoYearFacetPatch(next));
+              }}
+            />
+          ) : null}
+          {resource === "parties" ? (
+            <label className="explore-field">
+              <span>Type</span>
+              <select
+                value={partyType}
+                onChange={(event) => patchParams({ party_type: event.target.value || null })}
+              >
+                <option value="">All</option>
+                <option value="agency">Agency</option>
+                <option value="company">Company</option>
+                <option value="person">Person</option>
+              </select>
+            </label>
+          ) : null}
+          <label className="explore-field explore-field--grow">
+            <span>{resource === "parties" ? "Name contains" : "Filter"}</span>
+            <input
+              type="search"
+              value={q}
+              placeholder={
+                resource === "parties"
+                  ? "Search canonical name"
+                  : resource === "tenders"
+                    ? "Filter title or method"
+                    : "Filter rule or severity"
               }
-              patchParams(geoYearFacetPatch(next));
-            }}
-          />
-        ) : null}
-        {resource === "parties" ? (
+              onChange={(event) => patchParams({ q: event.target.value || null })}
+            />
+          </label>
           <label className="explore-field">
-            <span>Type</span>
-            <select
-              value={partyType}
-              onChange={(event) => patchParams({ party_type: event.target.value || null })}
-            >
-              <option value="">All</option>
-              <option value="agency">Agency</option>
-              <option value="company">Company</option>
-              <option value="person">Person</option>
+            <span>Sort</span>
+            <select value={sortKey} onChange={(event) => patchParams({ sort: event.target.value })}>
+              <option value="name">{resource === "flags" ? "Rule" : "Name / title"}</option>
+              {resource === "tenders" ? <option value="value">Value</option> : null}
+              {resource === "flags" ? <option value="severity">Severity</option> : null}
+              <option value="updated">Updated</option>
             </select>
           </label>
-        ) : null}
-        <label className="explore-field explore-field--grow">
-          <span>{resource === "parties" ? "Name contains" : "Filter"}</span>
-          <input
-            type="search"
-            value={q}
-            placeholder={
-              resource === "parties"
-                ? "Search canonical name"
-                : resource === "tenders"
-                  ? "Filter title or method"
-                  : "Filter rule or severity"
-            }
-            onChange={(event) => patchParams({ q: event.target.value || null })}
-          />
-        </label>
-        <label className="explore-field">
-          <span>Sort</span>
-          <select value={sortKey} onChange={(event) => patchParams({ sort: event.target.value })}>
-            <option value="name">{resource === "flags" ? "Rule" : "Name / title"}</option>
-            {resource === "tenders" ? <option value="value">Value</option> : null}
-            {resource === "flags" ? <option value="severity">Severity</option> : null}
-            <option value="updated">Updated</option>
-          </select>
-        </label>
-        <label className="explore-field">
-          <span>Direction</span>
-          <select value={sortDir} onChange={(event) => patchParams({ dir: event.target.value })}>
-            <option value="asc">Ascending</option>
-            <option value="desc">Descending</option>
-          </select>
-        </label>
-      </div>
+          <label className="explore-field">
+            <span>Direction</span>
+            <select value={sortDir} onChange={(event) => patchParams({ dir: event.target.value })}>
+              <option value="asc">Ascending</option>
+              <option value="desc">Descending</option>
+            </select>
+          </label>
+        </div>
+      ) : null}
 
-      {state.kind === "loading" && <p>Loading {resource}…</p>}
+      {state.kind === "loading" && <p>Loading {TAB_LABELS[resource].toLowerCase()}…</p>}
       {state.kind === "error" && <ApiErrorBanner copy={state.copy} />}
 
-      {state.kind === "ok" && (
+      {showEmptyPaths ? (
+        <div className="explore-empty-hero" id="explore-tabpanel" role="tabpanel">
+          <div className="explore-path-list" aria-label="Starting paths">
+            <Link className="explore-path-card" to="/sources">
+              <strong>1. Meet the sources</strong>
+              <span>See which portals we archive before rows exist.</span>
+            </Link>
+            <Link className="explore-path-card" to="/stories">
+              <strong>2. Read a cited story</strong>
+              <span>A walkthrough that never pretends demo data is fact.</span>
+            </Link>
+            <Link className="explore-path-card" to="/map">
+              <strong>3. Watch the map fill</strong>
+              <span>Coverage view while ingest catches up.</span>
+            </Link>
+          </div>
+          <aside className="explore-legend-card">
+            <h2 className="explore-legend-card__title">What these tabs mean</h2>
+            <p>
+              <strong>People &amp; orgs</strong> — agencies, companies, persons named in public
+              finance records.
+            </p>
+            <p>
+              <strong>Contracts</strong> — tenders, awards, signed contracts (was “Tenders”).
+            </p>
+            <p>
+              <strong>Open questions</strong> — automated flags awaiting human review (not
+              accusations).
+            </p>
+          </aside>
+        </div>
+      ) : null}
+
+      {state.kind === "ok" && !showEmptyPaths ? (
         <div className="explore-grid" id="explore-tabpanel" role="tabpanel">
           <div className="explore-main">
-            {rowCount === 0 ? (
+            {showFilteredEmpty ? (
               <p className="placeholder">
-                No {resource} match. Seed data or widen filters, then refresh.
+                No {TAB_LABELS[resource].toLowerCase()} match these filters. Widen the search or
+                clear filters.
               </p>
             ) : (
               <div className="explore-table-wrap">
@@ -484,58 +585,62 @@ export function ExplorePage() {
               </div>
             )}
 
-            {compareRows.length === 2 ? (
-              <section className="compare-panel" aria-label="Compare selection">
-                <h2 className="compare-panel__title">Compare</h2>
-                <div className="compare-panel__grid">
-                  {compareRows.map((row) => (
-                    <div key={row.id} className="compare-panel__card">
-                      {"canonical_name" in row ? (
-                        <>
-                          <p className="compare-panel__kicker">{row.party_type}</p>
-                          <p className="compare-panel__name">{row.canonical_name}</p>
-                          <p>Aliases: {row.aliases.length ? row.aliases.join(", ") : "—"}</p>
-                        </>
-                      ) : null}
-                      {"title" in row ? (
-                        <>
-                          <p className="compare-panel__kicker">{row.method ?? "tender"}</p>
-                          <p className="compare-panel__name">{row.title}</p>
-                          <p>
-                            Value:{" "}
-                            {formatAmount(row.value_amount, row.currency, row.ocp_retrieved_on)}
-                          </p>
-                        </>
-                      ) : null}
-                      {"rule" in row ? (
-                        <>
-                          <p className="compare-panel__kicker">{row.severity} · hypothesis</p>
-                          <p className="compare-panel__name">{row.rule}</p>
-                          <p>
-                            Subject: {row.subject_type}/{row.subject_id}
-                          </p>
-                        </>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ) : (
-              <p className="explore-hint">Select two rows to compare side by side.</p>
-            )}
+            {rowCount > 0 ? (
+              compareRows.length === 2 ? (
+                <section className="compare-panel" aria-label="Compare selection">
+                  <h2 className="compare-panel__title">Compare</h2>
+                  <div className="compare-panel__grid">
+                    {compareRows.map((row) => (
+                      <div key={row.id} className="compare-panel__card">
+                        {"canonical_name" in row ? (
+                          <>
+                            <p className="compare-panel__kicker">{row.party_type}</p>
+                            <p className="compare-panel__name">{row.canonical_name}</p>
+                            <p>Aliases: {row.aliases.length ? row.aliases.join(", ") : "—"}</p>
+                          </>
+                        ) : null}
+                        {"title" in row ? (
+                          <>
+                            <p className="compare-panel__kicker">{row.method ?? "tender"}</p>
+                            <p className="compare-panel__name">{row.title}</p>
+                            <p>
+                              Value:{" "}
+                              {formatAmount(row.value_amount, row.currency, row.ocp_retrieved_on)}
+                            </p>
+                          </>
+                        ) : null}
+                        {"rule" in row ? (
+                          <>
+                            <p className="compare-panel__kicker">{row.severity} · hypothesis</p>
+                            <p className="compare-panel__name">{row.rule}</p>
+                            <p>
+                              Subject: {row.subject_type}/{row.subject_id}
+                            </p>
+                          </>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              ) : (
+                <p className="explore-hint">Select two rows to compare side by side.</p>
+              )
+            ) : null}
           </div>
 
           <aside className="explore-side">
-            <DistributionChart
-              title={
-                resource === "parties"
-                  ? "Party types"
-                  : resource === "tenders"
-                    ? "Tender methods"
-                    : "Flag severity"
-              }
-              buckets={buckets}
-            />
+            {showDistribution ? (
+              <DistributionChart
+                title={
+                  resource === "parties"
+                    ? "Org types"
+                    : resource === "tenders"
+                      ? "Contract methods"
+                      : "Question severity"
+                }
+                buckets={buckets}
+              />
+            ) : null}
             {detail ? (
               <section className="detail-panel" aria-label="Row detail">
                 <h2 className="detail-panel__title">Detail</h2>
@@ -552,6 +657,15 @@ export function ExplorePage() {
                     <div>
                       <dt>Aliases</dt>
                       <dd>{detail.row.aliases.length ? detail.row.aliases.join(", ") : "—"}</dd>
+                    </div>
+                    <div>
+                      <dt>Provenance</dt>
+                      <dd>
+                        From the source registry
+                        {formatRetrieved(detail.row.updated_at)
+                          ? ` · retrieved ${formatRetrieved(detail.row.updated_at)}`
+                          : ""}
+                      </dd>
                     </div>
                   </dl>
                 ) : null}
@@ -582,9 +696,11 @@ export function ExplorePage() {
                       <dd>{detail.row.fiscal_year ?? "—"}</dd>
                     </div>
                     <div>
-                      <dt>Agency</dt>
+                      <dt>Provenance</dt>
                       <dd>
-                        <code>{detail.row.agency_id}</code>
+                        {detail.row.ocp_retrieved_on
+                          ? `From the public archive · retrieved ${formatRetrieved(detail.row.ocp_retrieved_on)}`
+                          : "From the public archive · retrieval date unknown"}
                       </dd>
                     </div>
                   </dl>
@@ -602,6 +718,10 @@ export function ExplorePage() {
                     <div>
                       <dt>Severity</dt>
                       <dd>{detail.row.severity}</dd>
+                    </div>
+                    <div>
+                      <dt>Provenance</dt>
+                      <dd>Automated open question — needs human review before any claim.</dd>
                     </div>
                   </dl>
                 ) : null}
@@ -621,7 +741,7 @@ export function ExplorePage() {
             ) : null}
           </aside>
         </div>
-      )}
+      ) : null}
     </div>
   );
 }

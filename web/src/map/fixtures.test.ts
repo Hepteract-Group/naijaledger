@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   columnFillColor,
+  coverageMarkerColor,
+  coverageStats,
   elevationForMetric,
   formatArchiveAsOf,
+  hasPositiveMetric,
   listStateMetrics,
   maxMetric,
   maxMetricRow,
@@ -51,6 +54,24 @@ describe("map fixtures", () => {
   it("picks the row that sets the legend ceiling", () => {
     const rows = listStateMetrics();
     expect(maxMetricRow(rows, "contract_volume")?.id).toBe("LA");
+  });
+
+  it("detects zero-metric coverage mode helpers", () => {
+    const zeros = listStateMetrics().map((row) => ({
+      ...row,
+      contract_volume: 0,
+      anomaly_density: 0,
+      tender_count: 0,
+      source: "live" as const,
+    }));
+    expect(hasPositiveMetric(zeros, "contract_volume")).toBe(false);
+    expect(coverageStats(zeros, new Set(["LA", "FC"]))).toEqual({
+      statesWithSources: 2,
+      statesWithTenders: 0,
+      nationalValue: 0,
+    });
+    expect(coverageMarkerColor(true, false)[0]).toBe(228);
+    expect(coverageMarkerColor(false, true)[1]).toBe(207);
   });
 
   it("formats archive as-of footnotes", () => {

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Map, NavigationControl, useControl, type MapRef } from "react-map-gl/maplibre";
 import { MapboxOverlay, type MapboxOverlayProps } from "@deck.gl/mapbox";
-import { ColumnLayer } from "@deck.gl/layers";
+import { ColumnLayer, ScatterplotLayer } from "@deck.gl/layers";
 import type { PickingInfo } from "@deck.gl/core";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {
   columnFillColor,
+  coverageMarkerColor,
   elevationForMetric,
   formatArchiveAsOf,
   formatMetricValue,
@@ -24,6 +25,10 @@ type NigeriaMapProps = {
   data: StateMetric[];
   /** State code from the shared facet bar — filters columns + flies camera. */
   focusId?: string | null;
+  /** When true, skip 3D columns and show coverage markers on the basemap. */
+  coverageMode?: boolean;
+  /** State codes with registered sources (marker emphasis in coverage mode). */
+  sourceStateIds?: ReadonlySet<string>;
   onSelect: (row: StateMetric | null) => void;
 };
 
@@ -36,6 +41,14 @@ const NATIONAL_VIEW = {
   zoom: 5.15,
   pitch: 38,
   bearing: -8,
+};
+
+const COVERAGE_VIEW = {
+  longitude: 8.1,
+  latitude: 9.2,
+  zoom: 5.05,
+  pitch: 18,
+  bearing: -4,
 };
 
 function escapeHtml(value: string): string {
@@ -52,16 +65,16 @@ function DeckGLOverlay(props: MapboxOverlayProps) {
   return null;
 }
 
-function viewForFocus(row: StateMetric | null) {
+function viewForFocus(row: StateMetric | null, coverageMode: boolean) {
   if (row === null) {
-    return NATIONAL_VIEW;
+    return coverageMode ? COVERAGE_VIEW : NATIONAL_VIEW;
   }
   return {
     longitude: row.lng,
     latitude: row.lat,
-    zoom: 7.2,
-    pitch: 42,
-    bearing: -12,
+    zoom: coverageMode ? 6.6 : 7.2,
+    pitch: coverageMode ? 22 : 42,
+    bearing: coverageMode ? -6 : -12,
   };
 }
 
@@ -70,6 +83,8 @@ export function NigeriaMap({
   selectedId,
   data,
   focusId = null,
+  coverageMode = false,
+  sourceStateIds = new Set(),
   onSelect,
 }: NigeriaMapProps) {
   const { theme } = useTheme();
@@ -84,11 +99,11 @@ export function NigeriaMap({
   }, [allRows, focusCode]);
   // Keep national scale so a single focused column keeps relative intensity.
   const ceiling = useMemo(() => maxMetric(allRows, metric), [allRows, metric]);
-  const [viewState, setViewState] = useState(NATIONAL_VIEW);
+  const [viewState, setViewState] = useState(coverageMode ? COVERAGE_VIEW : NATIONAL_VIEW);
 
   useEffect(() => {
     const focused = focusCode ? (allRows.find((row) => row.id === focusCode) ?? null) : null;
-    const next = viewForFocus(focused);
+    const next = viewForFocus(focused, coverageMode);
     const map = mapRef.current?.getMap();
     if (map) {
       map.flyTo({
@@ -101,9 +116,31 @@ export function NigeriaMap({
     } else {
       setViewState(next);
     }
-  }, [focusCode, allRows]);
+  }, [focusCode, allRows, coverageMode]);
 
   const layers = useMemo(() => {
+    if (coverageMode) {
+      return [
+        new ScatterplotLayer<StateMetric>({
+          id: "state-coverage-markers",
+          data: rows,
+          pickable: true,
+          radiusUnits: "meters",
+          radiusMinPixels: 5,
+          radiusMaxPixels: 18,
+          getPosition: (d) => [d.lng, d.lat],
+          getRadius: (d) => (sourceStateIds.has(d.id) ? 28_000 : 18_000),
+          getFillColor: (d) => coverageMarkerColor(d.id === selectedId, sourceStateIds.has(d.id)),
+          getLineColor: [232, 242, 236, 90],
+          lineWidthMinPixels: 1,
+          stroked: true,
+          updateTriggers: {
+            getRadius: [sourceStateIds],
+            getFillColor: [selectedId, sourceStateIds],
+          },
+        }),
+      ];
+    }
     return [
       new ColumnLayer<StateMetric>({
         id: "state-columns",
@@ -129,7 +166,7 @@ export function NigeriaMap({
         },
       }),
     ];
-  }, [rows, metric, selectedId, ceiling, focusCode]);
+  }, [rows, metric, selectedId, ceiling, focusCode, coverageMode, sourceStateIds]);
 
   const onClick = useCallback(
     (info: PickingInfo) => {
@@ -148,6 +185,23 @@ export function NigeriaMap({
       if (!row) {
         return null;
       }
+      if (coverageMode) {
+        const hint = sourceStateIds.has(row.id)
+          ? "Sources registered · awaiting tenders"
+          : "No archive value yet";
+        return {
+          html: `<strong>${escapeHtml(row.name)}</strong><br/>${escapeHtml(hint)}`,
+          style: {
+            background: "var(--bg-elevated, #fff)",
+            color: "var(--ink, #14261c)",
+            border: "1px solid var(--line, #c5d4c8)",
+            fontFamily: "var(--font-body, sans-serif)",
+            fontSize: "13px",
+            padding: "8px 10px",
+            borderRadius: "4px",
+          },
+        };
+      }
       const archiveNote = formatArchiveAsOf(row);
       const archiveHtml = archiveNote ? `<br/><span>${escapeHtml(archiveNote)}</span>` : "";
       return {
@@ -163,11 +217,17 @@ export function NigeriaMap({
         },
       };
     },
-    [metric],
+    [metric, coverageMode, sourceStateIds],
   );
 
   return (
-    <div className="nigeria-map" data-testid="nigeria-map">
+    <div
+      className={`nigeria-map${coverageMode ? " nigeria-map--coverage" : ""}`}
+      data-testid="nigeria-map"
+      data-coverage-mode={coverageMode ? "true" : "false"}
+      data-focus-id={focusCode ?? ""}
+      data-selected-id={selectedId ?? ""}
+    >
       <Map
         ref={mapRef}
         {...viewState}

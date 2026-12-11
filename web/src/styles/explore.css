@@ -2,6 +2,89 @@
   max-width: var(--max);
 }
 
+.explore-empty-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(14rem, 0.8fr);
+  gap: var(--space-5);
+  margin-top: var(--space-2);
+}
+
+.explore-path-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.explore-path-card {
+  display: block;
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  color: inherit;
+  text-decoration: none;
+  transition:
+    border-color 160ms var(--ease-soft),
+    background 160ms var(--ease-soft),
+    transform 160ms var(--ease-soft);
+}
+
+.explore-path-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent-soft) 55%, var(--bg-elevated));
+  transform: translateY(-1px);
+}
+
+.explore-path-card strong {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+  margin-bottom: 0.25rem;
+}
+
+.explore-path-card span {
+  color: var(--ink-muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.explore-legend-card {
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+}
+
+.explore-legend-card__title {
+  margin: 0 0 var(--space-3);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.explore-legend-card p {
+  margin: 0 0 var(--space-3);
+  color: var(--ink-muted);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.explore-legend-card p:last-child {
+  margin-bottom: 0;
+}
+
+.explore-legend-card strong {
+  color: var(--ink);
+}
+
+@media (max-width: 720px) {
+  .explore-empty-hero {
+    grid-template-columns: 1fr;
+  }
+}
+
 .explore-tabs-bar {
   display: flex;
   flex-wrap: wrap;

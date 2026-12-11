@@ -273,6 +273,11 @@
   background: color-mix(in srgb, var(--bg-elevated) 90%, var(--ink-muted));
 }
 
+.data-banner--waiting {
+  border-color: color-mix(in srgb, var(--gold) 45%, var(--line));
+  background: linear-gradient(90deg, var(--gold-soft), var(--bg-elevated));
+}
+
 .data-banner__pill {
   font-size: 0.7rem;
   font-weight: 700;
@@ -297,6 +302,11 @@
 .data-banner--empty .data-banner__pill {
   background: var(--ink-muted);
   color: var(--bg);
+}
+
+.data-banner--waiting .data-banner__pill {
+  background: var(--gold);
+  color: #1a1204;
 }
 
 .party-list {
