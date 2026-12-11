@@ -11,11 +11,12 @@ describe("describeApiLoadError", () => {
     });
   });
 
-  it("keeps unreachable-engine guidance for 5xx", () => {
+  it("treats 5xx as a server error without engine-start advice", () => {
     expect(describeApiLoadError(apiFailure(503))).toEqual({
-      summary: "Could not reach the API.",
-      showEngineHint: true,
+      summary: "The API hit a server error. Try again in a moment.",
+      showEngineHint: false,
     });
+    expect(describeApiLoadError(apiFailure(500)).showEngineHint).toBe(false);
   });
 
   it("keeps unreachable-engine guidance for network failures", () => {
