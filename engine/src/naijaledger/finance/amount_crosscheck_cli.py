@@ -24,6 +24,7 @@ from naijaledger.finance.amount_crosscheck import (
     PortalKind,
     RowComparison,
     compare_amounts,
+    exit_code_for_summary,
     find_supplier,
     portal_naira_by_ocid,
     summary_to_dict,
@@ -82,7 +83,6 @@ def load_db_award_amounts(
             f"""
             SELECT t.ocid,
                    a.value_amount AS award_kobo,
-                   t.value_amount AS tender_kobo,
                    p.canonical_name AS supplier_name,
                    t.title,
                    t.state_code
@@ -100,7 +100,6 @@ def load_db_award_amounts(
         DbAwardAmount(
             ocid=str(row["ocid"]),
             award_kobo=int(row["award_kobo"]) if row["award_kobo"] is not None else None,
-            tender_kobo=int(row["tender_kobo"]) if row["tender_kobo"] is not None else None,
             supplier_name=str(row["supplier_name"]),
             title=str(row["title"] or ""),
             state_code=str(row["state_code"]) if row["state_code"] is not None else None,
@@ -161,14 +160,19 @@ def _print_human(
         print(f"{key}: {value}")
     print()
     print(
-        "Buckets: exact_kobo = DB minor units match portal×100; "
-        "naive_100x = raw DB/portal≈100 without unit convert "
-        "(unexpected if ETL used amount_to_kobo); "
-        "other_ratio = true integrity mismatch."
+        "Buckets:\n"
+        "  exact_kobo = integrity OK (db_kobo == amount_to_kobo(portal_naira)). "
+        "A naive db/portal ratio ≈100 here is expected (kobo vs naira), not a failure.\n"
+        "  naive_100x = NOT an exact amount_to_kobo match, but db/portal≈100 "
+        "(near-miss / off-by-one) — treated as an amount mismatch.\n"
+        "  other_ratio = amount integrity mismatch.\n"
+        "  missing_portal = OCID in DB but not in this HTML sample "
+        "(common when HTML is capped); reported, does not fail the run.\n"
+        "  portal_null / db_null = unparseable or absent amount; reported, not hard-fail."
     )
     print(
-        "display_raw_kobo_as_ngn_would_be_100x = exact_kobo rows that look 100× "
-        "inflated if UI labels kobo as NGN (Explore today)."
+        "display_raw_kobo_as_ngn_would_be_100x = count of exact_kobo rows that would "
+        "look ~100× inflated if a UI labeled raw kobo as NGN (display bug, not ETL)."
     )
     if highlighted:
         print()
@@ -248,9 +252,9 @@ def run(argv: list[str] | None = None) -> None:
     else:
         _print_human(summary, comparisons, highlighted)
 
-    # Non-zero exit when true integrity mismatches exist.
-    if summary.other_ratio or summary.naive_100x or summary.missing_portal:
-        sys.exit(2)
+    code = exit_code_for_summary(summary)
+    if code:
+        sys.exit(code)
 
 
 if __name__ == "__main__":

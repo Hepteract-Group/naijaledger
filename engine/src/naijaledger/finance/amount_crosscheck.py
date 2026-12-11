@@ -1,7 +1,8 @@
 """Deterministic portal HTML ↔ DB amount integrity checks (no LLM).
 
 Canonical finance amounts are integer minor units (kobo for NGN). Portal HTML
-tables publish major units (naira). Integrity match: ``db_kobo == round(portal_naira * 100)``.
+tables publish major units (naira). Integrity match uses ``amount_to_kobo``
+(``Decimal`` ×100, ``ROUND_HALF_UP``) — not float ``round(naira * 100)``.
 """
 
 from __future__ import annotations
@@ -46,7 +47,6 @@ RatioBucket = Literal[
 class DbAwardAmount:
     ocid: str
     award_kobo: int | None
-    tender_kobo: int | None
     supplier_name: str
     title: str
     state_code: str | None
@@ -76,7 +76,7 @@ class CrosscheckSummary:
     portal_null: int
     db_null: int
     missing_portal: int
-    # Among exact_kobo rows, Explore-style raw display vs portal is always ~100×.
+    # Informational only: exact_kobo rows look ~100× if UI labels kobo as NGN.
     display_raw_kobo_as_ngn_would_be_100x: int
 
 
@@ -120,13 +120,25 @@ def classify_row(
     naive_ratio = (db_kobo / portal_naira) if portal_naira != 0 else None
 
     if expected is not None and db_kobo == expected:
+        # Success: DB is kobo. naive_ratio≈100 here is expected (unit difference), not a bug.
         return "exact_kobo", expected, naive_ratio
 
-    # Founder-visible "100× off" when raw DB integer is compared to portal naira.
+    # Near-miss: db/portal≈100 but not equal to amount_to_kobo(portal) (e.g. off-by-one).
     if naive_ratio is not None and abs(naive_ratio - 100.0) < 0.05:
         return "naive_100x", expected, naive_ratio
 
     return "other_ratio", expected, naive_ratio
+
+
+def exit_code_for_summary(summary: CrosscheckSummary) -> int:
+    """Non-zero only for amount integrity mismatches.
+
+    ``missing_portal`` is expected when HTML is capped / DB has extra OCIDs — do not fail.
+    ``portal_null`` / ``db_null`` are reported but not hard failures (unparseable / absent).
+    """
+    if summary.other_ratio or summary.naive_100x:
+        return 2
+    return 0
 
 
 def compare_amounts(
