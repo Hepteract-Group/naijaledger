@@ -299,9 +299,7 @@ def _row_to_award(row: Row[Any]) -> PublicAward:
         community_sightings_devices=devices,
         corroborated_sightings=devices >= 3,
         community_sightings_label=(
-            f"{devices} community sightings"
-            if devices > 0
-            else "No community sightings yet"
+            f"{devices} community sightings" if devices > 0 else "No community sightings yet"
         ),
         created_at=m["created_at"],
         updated_at=m["updated_at"],

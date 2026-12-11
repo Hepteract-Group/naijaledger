@@ -194,10 +194,6 @@ def soft_sightings_badge(connection: Connection, award_id: UUID) -> dict[str, ob
     return {
         "community_sightings_devices": n,
         "corroborated_sightings": n >= CORROBORATION_K,
-        "label": (
-            f"{n} community sightings"
-            if n > 0
-            else "No community sightings yet"
-        ),
+        "label": (f"{n} community sightings" if n > 0 else "No community sightings yet"),
         "k": CORROBORATION_K,
     }
