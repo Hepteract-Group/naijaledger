@@ -13,7 +13,6 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -25,7 +24,6 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
 from naijaledger.archive.storage import store_raw_bytes
-from naijaledger.config import load_settings
 from naijaledger.documents.service import upsert_document_from_fetch
 from naijaledger.extractions.models import ExtractionCreate, ProvenanceEdgeCreate
 from naijaledger.extractions.service import (
@@ -34,13 +32,6 @@ from naijaledger.extractions.service import (
     find_provenance_edge,
 )
 from naijaledger.fetch.service import create_fetch_record
-from naijaledger.finance.loader_pacing import (
-    LoaderPacing,
-    pace_between_requests,
-    pacing_from_settings,
-    should_retry_status,
-    sleep_backoff,
-)
 from naijaledger.finance.ocds import amount_to_kobo
 from naijaledger.sources.models import SourceCreate
 from naijaledger.sources.service import (
@@ -54,6 +45,8 @@ logger = logging.getLogger(__name__)
 API_BASE = "https://app.govspend.ng/api"
 SOURCE_URL = f"{API_BASE}/payments/"
 USER_AGENT = "NaijaLedger/govspend-load (+civic archive; accreditation: BudgIT GovSpend 2026-12-11)"
+DEFAULT_MAX_PAGES = 2
+SLEEP_S = 1.0
 ATTRIBUTION = (
     "Payment data: BudgIT GovSpend (govspend.ng), derived from Federal Open Treasury reporting."
 )
@@ -312,72 +305,16 @@ def _load_page_rows(
     return inserted, updated, skipped
 
 
-def _fetch_govspend_page(
-    http: httpx.Client,
-    url: str,
-    *,
-    pacing: LoaderPacing,
-    sleep: Callable[[float], None],
-) -> httpx.Response:
-    """GET one GovSpend page with paced retries on 429/5xx/transport errors."""
-    last_error: Exception | None = None
-    for attempt in range(pacing.max_retries):
-        try:
-            response = http.get(url)
-        except (httpx.TimeoutException, httpx.TransportError) as exc:
-            last_error = exc
-            if attempt + 1 >= pacing.max_retries:
-                raise
-            sleep_backoff(pacing, attempt, reason="transport", sleep=sleep)
-            continue
-        if response.status_code in {401, 403}:
-            response.raise_for_status()
-        if should_retry_status(response.status_code):
-            if attempt + 1 >= pacing.max_retries:
-                response.raise_for_status()
-            sleep_backoff(
-                pacing,
-                attempt,
-                reason=f"http_{response.status_code}",
-                sleep=sleep,
-            )
-            continue
-        response.raise_for_status()
-        return response
-    if last_error is not None:
-        raise last_error
-    raise RuntimeError(f"GovSpend fetch exhausted retries for {url}")
-
-
 def run_govspend_load(
     engine: Engine,
     *,
     minio_client: Minio,
     bucket: str,
-    max_pages: int | None = None,
+    max_pages: int = DEFAULT_MAX_PAGES,
     client: httpx.Client | None = None,
-    pacing: LoaderPacing | None = None,
-    sleep: Callable[[float], None] | None = None,
 ) -> GovSpendLoadSummary:
-    """Load GovSpend payments.
-
-    ``max_pages=None`` (default) follows API pagination until ``next`` is empty —
-    full uncapped load. Pass a positive int only for smoke tests.
-    ``LOADER_CONCURRENCY`` > 1 is reserved; this path stays serial for safe
-    per-page commits against one origin host.
-    """
-    if max_pages is not None and max_pages < 1:
-        raise ValueError("max_pages must be >= 1 when set")
-
-    settings = load_settings()
-    pace = pacing or pacing_from_settings(settings)
-    sleeper = sleep or time.sleep
-    if pace.concurrency > 1:
-        logger.info(
-            "GovSpend loader concurrency=%s requested; using serial page fetches "
-            "(safer per-page commits against one host)",
-            pace.concurrency,
-        )
+    if max_pages < 1:
+        raise ValueError("max_pages must be >= 1")
 
     owns_client = client is None
     http = client or httpx.Client(
@@ -391,26 +328,24 @@ def run_govspend_load(
     try:
         with engine.begin() as connection:
             source_id = _ensure_source(connection)
-
-        page = 1
-        next_url: str | None = f"{SOURCE_URL}?page=1"
-        while next_url is not None:
-            if max_pages is not None and page > max_pages:
-                break
-            response = _fetch_govspend_page(http, next_url, pacing=pace, sleep=sleeper)
-            body = response.content
-            payload = response.json()
-            stored = store_raw_bytes(
-                minio_client,
-                bucket,
-                body,
-                content_type="application/json",
-            )
-            with engine.begin() as connection:
+            for page in range(1, max_pages + 1):
+                url = f"{SOURCE_URL}?page={page}"
+                response = http.get(url)
+                if response.status_code in {401, 403}:
+                    response.raise_for_status()
+                response.raise_for_status()
+                body = response.content
+                payload = response.json()
+                stored = store_raw_bytes(
+                    minio_client,
+                    bucket,
+                    body,
+                    content_type="application/json",
+                )
                 fetch = create_fetch_record(
                     connection,
                     source_id=source_id,
-                    url=next_url,
+                    url=url,
                     requested_at=datetime.now(tz=UTC),
                     status_code=response.status_code,
                     ok=True,
@@ -457,22 +392,19 @@ def run_govspend_load(
                     document_id=document_id,
                     extraction_id=extraction.id,
                 )
-            inserted += page_ins
-            updated += page_upd
-            skipped += page_skip
-            pages_fetched += 1
-            logger.info(
-                "GovSpend page=%s inserted=%s updated=%s skipped=%s",
-                page,
-                page_ins,
-                page_upd,
-                page_skip,
-            )
-            raw_next = payload.get("next")
-            next_url = str(raw_next) if raw_next else None
-            page += 1
-            if next_url is not None and (max_pages is None or page <= max_pages):
-                pace_between_requests(pace, sleep=sleeper)
+                inserted += page_ins
+                updated += page_upd
+                skipped += page_skip
+                pages_fetched += 1
+                logger.info(
+                    "GovSpend page=%s inserted=%s updated=%s skipped=%s",
+                    page,
+                    page_ins,
+                    page_upd,
+                    page_skip,
+                )
+                if page < max_pages:
+                    time.sleep(SLEEP_S)
     finally:
         if owns_client:
             http.close()
