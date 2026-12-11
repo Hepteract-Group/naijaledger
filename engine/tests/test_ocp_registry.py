@@ -20,6 +20,7 @@ from naijaledger.finance.ocds_models import (
     NormalizedRelease,
     NormalizedTender,
 )
+from naijaledger.finance.loader_pacing import LoaderPacing
 from naijaledger.finance.ocp_load import (
     LoadHooks,
     _gate_publication,
@@ -718,6 +719,8 @@ def test_fetch_failed_retry_and_auth_stop(db_connection, monkeypatch, tmp_path) 
             return httpx.Response(403, request=httpx.Request("GET", url))
         return httpx.Response(200, text=pddl, request=httpx.Request("GET", url))
 
+    # Pin retries so this test stays stable if product LOADER_MAX_RETRIES changes.
+    pacing = LoaderPacing(max_retries=2, concurrency=1, jitter_ratio=0.0)
     summaries = load_all_publications(
         db_connection,
         minio_client=MagicMock(),
