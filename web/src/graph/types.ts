@@ -2,12 +2,24 @@
 
 export type GraphNodeKind = "party" | "tender" | "award" | "contract";
 
+/** Additive finance fields from live subgraph (#262). Blanks stay undefined. */
+export type GraphNodeFinanceProps = {
+  ocid?: string | null;
+  value_amount?: number | null;
+  currency?: string | null;
+  awarded_at?: string | null;
+  state_code?: string | null;
+  state_name?: string | null;
+  lga?: string | null;
+  fiscal_year?: number | null;
+};
+
 export type GraphNodeDoc = {
   id: string;
   labels: string[];
   name: string;
   kind: GraphNodeKind;
-};
+} & GraphNodeFinanceProps;
 
 export type GraphLinkDoc = {
   id: string;
@@ -29,7 +41,7 @@ export type ForceGraphNode = {
   name: string;
   labels: string[];
   kind: GraphNodeKind;
-};
+} & GraphNodeFinanceProps;
 
 export type ForceGraphLink = {
   id: string;
@@ -43,6 +55,19 @@ export type ForceGraphData = {
   links: ForceGraphLink[];
 };
 
+function pickFinanceProps(node: GraphNodeDoc): GraphNodeFinanceProps {
+  return {
+    ocid: node.ocid,
+    value_amount: node.value_amount,
+    currency: node.currency,
+    awarded_at: node.awarded_at,
+    state_code: node.state_code,
+    state_name: node.state_name,
+    lga: node.lga,
+    fiscal_year: node.fiscal_year,
+  };
+}
+
 export function toForceGraphData(doc: GraphDocument): ForceGraphData {
   return {
     nodes: doc.nodes.map((node) => ({
@@ -50,6 +75,7 @@ export function toForceGraphData(doc: GraphDocument): ForceGraphData {
       name: node.name,
       labels: node.labels,
       kind: node.kind,
+      ...pickFinanceProps(node),
     })),
     links: doc.links.map((link) => ({
       id: link.id,

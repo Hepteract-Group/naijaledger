@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from naijaledger.finance.geo import state_name_for_code
 from naijaledger.finance.models import Party
 
 
@@ -35,6 +37,43 @@ def _party_label(party_type: str) -> str:
     if party_type == "person":
         return "Person"
     return "Company"
+
+
+def _as_iso_date(value: Any) -> str | None:
+    """Serialize Postgres date/datetime for Memgraph (Bolt primitives only)."""
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.date().isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    text = str(value).strip()
+    return text[:10] if text else None
+
+
+def _tender_node_props(tender: dict[str, Any]) -> dict[str, Any]:
+    state_code = tender.get("state_code")
+    state_name = None
+    if isinstance(state_code, str) and state_code.strip():
+        state_name = state_name_for_code(state_code.strip())
+    return {
+        "ocid": tender.get("ocid"),
+        "title": tender["title"],
+        "value_amount": tender.get("value_amount"),
+        "currency": tender.get("currency"),
+        "state_code": state_code,
+        "state_name": state_name,
+        "lga": tender.get("lga"),
+        "fiscal_year": tender.get("fiscal_year"),
+    }
+
+
+def _award_node_props(award: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "awarded_at": _as_iso_date(award.get("awarded_at")),
+        "value_amount": award.get("value_amount"),
+        "currency": award.get("currency"),
+    }
 
 
 def _node(labels: list[str], *, id: UUID, **props: Any) -> GraphNode:
@@ -77,14 +116,7 @@ def plan_finance_projection(
     for tender in tenders:
         tender_id = tender["id"]
         tender_ids.add(tender_id)
-        nodes.append(
-            _node(
-                ["Tender"],
-                id=tender_id,
-                ocid=tender.get("ocid"),
-                title=tender["title"],
-            )
-        )
+        nodes.append(_node(["Tender"], id=tender_id, **_tender_node_props(tender)))
         agency_id = canonical_ids[tender["agency_id"]]
         agency_label = label_by_party.get(agency_id, "Agency")
         relationships.append(
@@ -99,7 +131,7 @@ def plan_finance_projection(
 
     for award in awards:
         award_id = award["id"]
-        nodes.append(_node(["Award"], id=award_id))
+        nodes.append(_node(["Award"], id=award_id, **_award_node_props(award)))
         tender_id = award["tender_id"]
         if tender_id in tender_ids:
             relationships.append(

@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import uuid4
 
 from naijaledger.finance.models import Party
@@ -41,6 +41,11 @@ def test_plan_emits_agency_company_and_edges() -> None:
                 "ocid": "ocds-1",
                 "agency_id": agency.id,
                 "title": "Widgets",
+                "value_amount": 37_500_000_000,
+                "currency": "NGN",
+                "state_code": "EK",
+                "lga": "Ado-Ekiti",
+                "fiscal_year": 2026,
             }
         ],
         awards=[
@@ -48,6 +53,9 @@ def test_plan_emits_agency_company_and_edges() -> None:
                 "id": award_id,
                 "tender_id": tender_id,
                 "supplier_id": company.id,
+                "value_amount": 37_500_000_000,
+                "currency": "NGN",
+                "awarded_at": date(2026, 11, 2),
             }
         ],
         contracts=[
@@ -70,6 +78,19 @@ def test_plan_emits_agency_company_and_edges() -> None:
     assert {"ISSUED", "RESULTED_IN", "AWARDED_TO", "CONTRACTED", "SUPPLIED", "FROM_AWARD"} <= (
         rel_types
     )
+
+    tender_node = next(node for node in plan.nodes if node.labels == ["Tender"])
+    assert tender_node.properties["value_amount"] == 37_500_000_000
+    assert tender_node.properties["currency"] == "NGN"
+    assert tender_node.properties["state_code"] == "EK"
+    assert tender_node.properties["state_name"] == "Ekiti"
+    assert tender_node.properties["lga"] == "Ado-Ekiti"
+    assert tender_node.properties["fiscal_year"] == 2026
+
+    award_node = next(node for node in plan.nodes if node.labels == ["Award"])
+    assert award_node.properties["awarded_at"] == "2026-11-02"
+    assert award_node.properties["value_amount"] == 37_500_000_000
+    assert award_node.properties["currency"] == "NGN"
 
 
 def test_plan_skips_merged_party_nodes_and_resolves_fk() -> None:
@@ -111,3 +132,47 @@ def test_plan_skips_merged_party_nodes_and_resolves_fk() -> None:
     awarded = [rel for rel in plan.relationships if rel.rel_type == "AWARDED_TO"]
     assert len(awarded) == 1
     assert awarded[0].end_id == survivor.id
+
+
+def test_plan_leaves_blank_award_and_tender_finance_props_empty() -> None:
+    agency = _party(name="Agency", party_type="agency")
+    company = _party(name="Supplier", party_type="company")
+    tender_id = uuid4()
+    award_id = uuid4()
+
+    plan = plan_finance_projection(
+        parties=[agency, company],
+        tenders=[
+            {
+                "id": tender_id,
+                "ocid": None,
+                "agency_id": agency.id,
+                "title": "Blank money tender",
+                "value_amount": None,
+                "currency": None,
+                "state_code": None,
+                "lga": None,
+                "fiscal_year": None,
+            }
+        ],
+        awards=[
+            {
+                "id": award_id,
+                "tender_id": tender_id,
+                "supplier_id": company.id,
+                "value_amount": None,
+                "currency": None,
+                "awarded_at": None,
+            }
+        ],
+        contracts=[],
+        canonical_ids={agency.id: agency.id, company.id: company.id},
+    )
+
+    tender_node = next(node for node in plan.nodes if node.labels == ["Tender"])
+    assert tender_node.properties["value_amount"] is None
+    assert tender_node.properties["state_name"] is None
+
+    award_node = next(node for node in plan.nodes if node.labels == ["Award"])
+    assert award_node.properties["awarded_at"] is None
+    assert award_node.properties["value_amount"] is None

@@ -41,8 +41,8 @@ Derives from `SYSTEM_DESIGN.md` §4.8 and ROADMAP E6.4.
 | `parties` (`agency`) | `(:Agency:FinanceParty {id, name, party_type})` |
 | `parties` (`company`) | `(:Company:FinanceParty {id, name, party_type})` |
 | `parties` (`person`) | `(:Person:FinanceParty {id, name, party_type})` |
-| `tenders` | `(:Tender {id, ocid, title})` |
-| `awards` | `(:Award {id})` |
+| `tenders` | `(:Tender {id, ocid, title, value_amount, currency, state_code, state_name, lga, fiscal_year})` |
+| `awards` | `(:Award {id, awarded_at, value_amount, currency})` |
 | `contracts` | `(:Contract {id, status})` |
 
 Edges (using canonical party ids via `canonical_party_id` / skip if `merged_into_id` set — only

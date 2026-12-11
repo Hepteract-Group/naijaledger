@@ -12,6 +12,7 @@ import { ProvenanceStrip } from "../components/ProvenanceStrip";
 import { SubjectProvenanceStrip } from "../components/SubjectProvenanceStrip";
 import { geoYearFacetPatch, parseGeoYearFacets } from "../explore/facets";
 import { getDemoGraph } from "../graph/fixtures";
+import { selectedFactsForNode } from "../graph/selectedFacts";
 import {
   toForceGraphData,
   type ForceGraphNode,
@@ -353,6 +354,22 @@ export function GraphPage() {
                   {showingSample ? " (sample)" : ""}
                 </p>
                 <p className="graph-fact__blurb">{KIND_BLURB[selected.kind]}</p>
+                {(() => {
+                  const facts = selectedFactsForNode(selected);
+                  if (facts.length === 0) {
+                    return null;
+                  }
+                  return (
+                    <dl className="graph-fact__props">
+                      {facts.map((fact) => (
+                        <div key={fact.label} className="graph-fact__prop">
+                          <dt>{fact.label}</dt>
+                          <dd>{fact.value}</dd>
+                        </div>
+                      ))}
+                    </dl>
+                  );
+                })()}
                 {related.length > 0 ? (
                   <div className="graph-fact__related">
                     <p className="graph-side__title">Connected</p>
