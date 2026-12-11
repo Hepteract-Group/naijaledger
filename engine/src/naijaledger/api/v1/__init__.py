@@ -9,6 +9,7 @@ from naijaledger.api.v1 import (
     graph,
     map_states,
     parties,
+    payments,
     sources,
     stories,
     tenders,
@@ -20,6 +21,7 @@ router.include_router(parties.router)
 router.include_router(tenders.router)
 router.include_router(awards.router)
 router.include_router(contracts.router)
+router.include_router(payments.router)
 router.include_router(flags.router)
 router.include_router(facets.router)
 router.include_router(map_states.router)

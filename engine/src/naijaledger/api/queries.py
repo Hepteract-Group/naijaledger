@@ -624,9 +624,77 @@ def _row_to_payment(row: Row[Any]) -> PublicPayment:
         currency=m["currency"],
         paid_at=m["paid_at"],
         purpose=m["purpose"],
+        source_ref=m["source_ref"] if "source_ref" in m else None,
         created_at=m["created_at"],
         updated_at=m["updated_at"],
     )
+
+
+class PaymentNotFoundError(LookupError):
+    pass
+
+
+_PAYMENT_PUBLIC_COLUMNS = """
+    id, contract_id, agency_id, beneficiary_id, amount, currency,
+    paid_at, purpose, source_ref, created_at, updated_at
+"""
+
+
+def list_public_payments(
+    connection: Connection,
+    *,
+    limit: int,
+    offset: int,
+    agency_id: UUID | None = None,
+    beneficiary_id: UUID | None = None,
+    q: str | None = None,
+    source_ref_prefix: str | None = None,
+) -> list[PublicPayment]:
+    """Paginated public payments (federal GovSpend rows have null contract_id)."""
+    clauses = ["1 = 1"]
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    if agency_id is not None:
+        clauses.append("agency_id = :agency_id")
+        params["agency_id"] = agency_id
+    if beneficiary_id is not None:
+        clauses.append("beneficiary_id = :beneficiary_id")
+        params["beneficiary_id"] = beneficiary_id
+    if q is not None and q.strip():
+        clauses.append("purpose ILIKE :q")
+        params["q"] = f"%{q.strip()}%"
+    if source_ref_prefix is not None and source_ref_prefix.strip():
+        clauses.append("source_ref LIKE :source_ref_prefix")
+        params["source_ref_prefix"] = f"{source_ref_prefix.strip()}%"
+    where_sql = " AND ".join(clauses)
+    rows = connection.execute(
+        text(
+            f"""
+            SELECT {_PAYMENT_PUBLIC_COLUMNS}
+            FROM payments
+            WHERE {where_sql}
+            ORDER BY paid_at DESC NULLS LAST, created_at DESC, id ASC
+            LIMIT :limit OFFSET :offset
+            """
+        ),
+        params,
+    ).all()
+    return [_row_to_payment(row) for row in rows]
+
+
+def get_public_payment(connection: Connection, payment_id: UUID) -> PublicPayment:
+    row = connection.execute(
+        text(
+            f"""
+            SELECT {_PAYMENT_PUBLIC_COLUMNS}
+            FROM payments
+            WHERE id = :payment_id
+            """
+        ),
+        {"payment_id": payment_id},
+    ).first()
+    if row is None:
+        raise PaymentNotFoundError(str(payment_id))
+    return _row_to_payment(row)
 
 
 def _list_contracts_for_tender(connection: Connection, tender_id: UUID) -> list[PublicContract]:
@@ -812,7 +880,7 @@ def _journey_provenance(connection: Connection, tender_id: UUID) -> PublicJourne
     )
 
 
-_SUBJECT_PROVENANCE_TYPES = frozenset({"tender", "award", "party"})
+_SUBJECT_PROVENANCE_TYPES = frozenset({"tender", "award", "party", "payment"})
 
 
 def get_public_subject_provenance(
@@ -829,8 +897,12 @@ def get_public_subject_provenance(
         get_public_tender(connection, subject_id)
     elif subject_type == "award":
         get_public_award(connection, subject_id)
-    else:
+    elif subject_type == "party":
         get_public_party(connection, subject_id)
+    elif subject_type == "payment":
+        get_public_payment(connection, subject_id)
+    else:
+        raise ValueError(f"unsupported subject_type: {subject_type}")
 
     base = _provenance_from_where(
         connection,

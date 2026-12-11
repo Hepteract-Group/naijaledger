@@ -1105,7 +1105,8 @@ def test_tender_journey_includes_contracts_payments_and_contract_provenance(
     assert payment["amount"] == 250
     assert payment["purpose"] == "First tranche"
     assert "meta" not in payment
-    assert "source_ref" not in payment
+    # Journey embed omits selecting source_ref → null (never leaks the upsert key).
+    assert payment.get("source_ref") is None
 
     assert body["provenance"]["edge_count"] == 1
     assert body["provenance"]["status"] == "present"
@@ -1283,3 +1284,79 @@ def test_subject_provenance_present_and_missing(
     assert api_client.get(f"/v1/tenders/{uuid4()}/provenance").status_code == 404
     assert api_client.get(f"/v1/awards/{uuid4()}/provenance").status_code == 404
     assert api_client.get(f"/v1/parties/{uuid4()}/provenance").status_code == 404
+
+
+def test_payments_list_detail_and_provenance(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    """GovSpend-style payments (null contract) are listable with source_ref; meta stays private."""
+    agency = create_party(
+        db_connection,
+        PartyCreate(party_type="agency", canonical_name="Federal Paying MDA"),
+    )
+    beneficiary = create_party(
+        db_connection,
+        PartyCreate(party_type="company", canonical_name="Payment Beneficiary Ltd"),
+    )
+    payment_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO payments (
+                contract_id, agency_id, beneficiary_id, amount, currency, paid_at,
+                purpose, source_ref, meta
+            ) VALUES (
+                NULL, :agency_id, :beneficiary_id, 125000, 'NGN',
+                TIMESTAMPTZ '2026-11-01T00:00:00Z', 'Fuel subsidy tranche',
+                'govspend:PAY-TEST-1', CAST(:meta AS jsonb)
+            )
+            RETURNING id
+            """
+        ),
+        {
+            "agency_id": agency.id,
+            "beneficiary_id": beneficiary.id,
+            "meta": '{"payer_raw": "SECRET", "attribution": "BudgIT GovSpend"}',
+        },
+    ).scalar_one()
+
+    empty_prefix = api_client.get("/v1/payments", params={"source_ref_prefix": "missing:"})
+    assert empty_prefix.status_code == 200
+    assert empty_prefix.json()["count"] == 0
+
+    listed = api_client.get(
+        "/v1/payments",
+        params={"source_ref_prefix": "govspend:", "q": "Fuel", "limit": 10},
+    )
+    assert listed.status_code == 200
+    body = listed.json()
+    assert body["count"] == 1
+    item = body["items"][0]
+    assert item["id"] == str(payment_id)
+    assert item["amount"] == 125000
+    assert item["source_ref"] == "govspend:PAY-TEST-1"
+    assert item["contract_id"] is None
+    assert item["agency_id"] == str(agency.id)
+    assert item["beneficiary_id"] == str(beneficiary.id)
+    assert "meta" not in item
+
+    detail = api_client.get(f"/v1/payments/{payment_id}")
+    assert detail.status_code == 200
+    assert detail.json()["purpose"] == "Fuel subsidy tranche"
+    assert detail.json()["source_ref"] == "govspend:PAY-TEST-1"
+    assert "meta" not in detail.json()
+
+    assert api_client.get(f"/v1/payments/{uuid4()}").status_code == 404
+
+    prov = api_client.get(f"/v1/payments/{payment_id}/provenance")
+    assert prov.status_code == 200
+    assert prov.json()["subject_type"] == "payment"
+    assert prov.json()["status"] == "missing"
+    assert prov.json()["edge_count"] == 0
+
+    openapi = api_client.get("/openapi.json")
+    assert openapi.status_code == 200
+    paths = openapi.json()["paths"]
+    assert "/v1/payments" in paths
+    assert "/v1/payments/{payment_id}" in paths
+    assert "/v1/payments/{payment_id}/provenance" in paths
