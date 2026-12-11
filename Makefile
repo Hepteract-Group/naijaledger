@@ -1,4 +1,4 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun ocp-load graph-rebuild demo-load-guard demo-load bootstrap-demo bootstrap
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun amount-crosscheck-ekiti ocp-load graph-rebuild demo-load-guard demo-load bootstrap-demo bootstrap
 
 DATABASE_URL ?= postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
 export DATABASE_URL
@@ -96,6 +96,13 @@ portal-load-anambra: seed-sources archive-init
 
 portal-load-osun: seed-sources archive-init
 	cd engine && uv run naijaledger-portal-load --source osun --max-rows $${MAX_ROWS:-100}
+
+# Deterministic portal HTML ↔ DB amount integrity (kobo vs naira). Uses latest archive unless HTML_PATH=.
+amount-crosscheck-ekiti:
+	cd engine && uv run naijaledger-amount-crosscheck --portal ekiti \
+		$(if $(HTML_PATH),--html-path $(HTML_PATH),) \
+		$(if $(SUPPLIER),--supplier "$(SUPPLIER)",) \
+		$(if $(LIMIT),--limit $(LIMIT),)
 
 # OCP Data Registry state bulk awards (spec 0041). Requires signed docs/licences/ocp-state-*.md.
 # Optional: MAX_RELEASES=N make ocp-load
