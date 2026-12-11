@@ -62,6 +62,18 @@ class PublicParty(BaseModel):
         ),
     )
     merged_into_id: UUID | None
+    portal_class: str | None = Field(
+        default=None,
+        description="Portal-declared contractor class / organisation type. Not CAC.",
+    )
+    portal_asset_range: str | None = Field(
+        default=None,
+        description="Portal-declared asset range for the contractor. Not CAC.",
+    )
+    portal_employee_count: str | None = Field(
+        default=None,
+        description="Portal-declared employee count string. Not CAC / not invented.",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -82,6 +94,23 @@ class PublicTender(BaseModel):
     lga: str | None = None
     fiscal_year: int | None = None
     ocp_retrieved_on: str | None = None
+    portal_status: str | None = Field(
+        default=None,
+        description=(
+            "Portal-declared procurement listing status (human-readable when known). "
+            "Not OCDS contract.status."
+        ),
+    )
+    publication_date: str | None = Field(
+        default=None,
+        description="Portal publication date (ISO YYYY-MM-DD) when present on the source table.",
+    )
+    portal_class: str | None = Field(
+        default=None,
+        description=(
+            "Portal-declared contractor class / organisation type. Not CAC registry data."
+        ),
+    )
     created_at: datetime
     updated_at: datetime
 

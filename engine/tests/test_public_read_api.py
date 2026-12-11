@@ -75,6 +75,9 @@ def test_party_list_and_get_excludes_sensitive_fields(
     assert "identifiers" not in item
     assert "address" not in item
     assert "meta" not in item
+    assert item["portal_class"] is None
+    assert item["portal_asset_range"] is None
+    assert item["portal_employee_count"] is None
 
     got = api_client.get(f"/v1/parties/{party.id}")
     assert got.status_code == 200
@@ -96,6 +99,32 @@ def test_party_roles_empty_when_meta_missing(
     got = api_client.get(f"/v1/parties/{party.id}")
     assert got.status_code == 200
     assert got.json()["roles"] == []
+
+
+def test_portal_contractor_descriptors_on_public_party(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    """#230: Class / Asset / Employee are public portal descriptors on company cards."""
+    company = create_party(
+        db_connection,
+        PartyCreate(
+            party_type="company",
+            canonical_name="Portal Contractor Ltd",
+            meta={
+                "roles": ["supplier"],
+                "portal_class": "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)",
+                "portal_asset_range": "₦5,000,001 to ₦10,000,000",
+                "portal_employee_count": "12",
+            },
+        ),
+    )
+    body = api_client.get(f"/v1/parties/{company.id}").json()
+    assert "meta" not in body
+    assert body["roles"] == ["supplier"]
+    assert body["portal_class"] == "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)"
+    assert body["portal_asset_range"] == "₦5,000,001 to ₦10,000,000"
+    assert body["portal_employee_count"] == "12"
 
 
 def test_sources_default_approved(
@@ -274,8 +303,67 @@ def test_tenders_awards_contracts(
     assert api_client.get(f"/v1/awards/{uuid4()}").status_code == 404
     assert api_client.get(f"/v1/contracts/{uuid4()}").status_code == 404
     assert tenders.json()["items"][0]["ocp_retrieved_on"] is None
+    assert tenders.json()["items"][0]["portal_status"] is None
+    assert tenders.json()["items"][0]["publication_date"] is None
+    assert tenders.json()["items"][0]["portal_class"] is None
     assert award.json()["ocp_retrieved_on"] is None
     assert contract.json()["ocp_retrieved_on"] is None
+
+
+def test_portal_listing_fields_on_public_tender(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    """#230 / #236: Status / Publication Date / Class project from meta; raw meta stays private."""
+    agency = create_party(
+        db_connection,
+        PartyCreate(party_type="agency", canonical_name="Portal Agency"),
+    )
+    tender_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (ocid, agency_id, title, method, value_amount, meta)
+            VALUES (
+              'ocds-portal-1', :agency_id, 'Portal road', NULL, 1000000,
+              CAST(:meta AS jsonb)
+            )
+            RETURNING id
+            """
+        ),
+        {
+            "agency_id": agency.id,
+            "meta": (
+                '{"status_raw":"VALID","status_display":"Valid",'
+                '"publication_date":"2026-07-06",'
+                '"portal_class":"GOVERNMENT ORGANISATION (GO)"}'
+            ),
+        },
+    ).scalar_one()
+
+    body = api_client.get(f"/v1/tenders/{tender_id}").json()
+    assert "meta" not in body
+    assert body["portal_status"] == "Valid"
+    assert body["publication_date"] == "2026-07-06"
+    assert body["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
+
+    # Unknown fold → public status falls back to raw.
+    unknown_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (ocid, agency_id, title, meta)
+            VALUES (
+              'ocds-portal-2', :agency_id, 'Active listing',
+              '{"status_raw":"Active"}'::jsonb
+            )
+            RETURNING id
+            """
+        ),
+        {"agency_id": agency.id},
+    ).scalar_one()
+    unknown = api_client.get(f"/v1/tenders/{unknown_id}").json()
+    assert unknown["portal_status"] == "Active"
+    assert unknown["publication_date"] is None
+    assert unknown["portal_class"] is None
 
 
 def test_ocp_retrieved_on_on_public_amounts(

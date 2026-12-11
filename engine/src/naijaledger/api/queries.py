@@ -85,7 +85,10 @@ _TENDER_COLUMNS = """
     CASE
       WHEN meta->>'source_kind' = 'ocp_registry' THEN meta->>'ocp_retrieved_on'
       ELSE NULL
-    END AS ocp_retrieved_on
+    END AS ocp_retrieved_on,
+    COALESCE(meta->>'status_display', meta->>'status_raw') AS portal_status,
+    meta->>'publication_date' AS publication_date,
+    meta->>'portal_class' AS portal_class
 """
 
 _AWARD_COLUMNS = """
@@ -157,6 +160,7 @@ def to_public_source(record: SourceRecord) -> PublicSource:
 
 
 def to_public_party(party: Party) -> PublicParty:
+    meta = party.meta or {}
     return PublicParty(
         id=party.id,
         party_type=party.party_type,
@@ -164,6 +168,19 @@ def to_public_party(party: Party) -> PublicParty:
         aliases=party.aliases,
         roles=roles_from_party_meta(party.meta),
         merged_into_id=party.merged_into_id,
+        portal_class=(
+            meta.get("portal_class") if isinstance(meta.get("portal_class"), str) else None
+        ),
+        portal_asset_range=(
+            meta.get("portal_asset_range")
+            if isinstance(meta.get("portal_asset_range"), str)
+            else None
+        ),
+        portal_employee_count=(
+            meta.get("portal_employee_count")
+            if isinstance(meta.get("portal_employee_count"), str)
+            else None
+        ),
         created_at=party.created_at,
         updated_at=party.updated_at,
     )
@@ -205,13 +222,28 @@ def _row_to_public_source(row: Row[Any]) -> PublicSource:
 
 def _row_to_public_party(row: Row[Any]) -> PublicParty:
     mapping = row._mapping
+    raw_meta = mapping.get("meta")
+    meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
     return PublicParty(
         id=mapping["id"],
         party_type=mapping["party_type"],
         canonical_name=mapping["canonical_name"],
         aliases=list(mapping["aliases"] or []),
-        roles=roles_from_party_meta(mapping.get("meta")),
+        roles=roles_from_party_meta(meta),
         merged_into_id=mapping["merged_into_id"],
+        portal_class=(
+            meta.get("portal_class") if isinstance(meta.get("portal_class"), str) else None
+        ),
+        portal_asset_range=(
+            meta.get("portal_asset_range")
+            if isinstance(meta.get("portal_asset_range"), str)
+            else None
+        ),
+        portal_employee_count=(
+            meta.get("portal_employee_count")
+            if isinstance(meta.get("portal_employee_count"), str)
+            else None
+        ),
         created_at=mapping["created_at"],
         updated_at=mapping["updated_at"],
     )
@@ -233,6 +265,9 @@ def _row_to_tender(row: Row[Any]) -> PublicTender:
         lga=m.get("lga"),
         fiscal_year=m.get("fiscal_year"),
         ocp_retrieved_on=m.get("ocp_retrieved_on"),
+        portal_status=m.get("portal_status"),
+        publication_date=m.get("publication_date"),
+        portal_class=m.get("portal_class"),
         created_at=m["created_at"],
         updated_at=m["updated_at"],
     )

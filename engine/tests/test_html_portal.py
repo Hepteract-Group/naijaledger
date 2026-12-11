@@ -12,13 +12,14 @@ from naijaledger.finance.html_portal import (
 )
 from naijaledger.finance.normalize_load import run_normalize_load_for_document
 from naijaledger.finance.ocds import normalize_ocds_document
-from naijaledger.finance.ocds_load import load_normalized_release
+from naijaledger.finance.ocds_load import _upsert_party, load_normalized_release
 from naijaledger.finance.ocds_models import (
     NormalizedAward,
     NormalizedParty,
     NormalizedRelease,
     NormalizedTender,
 )
+from naijaledger.finance.portal_vocab import normalize_portal_status, portal_status_for_public
 from naijaledger.seeds.catalog import SEED_ADDED_BY
 from naijaledger.sources.models import SourceCreate
 from naijaledger.sources.service import create_source
@@ -43,12 +44,32 @@ def test_parse_naira_and_dates() -> None:
     assert parse_portal_date("") is None
 
 
+def test_normalize_portal_status() -> None:
+    assert normalize_portal_status("Valid") == "Valid"
+    assert normalize_portal_status("valid") == "Valid"
+    assert normalize_portal_status("VALID") == "Valid"
+    assert normalize_portal_status("completed") == "Completed"
+    assert normalize_portal_status("COMPLETED") == "Completed"
+    assert normalize_portal_status("Ongoing") == "Ongoing"
+    assert normalize_portal_status("Active") is None  # unknown → keep raw only
+    assert normalize_portal_status("") is None
+    assert normalize_portal_status(None) is None
+    assert portal_status_for_public("Valid", "VALID") == "Valid"
+    assert portal_status_for_public(None, "Active") == "Active"
+    assert portal_status_for_public(None, "  ") is None
+
+
 def test_ekiti_html_to_ocds_package_fixture() -> None:
     html = (_FIXTURES / "ekiti_procurements.html").read_bytes()
     package = ekiti_html_to_ocds_package(html, max_rows=10)
     assert package["meta"]["release_count"] == 2
     ocids = {release["ocid"] for release in package["releases"]}
     assert "ocds-6olpk7-BSP/BPP/CONO/72026/77421663" in ocids
+    raw_first = next(r for r in package["releases"] if "BSP" in r["ocid"])
+    assert raw_first["tender"]["nlStatusRaw"] == "Valid"
+    assert raw_first["tender"]["nlStatusDisplay"] == "Valid"
+    assert raw_first["tender"]["nlPublicationDate"] == "2026-07-06"
+    assert raw_first["tender"]["nlPortalClass"] == "GOVERNMENT ORGANISATION (GO)"
     releases = normalize_ocds_document(package)
     assert len(releases) == 2
     assert all(release.tender is not None for release in releases)
@@ -59,18 +80,35 @@ def test_ekiti_html_to_ocds_package_fixture() -> None:
     assert first.tender.state_code == "EK"
     assert first.tender.lga == "ADO-EKITI"
     assert first.tender.fiscal_year == 2026
+    assert first.tender.meta is not None
+    assert first.tender.meta["status_raw"] == "Valid"
+    assert first.tender.meta["status_display"] == "Valid"
+    assert first.tender.meta["publication_date"] == "2026-07-06"
+    assert first.tender.meta["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
+    supplier = next(p for p in first.parties.values() if p.party_type == "company")
+    assert supplier.meta is not None
+    assert supplier.meta["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
+    assert supplier.meta["portal_asset_range"] == "₦250,000,001 and above"
+    assert supplier.meta["portal_employee_count"] == "66"
     second = next(r for r in releases if "MIPU" in r.ocid)
     assert second.tender is not None
     assert second.tender.state_code == "EK"
     assert second.tender.lga is None  # "EKITI- STATE" is not an LGA
     assert second.tender.fiscal_year == 2026
+    assert second.tender.meta is not None
+    assert second.tender.meta["portal_class"] == "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)"
+    company = next(p for p in second.parties.values() if p.party_type == "company")
+    assert company.meta is not None
+    assert company.meta["portal_class"] == "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)"
+    assert company.meta["portal_asset_range"] == "₦5,000,001 to ₦10,000,000"
+    assert company.meta["portal_employee_count"] == "0"
 
 
 def test_osun_html_to_ocds_package_fixture() -> None:
     html = (_FIXTURES / "osun_awarded_contracts.html").read_bytes()
     package = osun_html_to_ocds_package(html, max_rows=10)
     assert package["meta"]["release_count"] == 2
-    assert package["meta"]["method_version"] == "osun-html-awarded-contracts-1"
+    assert package["meta"]["method_version"] == "osun-html-awarded-contracts-3"
     ocids = {release["ocid"] for release in package["releases"]}
     assert "ocds-xwwr9a-051595-OS/WT/01-NG" in ocids
     assert "ocds-xwwr9a-051598-OS/WT/01-NG" in ocids
@@ -83,10 +121,74 @@ def test_osun_html_to_ocds_package_fixture() -> None:
         assert release.tender.state_code == "OS"
         assert release.tender.fiscal_year == 2026
         assert release.awards[0].ocds_award_id == f"{release.ocid}:award:0"
+        assert release.tender.meta is not None
+        # Osun "Active" is unknown to the Ekiti fold — raw kept, no invented display.
+        assert release.tender.meta["status_raw"] == "Active"
+        assert "status_display" not in release.tender.meta
+        assert release.tender.meta["publication_date"] == "2026-07-13"
     lot1 = next(r for r in releases if "051595" in r.ocid)
     assert lot1.tender is not None
     assert lot1.tender.value_amount == 1_025_327_837_038  # naira → kobo
     assert lot1.awards[0].value_amount == 1_025_327_837_038
+    # Osun fixture has no Class/Asset/Employee columns — supplier omits those keys.
+    for release in releases:
+        supplier = next(p for p in release.parties.values() if p.party_type == "company")
+        assert supplier.meta is not None
+        assert "portal_class" not in supplier.meta
+        assert "portal_asset_range" not in supplier.meta
+        assert "portal_employee_count" not in supplier.meta
+
+
+def test_party_portal_meta_survives_roles_only_reload(db_connection) -> None:
+    """Shallow-merge keeps Class/Asset/Employee when a later load only carries roles."""
+    seeded = _upsert_party(
+        db_connection,
+        NormalizedParty(
+            party_type="company",
+            canonical_name="Merge Probe Contractor",
+            meta={
+                "roles": ["supplier"],
+                "portal_class": "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)",
+                "portal_asset_range": "₦1 to ₦5,000,000",
+                "portal_employee_count": "3",
+            },
+        ),
+    )
+    _upsert_party(
+        db_connection,
+        NormalizedParty(
+            party_type="company",
+            canonical_name="Merge Probe Contractor",
+            meta={"roles": ["supplier"]},
+        ),
+    )
+    kept = db_connection.execute(
+        text("SELECT meta FROM parties WHERE id = :id"),
+        {"id": seeded},
+    ).one()
+    assert kept.meta["roles"] == ["supplier"]
+    assert kept.meta["portal_class"] == "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)"
+    assert kept.meta["portal_asset_range"] == "₦1 to ₦5,000,000"
+    assert kept.meta["portal_employee_count"] == "3"
+
+    _upsert_party(
+        db_connection,
+        NormalizedParty(
+            party_type="company",
+            canonical_name="Merge Probe Contractor",
+            meta={
+                "roles": ["supplier"],
+                "portal_class": "GOVERNMENT ORGANISATION (GO)",
+            },
+        ),
+    )
+    overwritten = db_connection.execute(
+        text("SELECT meta FROM parties WHERE id = :id"),
+        {"id": seeded},
+    ).one()
+    assert overwritten.meta["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
+    assert overwritten.meta["portal_asset_range"] == "₦1 to ₦5,000,000"
+    assert overwritten.meta["portal_employee_count"] == "3"
 
 
 def test_osun_unparseable_amount_stays_null() -> None:
@@ -108,7 +210,7 @@ def test_adapter_for_ekiti_html() -> None:
     adapter = adapter_for_source(source_url=EKITI_URL, document_format="html")
     assert adapter is not None
     assert adapter.adapter_id == "ekiti-html-table"
-    assert adapter.method_version == "ekiti-html-table-2"
+    assert adapter.method_version == "ekiti-html-table-4"
     assert adapter.identity == "legacy"
     assert adapter_for_source(source_url="https://example.com/x", document_format="html") is None
 
@@ -117,7 +219,7 @@ def test_adapter_for_osun_html() -> None:
     adapter = adapter_for_source(source_url=OSUN_URL, document_format="html")
     assert adapter is not None
     assert adapter.adapter_id == "osun-html-awarded-contracts"
-    assert adapter.method_version == "osun-html-awarded-contracts-1"
+    assert adapter.method_version == "osun-html-awarded-contracts-3"
     assert adapter.identity == "ocp"
 
 
@@ -185,7 +287,7 @@ def test_load_ekiti_html_persists_parties_and_tenders(db_connection) -> None:
     geo = db_connection.execute(
         text(
             """
-            SELECT state_code, lga, fiscal_year FROM tenders
+            SELECT state_code, lga, fiscal_year, meta FROM tenders
             WHERE ocid LIKE '%BSP%'
             """
         )
@@ -193,6 +295,23 @@ def test_load_ekiti_html_persists_parties_and_tenders(db_connection) -> None:
     assert geo.state_code == "EK"
     assert geo.lga == "ADO-EKITI"
     assert geo.fiscal_year == 2026
+    assert geo.meta["status_raw"] == "Valid"
+    assert geo.meta["status_display"] == "Valid"
+    assert geo.meta["publication_date"] == "2026-07-06"
+    assert geo.meta["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
+
+    company = db_connection.execute(
+        text(
+            """
+            SELECT meta FROM parties
+            WHERE party_type = 'company'
+              AND canonical_name = 'THE EXECUTIVE SECRETARY'
+            """
+        )
+    ).one()
+    assert company.meta["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
+    assert company.meta["portal_asset_range"] == "₦250,000,001 and above"
+    assert company.meta["portal_employee_count"] == "66"
 
     second = run_normalize_load_for_document(
         db_connection,
@@ -417,7 +536,7 @@ def test_adapter_for_anambra_html() -> None:
     adapter = adapter_for_source(source_url=ANAMBRA_URL, document_format="html")
     assert adapter is not None
     assert adapter.adapter_id == "anambra-html-table"
-    assert adapter.method_version == "anambra-html-table-1"
+    assert adapter.method_version == "anambra-html-table-2"
     assert adapter.identity == "legacy"
 
 

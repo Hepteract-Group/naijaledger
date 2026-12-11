@@ -273,6 +273,9 @@ describe("App routes", () => {
               aliases: [],
               roles: ["buyer", "procuringentity"],
               merged_into_id: null,
+              portal_class: null,
+              portal_asset_range: null,
+              portal_employee_count: null,
               created_at: "2026-01-01T00:00:00Z",
               updated_at: "2026-01-02T00:00:00Z",
             },
@@ -283,6 +286,9 @@ describe("App routes", () => {
               aliases: ["VB"],
               roles: ["supplier"],
               merged_into_id: null,
+              portal_class: "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)",
+              portal_asset_range: "₦5,000,001 to ₦10,000,000",
+              portal_employee_count: "8",
               created_at: "2026-01-01T00:00:00Z",
               updated_at: "2026-01-03T00:00:00Z",
             },
@@ -306,6 +312,71 @@ describe("App routes", () => {
     expect(screen.queryByLabelText("Party types")).toBeNull();
   });
 
+  it("shows portal Class / Asset / Employees on company detail cards", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    const companyId = "22222222-2222-2222-2222-222222222222";
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/v1/facets")) {
+          return { ok: true, json: async () => ({ states: [], years: [], lgas: [] }) };
+        }
+        if (url.includes(`/v1/parties/${companyId}/provenance`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              subject_type: "party",
+              subject_id: companyId,
+              edge_count: 0,
+              status: "missing",
+              documents: [],
+              edges: [],
+            }),
+          };
+        }
+        if (url.includes("/v1/parties")) {
+          return {
+            ok: true,
+            json: async () => ({
+              items: [
+                {
+                  id: companyId,
+                  party_type: "company",
+                  canonical_name: "Vendor B",
+                  aliases: ["VB"],
+                  merged_into_id: null,
+                  portal_class: "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)",
+                  portal_asset_range: "₦5,000,001 to ₦10,000,000",
+                  portal_employee_count: "8",
+                  created_at: "2026-01-01T00:00:00Z",
+                  updated_at: "2026-01-03T00:00:00Z",
+                },
+              ],
+              limit: 50,
+              offset: 0,
+              count: 1,
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+      }),
+    );
+
+    render(<App />);
+    clickNav("Explore");
+    expect(await screen.findByText("Vendor B")).toBeTruthy();
+    fireEvent.click(screen.getByText("Vendor B"));
+    const detail = await screen.findByLabelText("Row detail");
+    expect(within(detail).getByText("Portal class")).toBeTruthy();
+    expect(within(detail).getByText("LIMITED LIABILITY COMPANY (LIMITED BY SHARES)")).toBeTruthy();
+    expect(within(detail).getByText("Portal asset range")).toBeTruthy();
+    expect(within(detail).getByText("₦5,000,001 to ₦10,000,000")).toBeTruthy();
+    expect(within(detail).getByText("Portal employees")).toBeTruthy();
+    expect(within(detail).getByText("8")).toBeTruthy();
+  });
+
   it("shows agency name, OCID, and empty journey slots on tender detail", async () => {
     stubMatchMedia(false);
     stubObservers();
@@ -324,6 +395,9 @@ describe("App routes", () => {
       lga: "Ado",
       fiscal_year: 2024,
       ocp_retrieved_on: null,
+      portal_status: "Valid",
+      publication_date: "2024-06-01",
+      portal_class: "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)",
       created_at: "2026-01-01T00:00:00Z",
       updated_at: "2026-01-01T00:00:00Z",
     };
@@ -347,6 +421,9 @@ describe("App routes", () => {
               aliases: [],
               roles: ["buyer"],
               merged_into_id: null,
+              portal_class: null,
+              portal_asset_range: null,
+              portal_employee_count: null,
               created_at: "2026-01-01T00:00:00Z",
               updated_at: "2026-01-01T00:00:00Z",
             }),
@@ -391,7 +468,14 @@ describe("App routes", () => {
     expect(within(detail).getByText("Agency")).toBeTruthy();
     expect(within(detail).getByText("OCID")).toBeTruthy();
     expect(within(detail).getByText("Bidding window")).toBeTruthy();
-    // Awards/contract/status APIs absent → unavailable, not a false empty-archive claim.
+    expect(within(detail).getByText("Portal status")).toBeTruthy();
+    expect(within(detail).getByText("Publication date")).toBeTruthy();
+    expect(within(detail).getByText("Portal class")).toBeTruthy();
+    // Portal listing fields come from the tender DTO even when journey fails.
+    expect(await within(detail).findByText("Valid")).toBeTruthy();
+    expect(within(detail).getByText("2024-06-01")).toBeTruthy();
+    expect(within(detail).getByText("LIMITED LIABILITY COMPANY (LIMITED BY SHARES)")).toBeTruthy();
+    // Awards/contract/Status APIs absent → unavailable; portal fields stay separate.
     expect(within(detail).getAllByText("Not available yet").length).toBeGreaterThanOrEqual(3);
     expect(within(detail).getByText("Not in this archive yet")).toBeTruthy();
     expect(await within(detail).findByText("Provenance missing")).toBeTruthy();

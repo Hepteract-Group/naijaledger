@@ -9,6 +9,12 @@ export type PublicParty = {
   /** OCDS roles from meta.roles (buyer / procuringentity / supplier); empty when unknown. */
   roles: string[];
   merged_into_id: string | null;
+  /** Portal-declared contractor class — not CAC. Blank when absent. */
+  portal_class: string | null;
+  /** Portal-declared asset range — not CAC. Blank when absent. */
+  portal_asset_range: string | null;
+  /** Portal-declared employee count string — not CAC. Blank when absent. */
+  portal_employee_count: string | null;
   created_at: string;
   updated_at: string;
 };

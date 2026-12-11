@@ -115,7 +115,7 @@ def _upsert_party(connection: Connection, party: NormalizedParty) -> UUID:
     existing = connection.execute(
         text(
             """
-            SELECT id, aliases, identifiers
+            SELECT id, aliases, identifiers, meta
             FROM parties
             WHERE party_type = :party_type
               AND lower(canonical_name) = lower(:canonical_name)
@@ -126,6 +126,9 @@ def _upsert_party(connection: Connection, party: NormalizedParty) -> UUID:
     if existing is not None:
         aliases = list(dict.fromkeys([*(existing.aliases or []), *party.aliases]))
         identifiers = _merge_identifiers(existing.identifiers, party.identifiers)
+        # Shallow-merge so portal descriptors from one state survive a later
+        # load that only carries roles (multi-state / blank-if-absent).
+        merged_meta = _shallow_merge_meta(_as_meta_dict(existing.meta), party.meta)
         connection.execute(
             text(
                 """
@@ -143,7 +146,7 @@ def _upsert_party(connection: Connection, party: NormalizedParty) -> UUID:
                 "aliases": aliases,
                 "identifiers": json.dumps(identifiers),
                 "address": json.dumps(party.address) if party.address is not None else None,
-                "meta": json.dumps(party.meta) if party.meta is not None else None,
+                "meta": json.dumps(merged_meta) if merged_meta is not None else None,
             },
         )
         return existing.id  # type: ignore[no-any-return]
