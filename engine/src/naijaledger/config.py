@@ -23,7 +23,9 @@ class Settings(BaseSettings):
         ]
     )
     api_rate_limit_enabled: bool = True
-    api_rate_limit_per_minute: int = Field(default=60, ge=1)
+    # 300/min leaves headroom for SPA primary-nav + React StrictMode double-fetches;
+    # 60/min 429'd ordinary Explore→Map→Graph→Stories→Sources browsing (#215).
+    api_rate_limit_per_minute: int = Field(default=300, ge=1)
     api_rate_limit_max_keys: int = Field(default=10_000, ge=1)
     api_trust_forwarded_for: bool = False
     api_partner_export_tokens: list[str] = Field(default_factory=list)

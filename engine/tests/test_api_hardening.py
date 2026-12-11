@@ -67,6 +67,107 @@ def test_rate_limit_returns_429_with_retry_after(
     assert client.get("/health").status_code == 200
 
 
+# One primary-nav click-through (Explore→Map→Graph→Stories→Sources). Facets appear on
+# Explore, Map, and Sources. Paths match web/src page fetches; query strings optional
+# for limiter accounting (non-429 statuses are ignored on purpose).
+_SPA_PRIMARY_NAV_PATHS: tuple[str, ...] = (
+    "/v1/parties",
+    "/v1/tenders",
+    "/v1/flags",
+    "/v1/facets",
+    "/v1/map/states",
+    "/v1/facets",
+    "/v1/graph/subgraph?limit=50",
+    "/v1/stories",
+    "/v1/sources",
+    "/v1/facets",
+)
+
+# Product defaults (conftest sets API_RATE_LIMIT_ENABLED=false for unrelated tests).
+_LEGACY_RATE_LIMIT_PER_MINUTE = 60
+_PRODUCT_RATE_LIMIT_PER_MINUTE = 300
+
+
+def test_api_rate_limit_field_default_is_spa_friendly() -> None:
+    per_minute = Settings.model_fields["api_rate_limit_per_minute"].default
+    assert per_minute == _PRODUCT_RATE_LIMIT_PER_MINUTE
+    assert Settings.model_fields["api_rate_limit_enabled"].default is True
+
+
+def test_default_rate_limit_allows_spa_primary_nav(
+    db_connection: Connection,
+) -> None:
+    """Ordinary Explore→Map→Graph→Stories→Sources must not 429 under product defaults."""
+    product_limit = Settings.model_fields["api_rate_limit_per_minute"].default
+    assert isinstance(product_limit, int)
+    assert product_limit == _PRODUCT_RATE_LIMIT_PER_MINUTE
+
+    application = create_app(
+        _settings(
+            api_rate_limit_enabled=True,
+            # Exercise the product Field default, not a magic literal alone.
+            api_rate_limit_per_minute=product_limit,
+            api_cors_origins=["http://localhost:5173"],
+        )
+    )
+
+    def _override() -> Generator[Connection, None, None]:
+        yield db_connection
+
+    application.dependency_overrides[get_connection] = _override
+    client = TestClient(application)
+
+    # Enough StrictMode-style passes to exceed the legacy 60/min ceiling while staying
+    # under the product default (regression would pass on 60 if the burst were tiny).
+    passes = 4
+    statuses: list[int] = []
+    for _ in range(passes):
+        for path in _SPA_PRIMARY_NAV_PATHS:
+            for _repeat in range(2):
+                response = client.get(path)
+                statuses.append(response.status_code)
+                assert response.status_code != 429, f"{path} returned 429 under defaults"
+
+    request_count = passes * len(_SPA_PRIMARY_NAV_PATHS) * 2
+    assert request_count == len(statuses)
+    assert request_count > _LEGACY_RATE_LIMIT_PER_MINUTE
+    assert request_count <= product_limit
+    # Limiter-only assertion: empty DB / optional query params may yield 2xx or 4xx.
+    assert all(status != 429 for status in statuses)
+
+
+def test_legacy_60_limit_trips_on_spa_primary_nav_burst(
+    db_connection: Connection,
+) -> None:
+    """Same burst that product defaults allow must 429 under the old 60/min ceiling."""
+    application = create_app(
+        _settings(
+            api_rate_limit_enabled=True,
+            api_rate_limit_per_minute=_LEGACY_RATE_LIMIT_PER_MINUTE,
+            api_cors_origins=["http://localhost:5173"],
+        )
+    )
+
+    def _override() -> Generator[Connection, None, None]:
+        yield db_connection
+
+    application.dependency_overrides[get_connection] = _override
+    client = TestClient(application)
+
+    saw_429 = False
+    for _ in range(4):
+        for path in _SPA_PRIMARY_NAV_PATHS:
+            for _repeat in range(2):
+                if client.get(path).status_code == 429:
+                    saw_429 = True
+                    break
+            if saw_429:
+                break
+        if saw_429:
+            break
+    assert saw_429 is True
+
+
 def test_xff_does_not_bypass_when_untrusted(
     db_connection: Connection,
 ) -> None:

@@ -33,12 +33,14 @@ E9.1 delivered GET `/v1/*` with FastAPI’s default OpenAPI. Partners and the we
       when trusted, use the **leftmost** hop. Deployment contract: the edge proxy **MUST
       overwrite** (not append) `X-Forwarded-For` with the real client IP; if the proxy only
       appends, leave trust disabled.
-    - Default: **60 requests / 60 seconds** per key for `/v1/*` (configurable).
+    - Default: **300 requests / 60 seconds** per key for `/v1/*` (configurable).
+      Raised from 60 so SPA primary-nav + React StrictMode double-fetches do not
+      429 during ordinary browsing (#215). Operators may tighten behind CDN/WAF.
     - `/health` and `/docs` / `/openapi.json` / `/redoc` exempt.
     - On exceed: `429` with `Retry-After` (seconds until window reset).
     - Bounded store: expire idle keys; hard cap on tracked keys (evict oldest) to prevent
       memory exhaustion from key churn.
-  - Settings: `api_rate_limit_per_minute` (int, default 60), `api_rate_limit_enabled` (bool,
+  - Settings: `api_rate_limit_per_minute` (int, default 300), `api_rate_limit_enabled` (bool,
     default true), `api_trust_forwarded_for` (bool, default false),
     `api_rate_limit_max_keys` (int, default 10_000).
   - Set CORS `allow_credentials=False` (public unauthenticated API; closes E9.1 review nit).
@@ -129,7 +131,7 @@ config.py → api_rate_limit_*, api_trust_forwarded_for
 ```python
 # Settings
 api_rate_limit_enabled: bool = True
-api_rate_limit_per_minute: int = 60  # >= 1
+api_rate_limit_per_minute: int = 300  # >= 1; SPA-friendly floor (was 60; see #215)
 api_trust_forwarded_for: bool = False
 api_rate_limit_max_keys: int = 10_000
 
@@ -155,6 +157,8 @@ No DB migrations.
 - [x] With default `api_trust_forwarded_for=false`, rotating `X-Forwarded-For` does **not**
       bypass the limit (same underlying client still 429s).
 - [x] CORS middleware uses `allow_credentials=False`.
+- [x] Under **default** settings, a StrictMode-style double-fetch primary-nav burst
+      (Explore→Map→Graph→Stories→Sources endpoints) returns no `429` (#215).
 
 ## 6. Risks & mitigations
 

@@ -54,6 +54,8 @@ make lint typecheck test
 
 Copy `.env.example` to `.env` for local overrides. OpenAPI → TS types: `make generate-api` (engine must be running).
 
+Public `/v1` rate limit defaults to **300 requests/minute** per client (enough for SPA primary-nav + React StrictMode). Older `.env` files that still set `API_RATE_LIMIT_PER_MINUTE=60` will 429 on normal browsing — bump to `300` or set `API_RATE_LIMIT_ENABLED=false` for local debugging.
+
 - [System design](docs/architecture/SYSTEM_DESIGN.md)
 - [Data model](docs/architecture/data-model.md)
 - [Roadmap (epics → issues)](docs/architecture/ROADMAP.md)
