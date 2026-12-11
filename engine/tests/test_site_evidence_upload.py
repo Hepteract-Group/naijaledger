@@ -51,3 +51,31 @@ def test_submit_requires_device_hash_length() -> None:
                 "created": True,
             },
         )
+
+
+def test_strip_exif_reencode_produces_bytes() -> None:
+    from naijaledger.finance.site_evidence_upload import strip_exif_reencode
+
+    cleaned = strip_exif_reencode(_png(), "image/png")
+    assert cleaned.startswith(b"\x89PNG")
+    assert validate_photo(cleaned, "image/png") == "image/png"
+
+
+def test_seed_fixture_requires_existing_pin() -> None:
+    from naijaledger.finance.site_evidence import AwardPlace
+    from naijaledger.finance.site_evidence_upload import seed_fixture_sightings
+
+    class _Conn:
+        def execute(self, *_args: object, **_kwargs: object) -> object:
+            raise AssertionError("should not insert without pin")
+
+    # Monkeypatch get_award_place via module attribute
+    import naijaledger.finance.site_evidence_upload as mod
+
+    original = mod.get_award_place
+    mod.get_award_place = lambda _c, _id: AwardPlace(None, None, None, "unknown")  # type: ignore[assignment]
+    try:
+        with pytest.raises(SiteEvidenceUploadError, match="award_missing_place_pin"):
+            seed_fixture_sightings(_Conn(), award_id=uuid4())  # type: ignore[arg-type]
+    finally:
+        mod.get_award_place = original

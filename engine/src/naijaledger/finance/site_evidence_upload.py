@@ -29,7 +29,6 @@ from naijaledger.finance.site_evidence import (
     ModerationResult,
     get_award_place,
     run_agent_checklist,
-    set_award_place,
 )
 from naijaledger.seeds.catalog import SEED_ADDED_BY
 from naijaledger.sources.models import SourceCreate
@@ -118,6 +117,27 @@ def validate_photo(data: bytes, content_type: str) -> str:
     return content_type
 
 
+def strip_exif_reencode(data: bytes, content_type: str) -> bytes:
+    """Re-encode without EXIF/GPS before WORM archive (spec 0054 privacy)."""
+    fmt = {
+        "image/jpeg": "JPEG",
+        "image/png": "PNG",
+        "image/webp": "WEBP",
+    }[content_type]
+    with Image.open(BytesIO(data)) as image:
+        # copy() keeps pixels; clearing info drops EXIF before save.
+        cleaned = image.copy()
+        cleaned.info.clear()
+        out = BytesIO()
+        if fmt == "JPEG":
+            if cleaned.mode not in ("RGB", "L"):
+                cleaned = cleaned.convert("RGB")
+            cleaned.save(out, format="JPEG", quality=90)
+        else:
+            cleaned.save(out, format=fmt)
+        return out.getvalue()
+
+
 def _default_archive(data: bytes, content_type: str) -> ArchiveStoreResult:
     settings = load_settings()
     client = create_minio_client(settings)
@@ -162,7 +182,8 @@ def submit_site_evidence(
         raise SiteEvidenceUploadError("award_not_found")
 
     validated_type = validate_photo(photo_bytes, content_type.strip().lower())
-    archived = (archive or _default_archive)(photo_bytes, validated_type)
+    cleaned_bytes = strip_exif_reencode(photo_bytes, validated_type)
+    archived = (archive or _default_archive)(cleaned_bytes, validated_type)
     source_id = ensure_site_evidence_source(connection)
     when = datetime.now(tz=UTC)
     fetch = create_fetch_record(
@@ -196,7 +217,7 @@ def submit_site_evidence(
                 capture_lat, capture_lng, capture_at, exif_stripped, status
             ) VALUES (
                 :award_id, :document_id, :device_hash, :caption,
-                :capture_lat, :capture_lng, :capture_at, false, 'submitted'
+                :capture_lat, :capture_lng, :capture_at, true, 'submitted'
             )
             RETURNING id
             """
@@ -217,7 +238,7 @@ def submit_site_evidence(
         document_id=doc["document_id"],
         status="submitted",
         archive_key=archived["archive_key"],
-        content_hash=archived["content_hash"] or content_hash(photo_bytes),
+        content_hash=archived["content_hash"] or content_hash(cleaned_bytes),
     )
 
 
@@ -279,7 +300,7 @@ def apply_agent_moderation(
     caption_defamatory: bool,
     decision_override: ModDecision | None = None,
 ) -> ModerationResult:
-    """Run checklist (or honour override) and persist status. Never invents claims."""
+    """Always run checklist. Override may only tighten toward reject/hold."""
     row = get_evidence_row(connection, evidence_id)
     if row is None:
         raise SiteEvidenceUploadError("evidence_not_found")
@@ -290,27 +311,41 @@ def apply_agent_moderation(
     if place is None:
         raise SiteEvidenceUploadError("award_not_found")
 
-    result = (
-        ModerationResult(decision_override, (f"override_{decision_override}",))
-        if decision_override is not None
-        else run_agent_checklist(
-            ModerationInput(
-                award_place=place,
-                device_hash=str(row["device_hash"]),
-                caption=str(row["caption"]) if row["caption"] is not None else None,
-                capture_lat=(
-                    float(str(row["capture_lat"])) if row["capture_lat"] is not None else None
-                ),
-                capture_lng=(
-                    float(str(row["capture_lng"])) if row["capture_lng"] is not None else None
-                ),
-                exif_stripped=bool(row["exif_stripped"]),
-                faces_or_minors_flagged=faces_or_minors_flagged,
-                duplicate_of_existing=duplicate_of_existing,
-                caption_defamatory=caption_defamatory,
-            )
+    result = run_agent_checklist(
+        ModerationInput(
+            award_place=place,
+            device_hash=str(row["device_hash"]),
+            caption=str(row["caption"]) if row["caption"] is not None else None,
+            capture_lat=(
+                float(str(row["capture_lat"])) if row["capture_lat"] is not None else None
+            ),
+            capture_lng=(
+                float(str(row["capture_lng"])) if row["capture_lng"] is not None else None
+            ),
+            exif_stripped=bool(row["exif_stripped"]),
+            faces_or_minors_flagged=faces_or_minors_flagged,
+            duplicate_of_existing=duplicate_of_existing,
+            caption_defamatory=caption_defamatory,
         )
     )
+
+    # Never publish past faces. Override may only escalate severity, never publish.
+    if faces_or_minors_flagged and result.decision != "reject":
+        result = ModerationResult("reject", (*result.reasons, "faces_or_minors"))
+    if decision_override in ("reject", "hold_escalate"):
+        rank = {"recommend_publish": 0, "hold_escalate": 1, "reject": 2}
+        if rank[decision_override] > rank[result.decision]:
+            result = ModerationResult(
+                decision_override,
+                (*result.reasons, f"override_{decision_override}"),
+            )
+    elif decision_override == "recommend_publish":
+        # Ignored when checklist did not already recommend publish.
+        if result.decision != "recommend_publish":
+            result = ModerationResult(
+                result.decision,
+                (*result.reasons, "override_publish_ignored"),
+            )
 
     status_map: dict[ModDecision, EvidenceStatus] = {
         "reject": "rejected",
@@ -342,21 +377,19 @@ def seed_fixture_sightings(
     connection: Connection,
     *,
     award_id: UUID,
-    place_lat: float = 7.621,
-    place_lng: float = 5.221,
-    place_address: str = "Demo clinic, Ado-Ekiti",
     archive: ArchiveFn | None = None,
 ) -> list[UUID]:
-    """Synthetic published sightings for eng demo (#278). No live volunteers."""
+    """Synthetic published sightings for eng demo (#278).
 
-    set_award_place(
-        connection,
-        award_id=award_id,
-        lat=place_lat,
-        lng=place_lng,
-        address=place_address,
-        confidence="manual",
-    )
+    Requires an existing place pin. Never invents coordinates or addresses.
+    Idempotent per device_hash for this award.
+    """
+    place = get_award_place(connection, award_id)
+    if place is None:
+        raise SiteEvidenceUploadError("award_not_found")
+    if not place.has_pin:
+        raise SiteEvidenceUploadError("award_missing_place_pin")
+    assert place.lat is not None and place.lng is not None
 
     def _tiny_png(color: tuple[int, int, int]) -> bytes:
         buf = BytesIO()
@@ -377,24 +410,41 @@ def seed_fixture_sightings(
     colors = ((220, 60, 60), (60, 180, 80), (60, 100, 220))
     ids: list[UUID] = []
     for i, color in enumerate(colors):
+        device = (f"fixture{i}" + ("0" * DEVICE_HASH_MIN_LEN))[:DEVICE_HASH_MIN_LEN]
+        existing = connection.execute(
+            text(
+                """
+                SELECT id FROM site_evidence
+                WHERE award_id = :award_id AND device_hash = :device_hash
+                LIMIT 1
+                """
+            ),
+            {"award_id": award_id, "device_hash": device},
+        ).first()
+        if existing is not None:
+            ids.append(existing.id)
+            continue
         submitted = submit_site_evidence(
             connection,
             award_id=award_id,
             photo_bytes=_tiny_png(color),
             content_type="image/png",
-            device_hash=f"{i:032d}",
+            device_hash=device,
             caption=f"Fixture sighting {i + 1}",
-            capture_lat=place_lat,
-            capture_lng=place_lng,
+            capture_lat=place.lat,
+            capture_lng=place.lng,
             archive=store,
         )
-        apply_agent_moderation(
+        result = apply_agent_moderation(
             connection,
             evidence_id=submitted.id,
             faces_or_minors_flagged=False,
             duplicate_of_existing=False,
             caption_defamatory=False,
-            decision_override="recommend_publish",
         )
+        if result.decision != "recommend_publish":
+            raise SiteEvidenceUploadError(
+                f"fixture_checklist_{result.decision}:{','.join(result.reasons)}"
+            )
         ids.append(submitted.id)
     return ids

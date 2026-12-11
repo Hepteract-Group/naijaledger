@@ -18,6 +18,7 @@ def get_engine() -> Engine:
 
 
 def get_connection() -> Generator[Connection, None, None]:
+    # Begin/commit per request so write routes (site-evidence upload/moderate) persist.
     with get_engine().connect() as connection:
         with connection.begin():
             yield connection

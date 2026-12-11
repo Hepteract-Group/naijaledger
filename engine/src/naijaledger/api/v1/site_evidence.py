@@ -51,7 +51,10 @@ class ModerateEvidenceRequest(BaseModel):
     caption_defamatory: bool = False
     decision_override: ModDecision | None = Field(
         default=None,
-        description="Optional agent override; omit to run checklist only.",
+        description=(
+            "Optional tighten-only override (`reject` / `hold_escalate`). "
+            "Checklist always runs; cannot force publish past a fail."
+        ),
     )
 
 

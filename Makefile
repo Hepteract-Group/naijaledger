@@ -200,10 +200,12 @@ demo-load-guard:
 demo-load-list:
 	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-demo-load --list
 
-# Fixture community sightings on one award (spec 0054 / #278). Needs awards already loaded.
+# Opt-in fixture sightings (spec 0054 / #278). Requires AWARD_ID with an existing place pin.
+# Never invents coordinates. Not part of demo-load/startup.
 site-evidence-demo:
+	@test -n "$(AWARD_ID)" || (echo "Usage: make site-evidence-demo AWARD_ID=<uuid>"; exit 1)
 	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-site-evidence-demo \
-		$(if $(AWARD_ID),--award-id $(AWARD_ID),)
+		--award-id $(AWARD_ID)
 
 # Local startup readiness (idempotent; safe to re-run). Runs every *ready* registry
 # entry uncapped by default: HTML portals, naijaledger-ocp-load, naijaledger-govspend-load,
