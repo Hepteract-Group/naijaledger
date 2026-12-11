@@ -80,7 +80,13 @@ def publish_story_from_review(
         return None
     document = parse_narrative(raw)
     enhancer_meta = (review.meta or {}).get("enhancer") or {}
-    category = enhancer_meta.get("category") if isinstance(enhancer_meta, dict) else None
+    category = None
+    if isinstance(enhancer_meta, dict) and enhancer_meta:
+        document_ids = enhancer_meta.get("document_ids")
+        if not isinstance(document_ids, list) or not document_ids:
+            msg = "enhancer publish requires meta.enhancer.document_ids"
+            raise ValueError(msg)
+        category = enhancer_meta.get("category")
     steps_json = json.dumps([step.model_dump(mode="json") for step in document.steps])
     row = connection.execute(
         text(

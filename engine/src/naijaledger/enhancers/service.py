@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from typing import Any
+from urllib.parse import urljoin
 from uuid import UUID, uuid4
 
 import httpx
@@ -37,6 +38,7 @@ _COLUMNS = """
     chamber, event_fingerprint, also_reported_by, summary_model,
     summary_model_version, raw_extract, created_at, updated_at
 """
+_MAX_REDIRECTS = 5
 
 
 class EnhancerNotFoundError(LookupError):
@@ -45,6 +47,28 @@ class EnhancerNotFoundError(LookupError):
 
 class EnhancerValidationError(ValueError):
     pass
+
+
+def _failure_result(
+    *,
+    error: str,
+    fetch_record_id: UUID | None = None,
+    document_id: UUID | None = None,
+) -> EnhancerIngestResult:
+    return EnhancerIngestResult(
+        enhancer_id=None,
+        fetch_record_id=fetch_record_id,
+        document_id=document_id,
+        ok=False,
+        error=error,
+    )
+
+
+def _require_approved_source(source: SourceRecord) -> None:
+    if source.status != "approved":
+        raise EnhancerValidationError(
+            f"source {source.id} is not approved (status={source.status!r})"
+        )
 
 
 def _row_to_document(row: Row[Any]) -> EnhancerDocument:
@@ -163,8 +187,11 @@ def _resolve_text_fields(
     lede: str | None,
     excerpt: str | None,
     summary: str | None,
-    title: str,
 ) -> tuple[str | None, str | None, str | None]:
+    if excerpt is not None and text_policy != "excerpt":
+        raise EnhancerValidationError(
+            f"excerpt only allowed when text_policy=excerpt (got {text_policy!r})"
+        )
     capped_lede = cap_text(lede)
     capped_excerpt = cap_text(excerpt) if text_policy == "excerpt" else None
     if text_policy == "excerpt" and not capped_excerpt:
@@ -175,8 +202,30 @@ def _resolve_text_fields(
         return capped_lede, None, summary.strip()
     if text_policy == "metadata_only":
         return capped_lede, None, None
-    # excerpt
     return capped_lede, capped_excerpt, summary.strip() if summary else None
+
+
+def _follow_redirects_safely(
+    http_client: httpx.Client,
+    url: str,
+    *,
+    allowed_hosts: frozenset[str],
+) -> httpx.Response:
+    """GET with per-hop allowlist+SSRF checks (never follow_redirects=True)."""
+    current = url
+    for _ in range(_MAX_REDIRECTS + 1):
+        assert_enhancer_url_allowed(current, allowed_hosts=allowed_hosts)
+        response = http_client.get(current, follow_redirects=False)
+        if response.is_redirect or response.status_code in {301, 302, 303, 307, 308}:
+            location = response.headers.get("location")
+            if not location:
+                msg = f"redirect response missing Location header from {current}"
+                raise ValueError(msg)
+            current = urljoin(str(response.url), location)
+            continue
+        return response
+    msg = f"too many redirects while fetching enhancer URL (max {_MAX_REDIRECTS})"
+    raise ValueError(msg)
 
 
 def ingest_enhancer_captured(
@@ -202,15 +251,10 @@ def ingest_enhancer_captured(
     """Archive captured bytes + insert enhancer (no live network)."""
     hosts = normalize_allowed_hosts(allowed_hosts)
     try:
+        _require_approved_source(source)
         assert_enhancer_url_allowed(url, allowed_hosts=hosts)
-    except ValueError as exc:
-        return EnhancerIngestResult(
-            enhancer_id=uuid4(),
-            fetch_record_id=uuid4(),
-            document_id=uuid4(),
-            ok=False,
-            error=str(exc),
-        )
+    except (ValueError, EnhancerValidationError) as exc:
+        return _failure_result(error=str(exc))
 
     capture = persist_fetch_capture(
         connection,
@@ -226,23 +270,18 @@ def ingest_enhancer_captured(
         document_title=title_override,
     )
     if not capture["ok"] or capture["document_id"] is None:
-        return EnhancerIngestResult(
-            enhancer_id=uuid4(),
-            fetch_record_id=capture["fetch_record_id"],
-            document_id=uuid4(),
-            ok=False,
+        return _failure_result(
             error="fetch capture failed or missing document_id",
+            fetch_record_id=capture["fetch_record_id"],
         )
 
     extracted = extract_html_article(body, outbound_url=url)
     title = (title_override or extracted["title"] or "").strip()
     if not title:
-        return EnhancerIngestResult(
-            enhancer_id=uuid4(),
+        return _failure_result(
+            error="title could not be extracted",
             fetch_record_id=capture["fetch_record_id"],
             document_id=capture["document_id"],
-            ok=False,
-            error="title could not be extracted",
         )
 
     try:
@@ -251,7 +290,6 @@ def ingest_enhancer_captured(
             lede=extracted.get("lede"),
             excerpt=excerpt,
             summary=summary,
-            title=title,
         )
         created = insert_enhancer_document(
             connection,
@@ -279,12 +317,10 @@ def ingest_enhancer_captured(
             ),
         )
     except EnhancerValidationError as exc:
-        return EnhancerIngestResult(
-            enhancer_id=uuid4(),
+        return _failure_result(
+            error=str(exc),
             fetch_record_id=capture["fetch_record_id"],
             document_id=capture["document_id"],
-            ok=False,
-            error=str(exc),
         )
 
     return EnhancerIngestResult(
@@ -312,52 +348,16 @@ def ingest_enhancer_leaf(
     excerpt: str | None = None,
     now: datetime | None = None,
 ) -> EnhancerIngestResult:
-    """Fetch allowlisted URL (checking redirects) then archive + insert."""
+    """Fetch allowlisted URL with per-hop SSRF checks, then archive + insert."""
     hosts = normalize_allowed_hosts(allowed_hosts)
-    try:
-        assert_enhancer_url_allowed(url, allowed_hosts=hosts)
-    except ValueError as exc:
-        return EnhancerIngestResult(
-            enhancer_id=uuid4(),
-            fetch_record_id=uuid4(),
-            document_id=uuid4(),
-            ok=False,
-            error=str(exc),
-        )
-
     source = get_source(connection, source_id)
     try:
-        response = http_client.get(url, follow_redirects=True)
+        _require_approved_source(source)
+        response = _follow_redirects_safely(http_client, url, allowed_hosts=hosts)
+    except (ValueError, EnhancerValidationError) as exc:
+        return _failure_result(error=str(exc))
     except httpx.HTTPError as exc:
-        return EnhancerIngestResult(
-            enhancer_id=uuid4(),
-            fetch_record_id=uuid4(),
-            document_id=uuid4(),
-            ok=False,
-            error=f"http error: {exc}",
-        )
-
-    for hop in response.history:
-        try:
-            assert_enhancer_url_allowed(str(hop.url), allowed_hosts=hosts)
-        except ValueError as exc:
-            return EnhancerIngestResult(
-                enhancer_id=uuid4(),
-                fetch_record_id=uuid4(),
-                document_id=uuid4(),
-                ok=False,
-                error=f"redirect blocked: {exc}",
-            )
-    try:
-        assert_enhancer_url_allowed(str(response.url), allowed_hosts=hosts)
-    except ValueError as exc:
-        return EnhancerIngestResult(
-            enhancer_id=uuid4(),
-            fetch_record_id=uuid4(),
-            document_id=uuid4(),
-            ok=False,
-            error=f"final URL blocked: {exc}",
-        )
+        return _failure_result(error=f"http error: {exc}")
 
     headers = {key.lower(): value for key, value in response.headers.items()}
     return ingest_enhancer_captured(

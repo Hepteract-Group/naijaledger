@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -29,6 +29,11 @@ _SLUG_RE = re.compile(r"[^a-z0-9]+")
 def _slugify(title: str) -> str:
     base = _SLUG_RE.sub("-", title.lower()).strip("-")
     return (base or "enhancer-story")[:80]
+
+
+def _stable_story_slug(enhancer: EnhancerDocument) -> str:
+    """Unique slug per enhancer to avoid title collisions on republish."""
+    return f"{_slugify(enhancer.title)}-{enhancer.id.hex[:8]}"
 
 
 def _published_lede(enhancer: EnhancerDocument, *, summary_override: str | None) -> str:
@@ -57,7 +62,7 @@ def build_enhancer_narrative_draft(
         href=enhancer.outbound_url,
     )
     document = NarrativeStoryDocument(
-        slug=_slugify(enhancer.title),
+        slug=_stable_story_slug(enhancer),
         title=enhancer.title,
         lede=lede,
         steps=[
@@ -93,7 +98,7 @@ def enqueue_enhancer_for_review(
     enhancer_id: UUID,
     reviewer_prep_meta: dict[str, Any] | None = None,
 ) -> ReviewDecision:
-    """Wrap enqueue_narrative_for_review and merge meta.enhancer."""
+    """Wrap enqueue_narrative_for_review and merge meta.enhancer last."""
     enhancer = get_enhancer_document(connection, enhancer_id)
     if not enhancer.outbound_url:
         raise EnhancerValidationError("outbound_url is required before enqueue")
@@ -102,16 +107,18 @@ def enqueue_enhancer_for_review(
 
     draft = build_enhancer_narrative_draft(enhancer)
     document = NarrativeStoryDocument.model_validate(draft["narrative"])
-    subject_id = uuid4()
+    # Stable subject_id = enhancer.id so republish upserts the same story row.
     pending = enqueue_narrative_for_review(
         connection,
         document,
-        subject_id=subject_id,
+        subject_id=enhancer.id,
     )
-    meta = dict(pending.meta or {})
-    meta["enhancer"] = draft["enhancer"]
+    # Apply prep first, then enhancer — enhancer must win on key collisions.
+    meta: dict[str, Any] = {}
     if reviewer_prep_meta:
         meta.update(reviewer_prep_meta)
+    meta.update(dict(pending.meta or {}))
+    meta["enhancer"] = draft["enhancer"]
     connection.execute(
         text(
             """

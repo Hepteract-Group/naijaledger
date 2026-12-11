@@ -59,8 +59,8 @@ class EnhancerCreate(BaseModel):
 
 
 class EnhancerIngestResult(TypedDict):
-    enhancer_id: UUID
-    fetch_record_id: UUID
-    document_id: UUID
+    enhancer_id: UUID | None
+    fetch_record_id: UUID | None
+    document_id: UUID | None
     ok: bool
     error: str | None
