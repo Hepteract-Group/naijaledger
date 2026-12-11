@@ -45,26 +45,33 @@ Prerequisites: [uv](https://docs.astral.sh/uv/), [pnpm](https://pnpm.io/), Make.
 ```bash
 make install          # uv sync + pnpm install
 make docker-up        # Postgres, MinIO, Memgraph (see docker-compose.yml)
-make migrate          # apply Alembic migrations
-make seed-sources     # seed approved federal + state sources (idempotent)
-make archive-init     # create MinIO archive bucket
+make bootstrap        # migrate + seed sources + MinIO archive bucket (no portal fetch)
+# Optional — demo-ready Explore/Map/Graph (bounded network; safe to re-run):
+make demo-load        # alias: make bootstrap-demo
+# Or in one step after docker-up: DEMO_LOAD=1 make bootstrap
 make dev-engine       # API on http://localhost:8000/health
-make dev-web          # UI on http://localhost:5173 (or next free port)
+make dev-web          # UI on http://localhost:5173 (or next free port); does NOT auto-load demo data
 make lint typecheck test
 ```
 
 ### Demo data (Explore / Map / Graph non-empty)
 
-Seed alone leaves tenders/map/graph empty. After `docker-up`, `migrate`, and `archive-init`:
+Seed alone leaves tenders/map/graph empty. `make demo-load` (alias `bootstrap-demo`) is the **opt-in**, idempotent one-shot after seed: archive-init, bounded Ekiti portal-load (`MAX_ROWS` default 100), then graph-rebuild.
+
+**Demo seed ≠ national coverage.** This loads a capped Ekiti sample so Explore/Map/Graph are non-empty locally. It is not all-state product coverage (see multi-state loaders / #189 / #198).
 
 ```bash
-make portal-load-ekiti MAX_ROWS=100     # fetch + normalize Ekiti HTML portal (idempotent upsert)
+make demo-load                        # opt-in after docker-up / bootstrap
+# Equivalent pieces (still available):
+# make portal-load-ekiti MAX_ROWS=100
+# make graph-rebuild
 make portal-load-anambra MAX_ROWS=100   # Anambra awarded_contracts HTML (spec 0043 / #189)
-make graph-rebuild                      # project Postgres → Memgraph
 # optional denser load (skips states without an open licence record):
 # make ocp-load MAX_RELEASES=20
 # make graph-rebuild
 ```
+
+`make docker-up` / `dev-web` / `dev-engine` never fetch portal data. Use `demo-load` (or `DEMO_LOAD=1 make bootstrap`) when you want a demo-ready DB/graph. The target refuses non-local `DATABASE_URL` hosts unless you set `DEMO_LOAD_ALLOW_REMOTE=1`.
 
 Acceptance curls (with engine up):
 
@@ -74,7 +81,7 @@ curl -s 'http://localhost:8000/v1/map/states'               # ≥1 state with te
 curl -s 'http://localhost:8000/v1/graph/subgraph?limit=10'  # available=true, nodes non-empty
 ```
 
-Re-running `portal-load-ekiti` / `portal-load-anambra` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
+Re-running `demo-load` / `portal-load-ekiti` / `portal-load-anambra` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
 
 Note: Anambra’s live `awarded_contracts.php` page fills its table via DataTables AJAX; static scrapling archives the shell. Prefer `--html-path` with a saved table (or a follow-up dynamic fetch) when you need live rows. Fixture tests cover the mapper without network.
 
