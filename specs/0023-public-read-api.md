@@ -102,7 +102,7 @@ Explicit public response models. **Do not** `model_dump` domain objects wholesal
 | Payment (journey only) | `id`, `contract_id`, `agency_id`, `beneficiary_id`, `amount`, `currency`, `paid_at`, `purpose`, `created_at`, `updated_at` (no `meta` / `source_ref`) |
 | Party summary (journey) | `id`, `canonical_name`, `party_type` only |
 | Journey award | `id`, `awarded_at`, `value_amount`, `currency`, `supplier` (party summary) |
-| Journey provenance | `edge_count`, `documents[]` with `id`, `sha256`, `format`, `source_id`, `archive_available` (no archive bytes) |
+| Journey provenance | `edge_count`, `documents[]` with `id`, `sha256`, `format`, `source_id`, `archive_available` (no archive bytes). Counts edges for subject types `tender` / `award` / `contract` / `payment` belonging to that tender's trail. |
 | Flag | `id`, `subject_type`, `subject_id`, `rule`, `severity`, `evidence`, `status`, `created_at`, `updated_at` — OpenAPI description: **hypothesis, not a verified claim** |
 
 ### 3.5 Wiring

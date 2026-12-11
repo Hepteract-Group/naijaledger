@@ -628,39 +628,57 @@ def _list_journey_awards(connection: Connection, tender_id: UUID) -> list[Public
     ]
 
 
+_JOURNEY_PROVENANCE_SUBJECT_SQL = """
+    (pe.subject_type = 'tender' AND pe.subject_id = :tender_id)
+    OR (
+        pe.subject_type = 'award'
+        AND pe.subject_id IN (
+            SELECT id FROM awards WHERE tender_id = :tender_id
+        )
+    )
+    OR (
+        pe.subject_type = 'contract'
+        AND pe.subject_id IN (
+            SELECT c.id
+            FROM contracts c
+            JOIN awards a ON a.id = c.award_id
+            WHERE a.tender_id = :tender_id
+        )
+    )
+    OR (
+        pe.subject_type = 'payment'
+        AND pe.subject_id IN (
+            SELECT p.id
+            FROM payments p
+            JOIN contracts c ON c.id = p.contract_id
+            JOIN awards a ON a.id = c.award_id
+            WHERE a.tender_id = :tender_id
+        )
+    )
+"""
+
+
 def _journey_provenance(connection: Connection, tender_id: UUID) -> PublicJourneyProvenance:
-    """Edges for the tender plus its awards; documents deduped (no archive bytes)."""
+    """Edges for tender + its awards/contracts/payments; documents deduped (no archive bytes)."""
     edge_count = connection.execute(
         text(
-            """
+            f"""
             SELECT COUNT(*)::int
             FROM provenance_edges pe
-            WHERE (pe.subject_type = 'tender' AND pe.subject_id = :tender_id)
-               OR (
-                    pe.subject_type = 'award'
-                    AND pe.subject_id IN (
-                        SELECT id FROM awards WHERE tender_id = :tender_id
-                    )
-               )
+            WHERE {_JOURNEY_PROVENANCE_SUBJECT_SQL}
             """
         ),
         {"tender_id": tender_id},
     ).scalar_one()
     doc_rows = connection.execute(
         text(
-            """
+            f"""
             SELECT DISTINCT ON (d.id)
                 d.id, d.sha256, d.format, d.source_id,
                 (d.archive_key IS NOT NULL AND btrim(d.archive_key) <> '') AS archive_available
             FROM provenance_edges pe
             JOIN documents d ON d.id = pe.document_id
-            WHERE (pe.subject_type = 'tender' AND pe.subject_id = :tender_id)
-               OR (
-                    pe.subject_type = 'award'
-                    AND pe.subject_id IN (
-                        SELECT id FROM awards WHERE tender_id = :tender_id
-                    )
-               )
+            WHERE {_JOURNEY_PROVENANCE_SUBJECT_SQL}
             ORDER BY d.id
             """
         ),

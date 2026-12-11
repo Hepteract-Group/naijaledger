@@ -820,3 +820,165 @@ def test_tender_journey_shape_pii_and_empty_steps(
     paths = openapi.json()["paths"]
     assert "/v1/awards" in paths
     assert "/v1/tenders/{tender_id}/journey" in paths
+
+
+def test_tender_journey_includes_contracts_payments_and_contract_provenance(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    agency = create_party(
+        db_connection,
+        PartyCreate(party_type="agency", canonical_name="Contracted Agency"),
+    )
+    supplier = create_party(
+        db_connection,
+        PartyCreate(party_type="company", canonical_name="Contracted Supplier"),
+    )
+    tender_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (ocid, agency_id, title, value_amount)
+            VALUES ('ocds-journey-contracted', :agency_id, 'With contract', 500)
+            RETURNING id
+            """
+        ),
+        {"agency_id": agency.id},
+    ).scalar_one()
+    award_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO awards (tender_id, supplier_id, value_amount, awarded_at)
+            VALUES (
+                :tender_id, :supplier_id, 500,
+                TIMESTAMPTZ '2026-10-01T00:00:00Z'
+            )
+            RETURNING id
+            """
+        ),
+        {"tender_id": tender_id, "supplier_id": supplier.id},
+    ).scalar_one()
+    contract_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO contracts (
+                award_id, supplier_id, agency_id, value_amount, status, signed_at
+            ) VALUES (
+                :award_id, :supplier_id, :agency_id, 500, 'active',
+                TIMESTAMPTZ '2026-10-02T00:00:00Z'
+            )
+            RETURNING id
+            """
+        ),
+        {
+            "award_id": award_id,
+            "supplier_id": supplier.id,
+            "agency_id": agency.id,
+        },
+    ).scalar_one()
+    payment_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO payments (
+                contract_id, agency_id, beneficiary_id, amount, paid_at, purpose,
+                source_ref, meta
+            ) VALUES (
+                :contract_id, :agency_id, :beneficiary_id, 250,
+                TIMESTAMPTZ '2026-10-15T00:00:00Z', 'First tranche',
+                'pay-ref-secret', CAST(:meta AS jsonb)
+            )
+            RETURNING id
+            """
+        ),
+        {
+            "contract_id": contract_id,
+            "agency_id": agency.id,
+            "beneficiary_id": supplier.id,
+            "meta": '{"internal": true}',
+        },
+    ).scalar_one()
+
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Contract Provenance Source",
+            jurisdiction="federal",
+            category="procurement",
+            url=f"https://example.test/contract-prov/{uuid4().hex}",
+            fetch_method="http",
+            format="json",
+            added_by="test",
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true,
+                'contract-prov-sha', 'sha256/contract-prov-sha'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key
+            ) VALUES (
+                :source_id, :fetch_id, 'contract-prov-sha', 'json',
+                'sha256/contract-prov-sha'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+    extraction = create_extraction(
+        db_connection,
+        ExtractionCreate(
+            document_id=document_id,
+            method="json",
+            method_version="test-1",
+            derivation="extracted",
+            confidence=1.0,
+            ok=True,
+            payload={"contract": True},
+            status="parsed",
+        ),
+    )
+    create_provenance_edge(
+        db_connection,
+        ProvenanceEdgeCreate(
+            subject_type="contract",
+            subject_id=contract_id,
+            document_id=document_id,
+            extraction_id=extraction.id,
+            method="json",
+            derivation="extracted",
+            confidence=1.0,
+        ),
+    )
+
+    response = api_client.get(f"/v1/tenders/{tender_id}/journey")
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["contracts"]) == 1
+    assert body["contracts"][0]["id"] == str(contract_id)
+    assert body["contracts"][0]["status"] == "active"
+    assert "meta" not in body["contracts"][0]
+
+    assert len(body["payments"]) == 1
+    payment = body["payments"][0]
+    assert payment["id"] == str(payment_id)
+    assert payment["amount"] == 250
+    assert payment["purpose"] == "First tranche"
+    assert "meta" not in payment
+    assert "source_ref" not in payment
+
+    assert body["provenance"]["edge_count"] == 1
+    assert len(body["provenance"]["documents"]) == 1
+    assert body["provenance"]["documents"][0]["id"] == str(document_id)
