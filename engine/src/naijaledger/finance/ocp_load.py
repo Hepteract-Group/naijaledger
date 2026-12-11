@@ -723,6 +723,8 @@ def _run_publications(
             future_map = {pool.submit(_one, pub): pub for pub in publications}
             by_id: dict[str, PublicationSummary] = {}
             for future in as_completed(future_map):
+                if future.cancelled():
+                    continue
                 pub = future_map[future]
                 loaded = future.result()
                 by_id[pub.publication_id] = loaded
