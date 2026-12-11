@@ -6,8 +6,13 @@ from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
 from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
-from naijaledger.api.queries import AwardNotFoundError, get_public_award, list_public_awards
-from naijaledger.api.schemas import Page, PublicAward
+from naijaledger.api.queries import (
+    AwardNotFoundError,
+    get_public_award,
+    get_public_subject_provenance,
+    list_public_awards,
+)
+from naijaledger.api.schemas import Page, PublicAward, PublicSubjectProvenance
 
 router = APIRouter(tags=["awards"])
 
@@ -34,6 +39,30 @@ def list_awards_endpoint(
         supplier_id=supplier_id,
     )
     return Page(items=items, limit=limit, offset=offset, count=len(items))
+
+
+@router.get(
+    "/awards/{award_id}/provenance",
+    response_model=PublicSubjectProvenance,
+    summary="Provenance edges for one award",
+    description=(
+        "Live document/extraction citation for an award. "
+        "Zero edges return status=missing (never invent). "
+        "No public archive byte download or signed URL in this route."
+    ),
+)
+def get_award_provenance_endpoint(
+    award_id: UUID,
+    connection: Annotated[Connection, Depends(get_connection)],
+) -> PublicSubjectProvenance:
+    try:
+        return get_public_subject_provenance(
+            connection,
+            subject_type="award",
+            subject_id=award_id,
+        )
+    except AwardNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="award not found") from exc
 
 
 @router.get("/awards/{award_id}", response_model=PublicAward)

@@ -7,11 +7,11 @@ import {
   resolveTenderDrilldown,
   type TenderDrilldownView,
 } from "../explore/tenderDrilldown";
+import { ProvenanceStrip } from "./ProvenanceStrip";
 
 type TenderDetailPanelProps = {
   tender: PublicTender;
   formatAmount: (amount: number | null, currency: string, retrievedOn?: string | null) => string;
-  formatRetrieved: (value: string | null | undefined) => string | null;
 };
 
 type Enrichment = { kind: "loading" } | { kind: "ready"; view: TenderDrilldownView };
@@ -34,11 +34,7 @@ function awardsSlotLabel(view: TenderDrilldownView | null, loading: boolean): st
   return "";
 }
 
-export function TenderDetailPanel({
-  tender,
-  formatAmount,
-  formatRetrieved,
-}: TenderDetailPanelProps) {
+export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelProps) {
   const [enrichment, setEnrichment] = useState<Enrichment>({ kind: "loading" });
 
   useEffect(() => {
@@ -65,6 +61,8 @@ export function TenderDetailPanel({
                 tender.bidding_opens_at,
                 tender.bidding_closes_at,
               ),
+              provenance: null,
+              provenanceApiReady: false,
             },
           });
         }
@@ -144,13 +142,12 @@ export function TenderDetailPanel({
         <dt>Bidding window</dt>
         <dd>{biddingWindowLabel}</dd>
       </div>
-      <div>
-        <dt>Provenance</dt>
-        <dd>
-          {tender.ocp_retrieved_on
-            ? `From the public archive · retrieved ${formatRetrieved(tender.ocp_retrieved_on)}`
-            : "From the public archive · retrieval date unknown"}
-        </dd>
+      <div className="detail-panel__provenance">
+        <ProvenanceStrip
+          provenance={view?.provenance ?? null}
+          loading={loading}
+          unavailable={!loading && view != null && !view.provenanceApiReady}
+        />
       </div>
     </dl>
   );

@@ -12,6 +12,7 @@ import { DataModeBanner } from "../components/DataModeBanner";
 import { DistributionChart } from "../components/DistributionChart";
 import { FacetBar } from "../components/FacetBar";
 import { InfoTip } from "../components/InfoTip";
+import { SubjectProvenanceStrip } from "../components/SubjectProvenanceStrip";
 import { TenderDetailPanel } from "../components/TenderDetailPanel";
 import { geoYearFacetPatch, parseFacetYear, parseGeoYearFacets } from "../explore/facets";
 import {
@@ -59,14 +60,6 @@ function formatAmount(
     return `${base} · as of ${retrievedOn}`;
   }
   return base;
-}
-
-function formatRetrieved(value: string | null | undefined): string | null {
-  if (!value) {
-    return null;
-  }
-  const date = value.slice(0, 10);
-  return date || null;
 }
 
 export function ExplorePage() {
@@ -661,23 +654,13 @@ export function ExplorePage() {
                       <dt>Aliases</dt>
                       <dd>{detail.row.aliases.length ? detail.row.aliases.join(", ") : "—"}</dd>
                     </div>
-                    <div>
-                      <dt>Provenance</dt>
-                      <dd>
-                        From the source registry
-                        {formatRetrieved(detail.row.updated_at)
-                          ? ` · retrieved ${formatRetrieved(detail.row.updated_at)}`
-                          : ""}
-                      </dd>
+                    <div className="detail-panel__provenance">
+                      <SubjectProvenanceStrip kind="party" subjectId={detail.row.id} />
                     </div>
                   </dl>
                 ) : null}
                 {detail.resource === "tenders" ? (
-                  <TenderDetailPanel
-                    tender={detail.row}
-                    formatAmount={formatAmount}
-                    formatRetrieved={formatRetrieved}
-                  />
+                  <TenderDetailPanel tender={detail.row} formatAmount={formatAmount} />
                 ) : null}
                 {detail.resource === "flags" ? (
                   <dl className="detail-panel__dl">

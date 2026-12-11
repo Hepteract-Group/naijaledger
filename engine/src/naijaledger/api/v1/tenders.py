@@ -8,11 +8,17 @@ from naijaledger.api.deps import get_connection
 from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
 from naijaledger.api.queries import (
     TenderNotFoundError,
+    get_public_subject_provenance,
     get_public_tender,
     get_public_tender_journey,
     list_public_tenders,
 )
-from naijaledger.api.schemas import Page, PublicTender, PublicTenderJourney
+from naijaledger.api.schemas import (
+    Page,
+    PublicSubjectProvenance,
+    PublicTender,
+    PublicTenderJourney,
+)
 
 router = APIRouter(tags=["tenders"])
 
@@ -53,6 +59,30 @@ def get_tender_journey_endpoint(
 ) -> PublicTenderJourney:
     try:
         return get_public_tender_journey(connection, tender_id)
+    except TenderNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="tender not found") from exc
+
+
+@router.get(
+    "/tenders/{tender_id}/provenance",
+    response_model=PublicSubjectProvenance,
+    summary="Provenance edges for one tender",
+    description=(
+        "Live document/extraction citation for a tender. "
+        "Zero edges return status=missing (never invent). "
+        "No public archive byte download or signed URL in this route."
+    ),
+)
+def get_tender_provenance_endpoint(
+    tender_id: UUID,
+    connection: Annotated[Connection, Depends(get_connection)],
+) -> PublicSubjectProvenance:
+    try:
+        return get_public_subject_provenance(
+            connection,
+            subject_type="tender",
+            subject_id=tender_id,
+        )
     except TenderNotFoundError as exc:
         raise HTTPException(status_code=404, detail="tender not found") from exc
 

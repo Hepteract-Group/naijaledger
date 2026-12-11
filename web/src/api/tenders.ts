@@ -1,4 +1,5 @@
 import { apiGet } from "./client";
+import type { PublicProvenance, PublicProvenanceDocument } from "./provenance";
 import { buildQuery, type Page } from "./types";
 
 export type PublicTender = {
@@ -73,13 +74,7 @@ export type PublicJourneyContract = {
   updated_at: string;
 };
 
-export type PublicJourneyDocument = {
-  id: string;
-  sha256: string;
-  format: string;
-  source_id: string;
-  archive_available: boolean;
-};
+export type PublicJourneyDocument = PublicProvenanceDocument;
 
 export type PublicTenderJourney = {
   tender: PublicTender;
@@ -87,10 +82,7 @@ export type PublicTenderJourney = {
   awards: PublicJourneyAward[];
   contracts: PublicJourneyContract[];
   payments: unknown[];
-  provenance: {
-    edge_count: number;
-    documents: PublicJourneyDocument[];
-  };
+  provenance: PublicProvenance;
 };
 
 /** Allocation journey (#227) — agency, awards+suppliers, empty contracts/payments. */

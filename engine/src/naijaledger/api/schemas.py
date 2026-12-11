@@ -184,18 +184,42 @@ class PublicJourneyAward(BaseModel):
 
 
 class PublicJourneyDocument(BaseModel):
-    """Document stub linked via provenance_edges (no archive bytes)."""
+    """Document stub linked via provenance_edges (no archive bytes / no signed URL)."""
 
     id: UUID
     sha256: str
     format: str
     source_id: UUID
+    source_name: str
+    title: str | None = None
     archive_available: bool
 
 
+class PublicProvenanceEdgeStub(BaseModel):
+    """Edge fields the FE provenance strip needs (no page/region bbox in v1)."""
+
+    id: UUID
+    document_id: UUID
+    extraction_id: UUID
+    method: str
+    derivation: str
+    confidence: float
+
+
 class PublicJourneyProvenance(BaseModel):
+    """Provenance for journey embeds and subject `/provenance` routes (#229)."""
+
     edge_count: int
+    status: Literal["present", "missing"]
     documents: list[PublicJourneyDocument]
+    edges: list[PublicProvenanceEdgeStub]
+
+
+class PublicSubjectProvenance(PublicJourneyProvenance):
+    """Subject-scoped provenance (tender / award / party). Never invents edges."""
+
+    subject_type: str
+    subject_id: UUID
 
 
 class PublicTenderJourney(BaseModel):
