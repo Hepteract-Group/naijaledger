@@ -806,20 +806,29 @@ def test_tender_journey_shape_pii_and_empty_steps(
     assert body["payments"] == []
 
     assert body["provenance"]["edge_count"] == 2
+    assert body["provenance"]["status"] == "present"
     assert len(body["provenance"]["documents"]) == 1
     doc = body["provenance"]["documents"][0]
     assert doc["id"] == str(document_id)
     assert doc["sha256"] == "journey-doc-sha"
     assert doc["format"] == "html"
     assert doc["source_id"] == str(source.id)
+    assert doc["source_name"] == "Journey Portal"
+    assert doc["title"] == "Ekiti portal page"
     assert doc["archive_available"] is True
     assert "archive_key" not in doc
+    assert len(body["provenance"]["edges"]) == 2
+    assert {edge["derivation"] for edge in body["provenance"]["edges"]} == {"extracted"}
+    assert all(edge["confidence"] == 1.0 for edge in body["provenance"]["edges"])
 
     openapi = api_client.get("/openapi.json")
     assert openapi.status_code == 200
     paths = openapi.json()["paths"]
     assert "/v1/awards" in paths
     assert "/v1/tenders/{tender_id}/journey" in paths
+    assert "/v1/tenders/{tender_id}/provenance" in paths
+    assert "/v1/awards/{award_id}/provenance" in paths
+    assert "/v1/parties/{party_id}/provenance" in paths
 
 
 def test_tender_journey_includes_contracts_payments_and_contract_provenance(
@@ -980,5 +989,176 @@ def test_tender_journey_includes_contracts_payments_and_contract_provenance(
     assert "source_ref" not in payment
 
     assert body["provenance"]["edge_count"] == 1
+    assert body["provenance"]["status"] == "present"
     assert len(body["provenance"]["documents"]) == 1
     assert body["provenance"]["documents"][0]["id"] == str(document_id)
+    assert body["provenance"]["documents"][0]["source_name"]
+    assert len(body["provenance"]["edges"]) == 1
+
+
+def test_subject_provenance_present_and_missing(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    agency = create_party(
+        db_connection,
+        PartyCreate(party_type="agency", canonical_name="Prov Agency"),
+    )
+    tender_with = db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (ocid, agency_id, title, value_amount)
+            VALUES ('ocds-prov-1', :agency_id, 'With edges', 100)
+            RETURNING id
+            """
+        ),
+        {"agency_id": agency.id},
+    ).scalar_one()
+    tender_without = db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (ocid, agency_id, title, value_amount)
+            VALUES ('ocds-prov-2', :agency_id, 'No edges', 50)
+            RETURNING id
+            """
+        ),
+        {"agency_id": agency.id},
+    ).scalar_one()
+    award_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO awards (tender_id, supplier_id, value_amount)
+            VALUES (:tender_id, :supplier_id, 90)
+            RETURNING id
+            """
+        ),
+        {"tender_id": tender_with, "supplier_id": agency.id},
+    ).scalar_one()
+
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Ekiti OCDS Portal",
+            jurisdiction="state",
+            region="Ekiti",
+            category="procurement",
+            url=f"https://example.test/prov/{uuid4().hex}",
+            fetch_method="http",
+            format="html",
+            added_by="test",
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true, 'prov-doc-sha', 'sha256/prov-doc-sha'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key, title
+            ) VALUES (
+                :source_id, :fetch_id, 'prov-doc-sha', 'html',
+                'sha256/prov-doc-sha', 'Portal HTML archive'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+    extraction = create_extraction(
+        db_connection,
+        ExtractionCreate(
+            document_id=document_id,
+            method="json",
+            method_version="test-1",
+            derivation="extracted",
+            confidence=1.0,
+            ok=True,
+            payload={"rows": 1},
+            status="parsed",
+        ),
+    )
+    create_provenance_edge(
+        db_connection,
+        ProvenanceEdgeCreate(
+            subject_type="tender",
+            subject_id=tender_with,
+            document_id=document_id,
+            extraction_id=extraction.id,
+            method="json",
+            derivation="extracted",
+            confidence=1.0,
+        ),
+    )
+    create_provenance_edge(
+        db_connection,
+        ProvenanceEdgeCreate(
+            subject_type="award",
+            subject_id=award_id,
+            document_id=document_id,
+            extraction_id=extraction.id,
+            method="json",
+            derivation="inferred",
+            confidence=0.9,
+        ),
+    )
+    create_provenance_edge(
+        db_connection,
+        ProvenanceEdgeCreate(
+            subject_type="party",
+            subject_id=agency.id,
+            document_id=document_id,
+            extraction_id=extraction.id,
+            method="json",
+            derivation="inferred",
+            confidence=0.8,
+        ),
+    )
+
+    present = api_client.get(f"/v1/tenders/{tender_with}/provenance")
+    assert present.status_code == 200
+    body = present.json()
+    assert body["subject_type"] == "tender"
+    assert body["subject_id"] == str(tender_with)
+    assert body["status"] == "present"
+    assert body["edge_count"] == 1
+    assert body["documents"][0]["source_name"] == "Ekiti OCDS Portal"
+    assert body["documents"][0]["format"] == "html"
+    assert body["documents"][0]["sha256"] == "prov-doc-sha"
+    assert body["documents"][0]["archive_available"] is True
+    assert "archive_key" not in body["documents"][0]
+    assert body["edges"][0]["derivation"] == "extracted"
+    assert body["edges"][0]["confidence"] == 1.0
+    assert body["edges"][0]["extraction_id"] == str(extraction.id)
+
+    missing = api_client.get(f"/v1/tenders/{tender_without}/provenance")
+    assert missing.status_code == 200
+    miss = missing.json()
+    assert miss["status"] == "missing"
+    assert miss["edge_count"] == 0
+    assert miss["documents"] == []
+    assert miss["edges"] == []
+
+    award_prov = api_client.get(f"/v1/awards/{award_id}/provenance")
+    assert award_prov.status_code == 200
+    assert award_prov.json()["status"] == "present"
+    assert award_prov.json()["edges"][0]["confidence"] == 0.9
+
+    party_prov = api_client.get(f"/v1/parties/{agency.id}/provenance")
+    assert party_prov.status_code == 200
+    assert party_prov.json()["status"] == "present"
+    assert party_prov.json()["edges"][0]["derivation"] == "inferred"
+
+    assert api_client.get(f"/v1/tenders/{uuid4()}/provenance").status_code == 404
+    assert api_client.get(f"/v1/awards/{uuid4()}/provenance").status_code == 404
+    assert api_client.get(f"/v1/parties/{uuid4()}/provenance").status_code == 404

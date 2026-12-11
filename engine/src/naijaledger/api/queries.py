@@ -23,7 +23,9 @@ from naijaledger.api.schemas import (
     PublicParty,
     PublicPartySummary,
     PublicPayment,
+    PublicProvenanceEdgeStub,
     PublicSource,
+    PublicSubjectProvenance,
     PublicTender,
     PublicTenderJourney,
 )
@@ -658,31 +660,53 @@ _JOURNEY_PROVENANCE_SUBJECT_SQL = """
 """
 
 
-def _journey_provenance(connection: Connection, tender_id: UUID) -> PublicJourneyProvenance:
-    """Edges for tender + its awards/contracts/payments; documents deduped (no archive bytes)."""
-    edge_count = connection.execute(
+def _provenance_from_where(
+    connection: Connection,
+    *,
+    where_sql: str,
+    params: dict[str, Any],
+) -> PublicJourneyProvenance:
+    """Shared document + edge stubs for journey or subject provenance (no archive bytes)."""
+    edge_rows = connection.execute(
         text(
             f"""
-            SELECT COUNT(*)::int
+            SELECT
+                pe.id, pe.document_id, pe.extraction_id, pe.method,
+                pe.derivation, pe.confidence
             FROM provenance_edges pe
-            WHERE {_JOURNEY_PROVENANCE_SUBJECT_SQL}
+            WHERE {where_sql}
+            ORDER BY pe.created_at ASC, pe.id ASC
             """
         ),
-        {"tender_id": tender_id},
-    ).scalar_one()
+        params,
+    ).all()
+    edges = [
+        PublicProvenanceEdgeStub(
+            id=row.id,
+            document_id=row.document_id,
+            extraction_id=row.extraction_id,
+            method=row.method,
+            derivation=row.derivation,
+            confidence=float(row.confidence),
+        )
+        for row in edge_rows
+    ]
+    edge_count = len(edges)
     doc_rows = connection.execute(
         text(
             f"""
             SELECT DISTINCT ON (d.id)
-                d.id, d.sha256, d.format, d.source_id,
+                d.id, d.sha256, d.format, d.source_id, d.title,
+                s.name AS source_name,
                 (d.archive_key IS NOT NULL AND btrim(d.archive_key) <> '') AS archive_available
             FROM provenance_edges pe
             JOIN documents d ON d.id = pe.document_id
-            WHERE {_JOURNEY_PROVENANCE_SUBJECT_SQL}
+            JOIN sources s ON s.id = d.source_id
+            WHERE {where_sql}
             ORDER BY d.id
             """
         ),
-        {"tender_id": tender_id},
+        params,
     ).all()
     documents = [
         PublicJourneyDocument(
@@ -690,11 +714,62 @@ def _journey_provenance(connection: Connection, tender_id: UUID) -> PublicJourne
             sha256=row.sha256,
             format=row.format,
             source_id=row.source_id,
+            source_name=row.source_name,
+            title=row.title,
             archive_available=bool(row.archive_available),
         )
         for row in doc_rows
     ]
-    return PublicJourneyProvenance(edge_count=int(edge_count), documents=documents)
+    return PublicJourneyProvenance(
+        edge_count=edge_count,
+        status="present" if edge_count > 0 else "missing",
+        documents=documents,
+        edges=edges,
+    )
+
+
+def _journey_provenance(connection: Connection, tender_id: UUID) -> PublicJourneyProvenance:
+    """Edges for tender + its awards/contracts/payments; documents deduped (no archive bytes)."""
+    return _provenance_from_where(
+        connection,
+        where_sql=_JOURNEY_PROVENANCE_SUBJECT_SQL,
+        params={"tender_id": tender_id},
+    )
+
+
+_SUBJECT_PROVENANCE_TYPES = frozenset({"tender", "award", "party"})
+
+
+def get_public_subject_provenance(
+    connection: Connection,
+    *,
+    subject_type: str,
+    subject_id: UUID,
+) -> PublicSubjectProvenance:
+    """Edges for one canonical subject. Zero edges → status=missing (never invent)."""
+    if subject_type not in _SUBJECT_PROVENANCE_TYPES:
+        raise ValueError(f"unsupported subject_type: {subject_type}")
+
+    if subject_type == "tender":
+        get_public_tender(connection, subject_id)
+    elif subject_type == "award":
+        get_public_award(connection, subject_id)
+    else:
+        get_public_party(connection, subject_id)
+
+    base = _provenance_from_where(
+        connection,
+        where_sql="pe.subject_type = :subject_type AND pe.subject_id = :subject_id",
+        params={"subject_type": subject_type, "subject_id": subject_id},
+    )
+    return PublicSubjectProvenance(
+        subject_type=subject_type,
+        subject_id=subject_id,
+        edge_count=base.edge_count,
+        status=base.status,
+        documents=base.documents,
+        edges=base.edges,
+    )
 
 
 def get_public_tender_journey(connection: Connection, tender_id: UUID) -> PublicTenderJourney:

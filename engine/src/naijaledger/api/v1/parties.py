@@ -6,8 +6,12 @@ from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
 from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
-from naijaledger.api.queries import get_public_party, list_public_parties
-from naijaledger.api.schemas import Page, PublicParty
+from naijaledger.api.queries import (
+    get_public_party,
+    get_public_subject_provenance,
+    list_public_parties,
+)
+from naijaledger.api.schemas import Page, PublicParty, PublicSubjectProvenance
 from naijaledger.finance.service import PartyNotFoundError
 
 router = APIRouter(tags=["parties"])
@@ -31,6 +35,30 @@ def list_parties_endpoint(
         offset=offset,
     )
     return Page(items=items, limit=limit, offset=offset, count=len(items))
+
+
+@router.get(
+    "/parties/{party_id}/provenance",
+    response_model=PublicSubjectProvenance,
+    summary="Provenance edges for one party",
+    description=(
+        "Live document/extraction citation for a party. "
+        "Zero edges return status=missing (never invent). "
+        "No public archive byte download or signed URL in this route."
+    ),
+)
+def get_party_provenance_endpoint(
+    party_id: UUID,
+    connection: Annotated[Connection, Depends(get_connection)],
+) -> PublicSubjectProvenance:
+    try:
+        return get_public_subject_provenance(
+            connection,
+            subject_type="party",
+            subject_id=party_id,
+        )
+    except PartyNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="party not found") from exc
 
 
 @router.get("/parties/{party_id}", response_model=PublicParty)
