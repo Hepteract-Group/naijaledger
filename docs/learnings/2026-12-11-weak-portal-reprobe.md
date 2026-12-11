@@ -15,14 +15,14 @@ Probe timezone: Europe/London. Hosts fetched with a plain HTTP client (no browse
 
 | State | Observed this pass | Loader? |
 | --- | --- | --- |
-| Delta | `contracts.deltappc.dl.gov.ng/projects` → **HTTP 403** (earlier same day: empty `Index of /`). October 2026 leaf is gone. | No — leave #204 open; needs a restored public leaf before spec/build |
-| Imo | Portal shell HTTP 200; no OCID / naira award table in static HTML | No |
-| Kaduna | `ocds.kdsg.gov.ng/Projects` HTTP 200 SPA shell (~58 KB); no OCID/naira cards in HTML; historical `GetProjects` / project API failures still apply | No |
-| Kano | No catalog index of open award rows; prior single PDF path not a repeatable leaf | No |
-| Katsina | Next.js shell (~10 KB); no award rows | No |
-| Nasarawa | BPP endpoint HTTP 500 | No |
-| Ondo | `bpp.on.gov.ng` WP media `search=Contract-Awards` still **200** with CSV/PDF award files (e.g. Health April 2026 PDF + 2020–2022 CSVs). Live OCDS host still not used. | No **new** loader here — keep existing #201 |
-| Yobe | Home 200; `reports.aspx?id=*` 200 with **0** naira/OCID/table signals | No |
+| Delta | List `https://www.contracts.deltappc.dl.gov.ng/projects` → **HTTP 200** (~102 KB), filter **All projects (508)**, 12 `project-card`s per page, Laravel encrypted `/projects/eyJ…` links. Detail URLs from that list → **HTTP 403**. Earlier same-day flaps: empty `Index of /` and a 403 on the list host — treat as flaky. October sample had open detail pages; **details are what fail now**, not the list. | No — leave #204 open. List alone is not enough for award rows (contract sum / contractor live on detail). Do not invent a list-only loader in this slice. |
+| Imo | `https://bpppi.imostate.gov.ng/Content/Procurement?handler=View_OCDS` HTTP 200 shell; no OCID / naira award table in static HTML | No |
+| Kaduna | `https://www.ocds.kdsg.gov.ng/Projects` HTTP 200 SPA shell (~58 KB); no OCID/naira cards in HTML; historical `GetProjects` / project API failures still apply | No |
+| Kano | Sample PDF still fetchable (`…/PRIMARY-HEALTHCARE-OCDS-CONTRACT-AWARD-INFORMATION-2ND-QUARTER-2025.pdf`); **no** verified catalog index of open award rows | No |
+| Katsina | `https://bpp.katsinastate.gov.ng/` Next.js shell (~10 KB); no award rows | No |
+| Nasarawa | `https://bpp.nasarawastate.gov.ng/` HTTP 500 | No |
+| Ondo | `https://bpp.on.gov.ng/wp-json/wp/v2/media?search=Contract-Awards` still **200** with CSV/PDF award files (e.g. Health April 2026 PDF + 2020–2022 CSVs). Live OCDS host still not used. | No **new** loader here — keep existing #201 |
+| Yobe | `https://bpp.egov.yb.gov.ng/` home 200; linked `reports.aspx?id=*` 200 with **0** naira/OCID/table signals | No |
 
 Ogun stayed out of scope (licence hold on #200).
 
@@ -42,12 +42,12 @@ Source row present: Adamawa State Open Contracting Portal → `https://ocdsbpp.a
 
 ## What we learned
 
-- A leaf verified in October can die by December (Delta 433-project site → 403 / empty index). Re-probe before writing a loader.
-- SPA shells that return HTTP 200 are not award leaves. Need OCID/naira/contractor rows (or a working JSON child API).
+- Re-probe before writing a loader: Delta’s **list** returned in December (508 cards) while **detail** URLs 403. An earlier same-day empty index / list 403 was a flap — do not freeze that as “leaf died”.
+- SPA shells that return HTTP 200 are not award leaves. Need OCID/naira/contractor rows (or a working JSON child API), or for Delta a detail page that still answers.
 - Ondo’s WordPress media award files remain a real leaf under #201; absence of a loader in *this* slice is intentional scope, not “no data”.
 
 ## Follow-ups (not this slice)
 
 - #201 — Ondo CSV/PDF loader when picked
-- #204 — Delta only after the public projects leaf returns
+- #204 — Delta stays open while detail pages 403; list-only scope is a separate product decision
 - #200 — Ogun, still licence-gated
