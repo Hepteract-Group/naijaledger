@@ -17,7 +17,9 @@ from naijaledger.db.connection import create_db_engine
 from naijaledger.documents.models import Document
 from naijaledger.documents.service import get_document
 from naijaledger.fetch.scrapling_fetch import scrapling_fetch_source
+from naijaledger.finance.adamawa_projects_fetch import adamawa_projects_fetch_source
 from naijaledger.finance.adapters import (
+    ADAMAWA_URL,
     ANAMBRA_URL,
     BENUE_URL,
     EKITI_URL,
@@ -35,8 +37,16 @@ logger = logging.getLogger("naijaledger.finance.portal_load")
 
 # Single source of truth for HTML portal leaves. Adding a key here (plus adapter
 # + URL constant) auto-includes the portal in ``naijaledger-demo-load`` startup.
-PORTAL_SOURCES: tuple[str, ...] = ("ekiti", "anambra", "osun", "kogi", "sokoto", "benue")
-PortalSource = Literal["ekiti", "anambra", "osun", "kogi", "sokoto", "benue"]
+PORTAL_SOURCES: tuple[str, ...] = (
+    "ekiti",
+    "anambra",
+    "osun",
+    "kogi",
+    "sokoto",
+    "benue",
+    "adamawa",
+)
+PortalSource = Literal["ekiti", "anambra", "osun", "kogi", "sokoto", "benue", "adamawa"]
 
 _PORTAL_URLS: dict[PortalSource, str] = {
     "ekiti": EKITI_URL,
@@ -45,6 +55,7 @@ _PORTAL_URLS: dict[PortalSource, str] = {
     "kogi": KOGI_URL,
     "sokoto": SOKOTO_URL,
     "benue": BENUE_URL,
+    "adamawa": ADAMAWA_URL,
 }
 
 # Keep Literal choices and PORTAL_SOURCES aligned (tests assert this).
@@ -124,6 +135,17 @@ def run_portal_vertical_slice(
                         settings=settings,
                         http_client=http_client,
                         max_rows=max_rows,
+                    )
+                elif source == "adamawa":
+                    # Paginated list cards (659 / 74 pages) — not page-1 scrapling alone.
+                    result = adamawa_projects_fetch_source(
+                        connection,
+                        portal,
+                        minio_client=minio,
+                        bucket=settings.minio_bucket,
+                        settings=settings,
+                        http_client=http_client,
+                        max_pages=None if max_rows is None else max(1, (max_rows + 8) // 9),
                     )
                 else:
                     result = scrapling_fetch_source(

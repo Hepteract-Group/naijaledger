@@ -11,7 +11,8 @@ from naijaledger.fetch.capture import FetchCaptureResult
 from naijaledger.fetch.playwright_fetch import playwright_fetch_source
 from naijaledger.fetch.scrapling_fetch import scrapling_fetch_source
 from naijaledger.fetch.static import static_fetch_source
-from naijaledger.finance.adapters import adapter_for_source
+from naijaledger.finance.adamawa_projects_fetch import adamawa_projects_fetch_source
+from naijaledger.finance.adapters import ADAMAWA_URL, adapter_for_source
 from naijaledger.finance.normalize_load import run_normalize_load_for_document
 from naijaledger.http.client import create_http_client
 from naijaledger.jobs.models import Job
@@ -83,14 +84,25 @@ def run_fetch_source_job(
             )
     elif source.fetch_method == "scrapling":
         with create_http_client() as http_client:
-            result = scrapling_fetch_source(
-                connection,
-                source,
-                minio_client=minio_client,
-                bucket=bucket,
-                settings=cfg,
-                http_client=http_client,
-            )
+            # Adamawa list is paginated; plain scrapling would archive page 1 only.
+            if source.url.rstrip("/") == ADAMAWA_URL.rstrip("/"):
+                result = adamawa_projects_fetch_source(
+                    connection,
+                    source,
+                    minio_client=minio_client,
+                    bucket=bucket,
+                    settings=cfg,
+                    http_client=http_client,
+                )
+            else:
+                result = scrapling_fetch_source(
+                    connection,
+                    source,
+                    minio_client=minio_client,
+                    bucket=bucket,
+                    settings=cfg,
+                    http_client=http_client,
+                )
     elif source.fetch_method == "playwright":
         result = playwright_fetch_source(
             connection,
