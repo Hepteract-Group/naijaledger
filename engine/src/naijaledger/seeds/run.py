@@ -23,6 +23,14 @@ _SEED_URL_CORRECTIONS: dict[str, str] = {
         "https://budgetoffice.gov.ng/index.php/resources/internal-resources/budget-documents"
     ),
     "https://neiti.gov.ng/": "https://neiti.gov.ng/documents/all",
+    # Oyo/Plateau were seeded as publication pages while proposed; catalog now
+    # uses download URLs like the other OCP states (founder unlock 2026-12-11).
+    "https://data.open-contracting.org/en/publication/106": (
+        "https://data.open-contracting.org/en/publication/106/download?name=full.jsonl.gz"
+    ),
+    "https://data.open-contracting.org/en/publication/125": (
+        "https://data.open-contracting.org/en/publication/125/download?name=full.jsonl.gz"
+    ),
 }
 
 # Federal source audit (specs/0005-state-ocds-portal-audit.md).

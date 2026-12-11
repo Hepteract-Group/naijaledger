@@ -18,9 +18,18 @@ from minio import Minio
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
+from naijaledger.config import load_settings
 from naijaledger.extractions.models import ExtractionCreate
 from naijaledger.extractions.service import create_extraction
 from naijaledger.fetch.capture import now_utc, persist_fetch_capture
+from naijaledger.finance.loader_pacing import (
+    LoaderPacing,
+    pace_between_publications,
+    pacing_from_settings,
+    retry_after_seconds,
+    should_retry_status,
+    sleep_backoff,
+)
 from naijaledger.finance.ocds_load import load_normalized_release
 from naijaledger.finance.ocds_models import ProvenanceContext
 from naijaledger.finance.ocp_registry import (
@@ -73,18 +82,26 @@ class LoadHooks:
     on_archived: ArchiveHook | None = None
     sleep: Callable[[float], None] = time.sleep
     events: list[str] = field(default_factory=list)
+    pacing: LoaderPacing | None = None
 
 
 def find_source_for_publication(
     connection: Connection,
     publication: OcpPublication,
 ) -> SourceRecord | None:
-    download = publication_download_url(publication.publication_id)
-    page = publication_page_url(publication.publication_id)
-    for source in list_sources(connection):
-        if source.url.rstrip("/") in {download.rstrip("/"), page.rstrip("/")}:
-            return source
-    return None
+    download = publication_download_url(publication.publication_id).rstrip("/")
+    page = publication_page_url(publication.publication_id).rstrip("/")
+    matches = [
+        source for source in list_sources(connection) if source.url.rstrip("/") in {download, page}
+    ]
+    if not matches:
+        return None
+    # Prefer approved download-URL rows when both page and download seeds exist.
+    approved = [source for source in matches if source.status == "approved"]
+    if approved:
+        download_hits = [source for source in approved if source.url.rstrip("/") == download]
+        return download_hits[0] if download_hits else approved[0]
+    return matches[0]
 
 
 def _get(
@@ -100,6 +117,15 @@ def _get(
     return client.get(url, timeout=timeout, follow_redirects=True)
 
 
+def _hooks_pacing(hooks: LoadHooks) -> LoaderPacing:
+    if hooks.pacing is not None:
+        return hooks.pacing
+    try:
+        return pacing_from_settings(load_settings())
+    except Exception:
+        return LoaderPacing()
+
+
 def _request_with_retry(
     hooks: LoadHooks,
     client: httpx.Client | None,
@@ -108,25 +134,33 @@ def _request_with_retry(
     timeout: float,
 ) -> httpx.Response | str:
     """Return response, or a skip/stop reason string."""
-    for attempt in range(2):
+    pacing = _hooks_pacing(hooks)
+    for attempt in range(pacing.max_retries):
         try:
             response = _get(hooks, client, url, timeout=timeout)
         except (httpx.TimeoutException, httpx.TransportError) as exc:
-            if attempt == 0:
-                hooks.sleep(5)
-                continue
-            logger.warning("OCP request transport failure url=%s err=%s", url, exc)
-            return "fetch_failed"
+            if attempt + 1 >= pacing.max_retries:
+                logger.warning("OCP request transport failure url=%s err=%s", url, exc)
+                return "fetch_failed"
+            sleep_backoff(pacing, attempt, reason="transport", sleep=hooks.sleep)
+            continue
         if response.status_code in {401, 403}:
             return "stop_auth"
-        if response.status_code == 429 or response.status_code >= 500:
-            if attempt == 0:
-                hooks.sleep(5)
-                continue
-            logger.warning(
-                "OCP request retry exhausted url=%s status=%s", url, response.status_code
+        if should_retry_status(response.status_code):
+            if attempt + 1 >= pacing.max_retries:
+                logger.warning(
+                    "OCP request retry exhausted url=%s status=%s", url, response.status_code
+                )
+                return "fetch_failed"
+            retry_after = retry_after_seconds(response.headers, fallback=0.0)
+            sleep_backoff(
+                pacing,
+                attempt,
+                reason=f"http_{response.status_code}",
+                sleep=hooks.sleep,
+                retry_after_s=retry_after,
             )
-            return "fetch_failed"
+            continue
         if response.status_code >= 400:
             logger.warning("OCP request HTTP error url=%s status=%s", url, response.status_code)
             return "fetch_failed"
@@ -153,22 +187,30 @@ def _download_body_capped(
         return result, body
 
     assert client is not None
+    pacing = _hooks_pacing(hooks)
     last_error: Exception | None = None
-    for attempt in range(2):
+    for attempt in range(pacing.max_retries):
         try:
             with client.stream("GET", url, timeout=timeout, follow_redirects=True) as response:
                 if response.status_code in {401, 403}:
                     return "stop_auth"
-                if response.status_code == 429 or response.status_code >= 500:
-                    if attempt == 0:
-                        hooks.sleep(5)
-                        continue
-                    logger.warning(
-                        "OCP download retry exhausted url=%s status=%s",
-                        url,
-                        response.status_code,
+                if should_retry_status(response.status_code):
+                    if attempt + 1 >= pacing.max_retries:
+                        logger.warning(
+                            "OCP download retry exhausted url=%s status=%s",
+                            url,
+                            response.status_code,
+                        )
+                        return "fetch_failed"
+                    retry_after = retry_after_seconds(response.headers, fallback=0.0)
+                    sleep_backoff(
+                        pacing,
+                        attempt,
+                        reason=f"http_{response.status_code}",
+                        sleep=hooks.sleep,
+                        retry_after_s=retry_after,
                     )
-                    return "fetch_failed"
+                    continue
                 if response.status_code >= 400:
                     logger.warning(
                         "OCP download HTTP error url=%s status=%s", url, response.status_code
@@ -194,11 +236,11 @@ def _download_body_capped(
                 return frozen, body
         except (httpx.TimeoutException, httpx.TransportError) as exc:
             last_error = exc
-            if attempt == 0:
-                hooks.sleep(5)
-                continue
-            logger.warning("OCP download transport failure url=%s err=%s", url, exc)
-            return "fetch_failed"
+            if attempt + 1 >= pacing.max_retries:
+                logger.warning("OCP download transport failure url=%s err=%s", url, exc)
+                return "fetch_failed"
+            sleep_backoff(pacing, attempt, reason="transport", sleep=hooks.sleep)
+            continue
     logger.warning("OCP download failed url=%s err=%s", url, last_error)
     return "fetch_failed"
 
@@ -234,13 +276,19 @@ def _gate_publication(
     record = load_licence_record(licences_dir, publication.slug)
     if record is None:
         return None, None, "no_licence_record"
-    if not licence_field_is_pddl(record.phrase):
+    if not licence_field_is_pddl(record.phrase) and not record.ingest_override:
         logger.warning(
             "OCP signed licence record is not PDDL slug=%s phrase=%s",
             publication.slug,
             record.phrase,
         )
         return None, None, "licence_not_pddl"
+    if record.ingest_override:
+        logger.info(
+            "OCP founder ingest_override slug=%s signed_by=%s",
+            publication.slug,
+            record.signed_by,
+        )
     expected_page = publication_page_url(publication.publication_id).rstrip("/")
     if record.publication_url.rstrip("/") != expected_page:
         logger.warning(
@@ -290,6 +338,7 @@ def load_publication_body(
     max_releases: int | None = None,
     status_code: int = 200,
     headers: dict[str, Any] | None = None,
+    licence_record: LicenceRecord | None = None,
 ) -> PublicationSummary:
     hooks = hooks or LoadHooks()
     summary = PublicationSummary(
@@ -316,6 +365,15 @@ def load_publication_body(
         document_meta={
             "ocp_publication_id": publication.publication_id,
             "ocp_retrieved_on": retrieved_on.isoformat(),
+            **(
+                {
+                    "licence_ingest_override": True,
+                    "licence_phrase": licence_record.phrase,
+                    "licence_signed_by": licence_record.signed_by,
+                }
+                if licence_record is not None and licence_record.ingest_override
+                else {}
+            ),
         },
     )
     hooks.events.append("archive_done")
@@ -330,6 +388,14 @@ def load_publication_body(
     extraction_id = None
     try:
         with connection.begin_nested():
+            extraction_payload: dict[str, Any] = {
+                "release_count": 0,
+                "publication_id": publication.publication_id,
+            }
+            if licence_record is not None and licence_record.ingest_override:
+                extraction_payload["licence_ingest_override"] = True
+                extraction_payload["licence_phrase"] = licence_record.phrase
+                extraction_payload["licence_signed_by"] = licence_record.signed_by
             extraction = create_extraction(
                 connection,
                 ExtractionCreate(
@@ -339,7 +405,7 @@ def load_publication_body(
                     derivation="extracted",
                     confidence=1.0,
                     ok=True,
-                    payload={"release_count": 0, "publication_id": publication.publication_id},
+                    payload=extraction_payload,
                     content_type="application/gzip",
                     content_type_conf=1.0,
                     status="parsed",
@@ -359,16 +425,20 @@ def load_publication_body(
                             publication_id=publication.publication_id,
                             retrieved_on=retrieved_on,
                         )
+                        region: dict[str, Any] = {
+                            "ocid": normalized.ocid,
+                            "publication_id": publication.publication_id,
+                        }
+                        if licence_record is not None and licence_record.ingest_override:
+                            region["licence_ingest_override"] = True
+                            region["licence_phrase"] = licence_record.phrase
                         provenance = ProvenanceContext(
                             document_id=document_id,
                             extraction_id=extraction.id,
                             method="json",
                             derivation="extracted",
                             confidence=1.0,
-                            region={
-                                "ocid": normalized.ocid,
-                                "publication_id": publication.publication_id,
-                            },
+                            region=region,
                         )
                         result = load_normalized_release(
                             connection, normalized, provenance=provenance, identity="ocp"
@@ -465,7 +535,7 @@ def load_one_publication(
         publication_id=publication.publication_id,
         retrieved_on="",
     )
-    _record, retrieved, reason = _gate_publication(
+    licence_record, retrieved, reason = _gate_publication(
         publication,
         licences_dir=licences_dir,
         hooks=hooks,
@@ -531,6 +601,7 @@ def load_one_publication(
         max_releases=max_releases,
         status_code=response.status_code,
         headers=dict(response.headers),
+        licence_record=licence_record,
     )
 
 
@@ -548,11 +619,18 @@ def _run_publications(
     client: httpx.Client | None = None
     if hooks.http_get is None:
         client = httpx.Client(headers={"User-Agent": USER_AGENT})
+    pacing = _hooks_pacing(hooks)
+    if pacing.concurrency > 1:
+        logger.info(
+            "OCP loader concurrency=%s requested; using serial publication loads "
+            "(safer against registry rate limits; raise only with care)",
+            pacing.concurrency,
+        )
 
     try:
         for index, publication in enumerate(publications):
             if index > 0:
-                hooks.sleep(1)
+                pace_between_publications(pacing, sleep=hooks.sleep)
             with open_connection() as connection:
                 loaded = load_one_publication(
                     connection,

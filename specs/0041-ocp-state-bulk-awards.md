@@ -28,7 +28,7 @@ Derives from `docs/architecture/SYSTEM_DESIGN.md` §4.5–4.7 and `specs/0012-oc
   - Live portal crawls (#198, #199, #204).
   - Ogun (#200). That API has no licence.
   - Emailing state bureaux. Freedom of Information requests.
-  - Copying Oyo or Plateau releases into the canonical store.
+  - Loading non-PDDL OCP states **without** a founder `Ingest override: founder-directed-…` token (Oyo/Plateau are in scope **with** that token — see §3.4).
   - Implementing the public API/UI chrome for the retrieval date in the same PR as the loader (#206).
 
 ## 3. Design
@@ -39,8 +39,11 @@ for each publication in the table below:
       if missing → skip_reason=no_licence_record, do not download
   GET the publication HTML page (timeout 30s)
   parse the licence field (fail closed if that field is missing)
-  if the licence field is not Open Data Commons Public Domain Dedication and Licence (PDDL):
-      record skip_reason=no_open_licence and do not download
+  if signed record has Ingest override: founder-directed-…:
+      require exact casefolded match to the signed non-PDDL phrase (§3.3)
+      else → skip_reason=licence_mismatch / licence_not_pddl as applicable
+  else if the licence field is not PDDL (Open Data Commons Public Domain Dedication and Licence):
+      record skip_reason=no_open_licence / licence_not_pddl and do not download
       continue
   if the page licence field names a different licence than the signed record (see §3.3):
       record skip_reason=licence_mismatch and do not download
@@ -154,16 +157,15 @@ A probe of the Edo file on 2026-10-10: 466 releases, 466 inner awards, every one
 
 Do not search the whole HTML document for the phrase. Parse the publication page’s licence field (the labelled “License” / “Licence” value on the OCP publication page). Fail closed if that field cannot be located.
 
-The signed licence record phrase must be PDDL (contain "public domain dedication" after case folding). Non-PDDL signed records produce `skip_reason=licence_not_pddl` and do not download, even if signed.
+The signed licence record phrase must be PDDL (contain "public domain dedication" after case folding), **unless** the record sets `Ingest override: founder-directed-…`. Non-PDDL signed records without that founder token produce `skip_reason=licence_not_pddl` and do not download.
 
-
-A field matches the signed PDDL record when, after trimming and case-folding, it equals the signed phrase or contains `public domain dedication` (short form). `licence_mismatch` is only for a located licence field that names a **different** licence (for example Creative Commons or “All rights reserved”). A page that only mentions PDDL in a nav link or related-publications block must produce `skip_reason=no_open_licence`.
+A field matches the signed PDDL record when, after trimming and case-folding, it equals the signed phrase or contains `public domain dedication` (short form). Founder-override records require **exact** casefolded equality with the signed non-PDDL phrase (no substring match). `licence_mismatch` is only for a located licence field that names a **different** licence (for example Creative Commons or “All rights reserved”). A page that only mentions PDDL in a nav link or related-publications block must produce `skip_reason=no_open_licence`.
 
 ### 3.4 Oyo and Plateau
 
-Neither state has a signed licence record on this branch. Gate order applies: summary rows use `skip_reason=no_licence_record` and do not download.
+**Founder decision 2026-12-11:** load both under founder ingest override. Signed records (`docs/licences/ocp-state-oyo.md`, `ocp-state-plateau.md`) store the **actual** page licence phrase (not invented PDDL) plus `Ingest override: founder-directed-2026-12-11`. Catalog rows are approved (`approved_by=human:founder-2026-12-11`) with download URLs.
 
-Oyo’s first release has a tender title and no `awards` array. If a later founder-signed record is added **and** the page licence field matches PDDL under §3.3, the loader may write the tender with zero awards (`awards_written=0`). If a record is signed and the page still lacks PDDL, the summary uses `skip_reason=no_open_licence`.
+Oyo’s first release has a tender title and no `awards` array — the loader may write the tender with zero awards (`awards_written=0`). Without the founder override token, non-PDDL records still produce `licence_not_pddl`.
 
 ## 4. Data contracts / schemas
 
@@ -178,14 +180,14 @@ Oyo’s first release has a tender title and no `awards` array. If a later found
 | Enugu | 104 | EN | PDDL | 2024-09-09 | load |
 | Gombe | 103 | GO | PDDL | 2023-07-19 | load |
 | Osun | 118 | OS | PDDL | 2026-10-05 | load |
-| Oyo | 106 | OY | none stated | 2024-04-07 | summary only (`no_licence_record`) |
-| Plateau | 125 | PL | `License: -` | 2025-11-12 | summary only (`no_licence_record`) |
+| Oyo | 106 | OY | `http://oyostate.gov.ng` (non-PDDL) | 2024-04-07 | load under founder ingest override |
+| Plateau | 125 | PL | undeclared licence (non-PDDL) | 2025-11-12 | load under founder ingest override |
 
 Page URL: `https://data.open-contracting.org/en/publication/{id}`.
 
-Download URL, PDDL rows only: `https://data.open-contracting.org/en/publication/{id}/download?name=full.jsonl.gz`.
+Download URL: `https://data.open-contracting.org/en/publication/{id}/download?name=full.jsonl.gz` (all nine states once gated).
 
-Lawfully loadable under this gate today: **1,765 award rows with supplier and amount across 7 states** (the §1 count of 1,901 across 8 includes Plateau’s 136, which this loader refuses).
+Lawfully loadable under this gate: the seven PDDL states plus Oyo/Plateau under founder override (Oyo may write tenders with zero awards).
 
 ### 4.2 Source seed
 
@@ -197,12 +199,12 @@ One row per publication, including Oyo and Plateau (so the refusal is visible in
 | jurisdiction | `state` |
 | region | the state name in the table |
 | category | `procurement` |
-| url | the download URL. For Oyo and Plateau, the publication page URL, because we do not download |
+| url | the download URL for all nine states (including Oyo/Plateau under founder override) |
 | fetch_method | `api` |
 | format | `json` |
 | ingest_role | `leaf` |
 | expected_cadence | unset (`null`) — see §3 |
-| approved_by | `human:issue-203` |
+| approved_by | `human:issue-203` for the seven PDDL states; `human:founder-2026-12-11` for Oyo and Plateau |
 
 `apply_seed_catalog` takes one run-wide `approved_by`. Do not pass `human:issue-203` as that argument. Put it on the catalog entry. A fresh seed must leave the July sources on `human:decision-brief-2026-07-07`. If the per-entry `approved_by` field from `specs/0040-govspend-payments.md` (#179, may still be unmerged) is not on this branch yet, add it here. Same for widening `ProvenanceContext.region` to `dict[str, str | float] | None` if 0040 has not landed.
 
@@ -257,7 +259,7 @@ state publication_id retrieved_on releases awards_written awards_positive_amount
 - [ ] An award with a missing `id` still writes once, with `meta.ocds_award_id = "{ocid}:award:0"`, and a second load does not insert another award.
 - [ ] A tender-only release writes a tender and zero awards.
 - [ ] Missing `docs/licences/ocp-state-{slug}.md` produces `skip_reason=no_licence_record` and does not call the downloader.
-- [ ] A signed licence record whose phrase is not PDDL produces `skip_reason=licence_not_pddl` and does not call the downloader.
+- [ ] A signed licence record whose phrase is not PDDL and which lacks `Ingest override: founder-directed-…` produces `skip_reason=licence_not_pddl` and does not call the downloader. With the founder token and an exact page-phrase match, Oyo/Plateau download.
 - [ ] A publication page fixture whose licence field is empty or absent produces `skip_reason=no_open_licence` and does not call the downloader.
 - [ ] A publication page fixture that mentions “Public Domain Dedication” only outside the licence field produces `skip_reason=no_open_licence` and does not call the downloader.
 - [ ] A page whose licence field names a different licence (not PDDL / not containing “public domain dedication”) produces `skip_reason=licence_mismatch` and does not call the downloader.
@@ -270,7 +272,7 @@ state publication_id retrieved_on releases awards_written awards_positive_amount
 - [ ] `tenders.meta` contains `ocp_publication_id`, `ocp_retrieved_on` (`2022-06-03` for publication 102), `source_kind=ocp_registry`, and `attribution`.
 - [ ] Updating that tender with a payload whose amount is null and whose `meta` omits `ocp_retrieved_on` leaves both the stored amount and `ocp_retrieved_on` in place.
 - [ ] A stored tender with `source_kind=live_portal` and a non-null amount is not overwritten by a later archive load with a different non-null amount for the same `ocid`.
-- [ ] A fresh seed leaves July sources on `human:decision-brief-2026-07-07` and sets seven rows to `human:issue-203` and two rows (Oyo, Plateau) to `approved_by=None` (proposed). The nine rows have `expected_cadence` null. Seeding them and calling `enqueue_due_fetch_jobs` queues no `fetch_source` job for those source ids.
+- [ ] A fresh seed leaves July sources on `human:decision-brief-2026-07-07`, seven PDDL rows on `human:issue-203`, and Oyo/Plateau on `human:founder-2026-12-11`. The nine rows have `expected_cadence` null. Seeding them and calling `enqueue_due_fetch_jobs` queues no `fetch_source` job for those source ids.
 - [ ] Existing Ekiti / portal-load unit tests still pass under default `identity="legacy"` (overwrite-with-null and wholesale meta replace unchanged).
 - [ ] Unit tests use fixtures only.
 
@@ -294,9 +296,9 @@ state publication_id retrieved_on releases awards_written awards_positive_amount
 
 Each state needs a short signed record before download: publication URL, exact licence phrase as read, date read, signer. Phrase + date is enough content. Records: `docs/licences/ocp-state-{slug}.md`. The HTML licence-field parse remains fail-closed and must match the signed phrase.
 
-**PDDL-only gate**: The signed record phrase must be PDDL. Non-PDDL licences stay closed even if signed.
+**PDDL-only gate (default)**: The signed record phrase must be PDDL. Non-PDDL licences stay closed even if signed, **unless** `Ingest override: founder-directed-…` is set.
 
-**Oyo and Plateau demotion**: Oyo and Plateau are demoted from `approved` to `proposed` status (seed catalog `approved_by=None`) because they have never been fetched and lack signed PDDL licence records.
+**Oyo and Plateau (founder 2026-12-11)**: Approved and loadable under founder ingest override with honest non-PDDL page phrases. Seed catalog `approved_by=human:founder-2026-12-11`.
 
 ### 7.2 Stale amounts in public views
 

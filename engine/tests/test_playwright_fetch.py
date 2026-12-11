@@ -58,6 +58,17 @@ def test_playwright_fetch_options_for_nocopo_includes_page_action() -> None:
         settings=Settings(),
     )
     assert options["page_action"] is dismiss_nocopo_license_modal
+    assert options["additional_args"] == {"ignore_https_errors": True}
+
+
+def test_playwright_fetch_options_skips_tls_bypass_for_other_hosts() -> None:
+    from naijaledger.config import Settings
+
+    options = playwright_fetch_options(
+        "https://project.dueprocess.gm.gov.ng/projects",
+        settings=Settings(),
+    )
+    assert "additional_args" not in options
 
 
 def test_playwright_fetch_options_for_gombe_waits_longer() -> None:
@@ -78,6 +89,7 @@ def test_fetch_url_with_playwright_success(monkeypatch: pytest.MonkeyPatch) -> N
         text = None
         encoding = "utf-8"
         headers = {"content-type": "text/html; charset=utf-8"}
+        url = "https://project.dueprocess.gm.gov.ng/projects"
 
     class _FakeDynamicFetcher:
         @classmethod
@@ -94,6 +106,33 @@ def test_fetch_url_with_playwright_success(monkeypatch: pytest.MonkeyPatch) -> N
     assert result["error"] is None
     assert result["status_code"] == 200
     assert b"Ongoing Projects" in (result["body"] or b"")
+
+
+def test_fetch_url_with_playwright_drops_off_host_final_url(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _FakeResponse:
+        status = 200
+        body = b"<html>redirected</html>"
+        text = None
+        encoding = "utf-8"
+        headers = {"content-type": "text/html"}
+        url = "https://evil.example/steal"
+
+    class _FakeDynamicFetcher:
+        @classmethod
+        def fetch(cls, url: str, **kwargs: object) -> _FakeResponse:
+            del url, kwargs
+            return _FakeResponse()
+
+    import scrapling.fetchers as fetchers_mod
+
+    monkeypatch.setattr(fetchers_mod, "DynamicFetcher", _FakeDynamicFetcher)
+
+    result = fetch_url_with_playwright("https://nocopo.bpp.gov.ng/Open-Data")
+    assert result["body"] is None
+    assert result["error"] is not None
+    assert "final host not on TLS allowlist" in result["error"]
 
 
 def test_playwright_fetch_source_success(db_connection, monkeypatch: pytest.MonkeyPatch) -> None:

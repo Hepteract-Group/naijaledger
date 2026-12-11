@@ -1,4 +1,4 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun ocp-load graph-rebuild demo-load-guard demo-load bootstrap-demo bootstrap local-up
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun ocp-load govspend-load graph-rebuild demo-load-guard demo-load bootstrap-demo bootstrap local-up
 
 # Default when neither the caller nor .env provides DATABASE_URL.
 DATABASE_URL_DEFAULT := postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
@@ -104,15 +104,17 @@ jobs-enqueue: migrate
 jobs-work: archive-init
 	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-jobs work --once
 
-# Vertical slice ops wrapper (prefer jobs: fetch_source → normalize_load).
+# Vertical slice ops wrappers (prefer jobs: fetch_source → normalize_load).
+# Product default is full uncapped load. Optional smoke: MAX_ROWS=N make portal-load-*.
+# Pacing (not row caps): LOADER_* — see engine/src/naijaledger/finance/loader_pacing.py.
 portal-load-ekiti: seed-sources archive-init
-	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-portal-load --source ekiti --max-rows $${MAX_ROWS:-100}
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-portal-load --source ekiti $(if $(MAX_ROWS),--max-rows $(MAX_ROWS),)
 
 portal-load-anambra: seed-sources archive-init
-	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-portal-load --source anambra --max-rows $${MAX_ROWS:-100}
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-portal-load --source anambra $(if $(MAX_ROWS),--max-rows $(MAX_ROWS),)
 
 portal-load-osun: seed-sources archive-init
-	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-portal-load --source osun --max-rows $${MAX_ROWS:-100}
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-portal-load --source osun $(if $(MAX_ROWS),--max-rows $(MAX_ROWS),)
 
 # Deterministic portal HTML ↔ DB amount integrity (kobo vs naira). Uses latest archive unless HTML_PATH=.
 # Works for any HTML portal leaf (Ekiti / Anambra / Osun) — not source-specific display logic.
@@ -135,9 +137,14 @@ amount-crosscheck-osun:
 		$(if $(LIMIT),--limit $(LIMIT),)
 
 # OCP Data Registry state bulk awards (spec 0041). Requires signed docs/licences/ocp-state-*.md.
-# Optional: MAX_RELEASES=N make ocp-load
+# Full uncapped by default. Optional smoke: MAX_RELEASES=N make ocp-load
 ocp-load: seed-sources archive-init
 	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-ocp-load $(if $(MAX_RELEASES),--max-releases $(MAX_RELEASES),)
+
+# GovSpend federal payments (accredited). Full pagination by default.
+# Optional smoke: MAX_PAGES=N make govspend-load
+govspend-load: seed-sources archive-init
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-govspend-load $(if $(MAX_PAGES),--max-pages $(MAX_PAGES),)
 
 # Rebuild Memgraph finance projection from Postgres (idempotent). Run after portal/ocp load.
 graph-rebuild:
@@ -152,7 +159,7 @@ demo-load-guard:
 	    if [ "$(DEMO_LOAD_ALLOW_REMOTE)" != "1" ]; then \
 	      echo "demo-load refused: DATABASE_URL host is not localhost/127.0.0.1/::1."; \
 	      echo "  DATABASE_URL=$(DATA_PLANE_DATABASE_URL)"; \
-	      echo "This target is for local compose demos only (capped EK+AN+OS sample ≠ national coverage)."; \
+	      echo "This target is for local compose demos only (HTML portals with shipped loaders ≠ national coverage)."; \
 	      echo "Override only intentionally: DEMO_LOAD_ALLOW_REMOTE=1 make demo-load"; \
 	      exit 1; \
 	    fi; \
@@ -160,20 +167,30 @@ demo-load-guard:
 	esac
 
 # Local demo readiness (idempotent; safe to re-run). Loads every HTML portal adapter we ship:
-# Ekiti + Anambra + Osun (MAX_ROWS default 100 each), then graph-rebuild.
-# Demo sample ≠ national coverage — Lagos/Jigawa still need loaders (#192/#193); others open too.
+# Ekiti + Anambra + Osun (full uncapped by default; optional MAX_ROWS=N smoke), then graph-rebuild.
+# Not national coverage — Lagos/Jigawa still need loaders (#192/#193); add OCP/GovSpend via make ocp-load / govspend-load.
 # Partial portal failure warns and continues; exits non-zero only if every portal fails.
 # graph-rebuild failure fails the target even when portals succeeded.
 demo-load: demo-load-guard seed-sources archive-init
 	@export DATABASE_URL="$(DATA_PLANE_DATABASE_URL)"; \
 	failed=""; ok=0; \
 	for src in ekiti anambra osun; do \
-	  echo "demo-load: portal $$src (MAX_ROWS=$${MAX_ROWS:-100})"; \
-	  if (cd engine && uv run naijaledger-portal-load --source $$src --max-rows $${MAX_ROWS:-100}); then \
-	    ok=$$((ok + 1)); \
+	  if [ -n "$(MAX_ROWS)" ]; then \
+	    echo "demo-load: portal $$src (MAX_ROWS=$(MAX_ROWS))"; \
+	    if (cd engine && uv run naijaledger-portal-load --source $$src --max-rows $(MAX_ROWS)); then \
+	      ok=$$((ok + 1)); \
+	    else \
+	      echo "demo-load: WARNING — $$src portal-load failed; continuing with remaining sources"; \
+	      failed="$$failed $$src"; \
+	    fi; \
 	  else \
-	    echo "demo-load: WARNING — $$src portal-load failed; continuing with remaining sources"; \
-	    failed="$$failed $$src"; \
+	    echo "demo-load: portal $$src (uncapped)"; \
+	    if (cd engine && uv run naijaledger-portal-load --source $$src); then \
+	      ok=$$((ok + 1)); \
+	    else \
+	      echo "demo-load: WARNING — $$src portal-load failed; continuing with remaining sources"; \
+	      failed="$$failed $$src"; \
+	    fi; \
 	  fi; \
 	done; \
 	if ! $(MAKE) graph-rebuild; then \
@@ -187,9 +204,9 @@ demo-load: demo-load-guard seed-sources archive-init
 	if [ -n "$$failed" ]; then \
 	  echo "demo-load complete with partial failure:$$failed ($$ok source(s) ok + graph)."; \
 	else \
-	  echo "demo-load complete (capped EK+AN+OS portals + graph)."; \
+	  echo "demo-load complete (uncapped EK+AN+OS portals + graph)."; \
 	fi; \
-	echo "Note: demo sample ≠ national coverage — only states with shipped loaders."
+	echo "Note: HTML portals ≠ national coverage — add OCP/GovSpend with make ocp-load / govspend-load."
 
 bootstrap-demo: demo-load
 

@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urljoin
 from uuid import UUID
 
 import httpx
@@ -26,6 +27,7 @@ from sqlalchemy.engine import Connection, Engine
 
 from naijaledger.archive.storage import store_raw_bytes
 from naijaledger.archive.types import ArchiveStoreResult
+from naijaledger.config import load_settings
 from naijaledger.documents.service import upsert_document_from_fetch
 from naijaledger.extractions.models import ExtractionCreate, ProvenanceEdgeCreate
 from naijaledger.extractions.service import (
@@ -34,6 +36,14 @@ from naijaledger.extractions.service import (
     find_provenance_edge,
 )
 from naijaledger.fetch.service import create_fetch_record
+from naijaledger.finance.loader_pacing import (
+    LoaderPacing,
+    pace_between_requests,
+    pacing_from_settings,
+    retry_after_seconds,
+    should_retry_status,
+    sleep_backoff,
+)
 from naijaledger.finance.ocds import amount_to_kobo
 from naijaledger.sources.models import SourceCreate
 from naijaledger.sources.service import (
@@ -47,8 +57,6 @@ logger = logging.getLogger(__name__)
 API_BASE = "https://app.govspend.ng/api"
 SOURCE_URL = f"{API_BASE}/payments/"
 USER_AGENT = "NaijaLedger/govspend-load (+civic archive; accreditation: BudgIT GovSpend 2026-12-11)"
-DEFAULT_MAX_PAGES = 2
-SLEEP_S = 1.0
 ATTRIBUTION = (
     "Payment data: BudgIT GovSpend (govspend.ng), derived from Federal Open Treasury reporting."
 )
@@ -377,24 +385,122 @@ def _process_ok_page(
     )
 
 
+def _collapse_url_path(path: str) -> str | None:
+    """Resolve ``.`` / ``..`` path segments; return None if ``..`` escapes the root."""
+    parts: list[str] = []
+    for part in path.split("/"):
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if not parts:
+                return None
+            parts.pop()
+            continue
+        parts.append(part)
+    return "/" + "/".join(parts)
+
+
+def normalize_govspend_next_url(raw_next: object, *, current_url: str) -> str | None:
+    """Accept only https://app.govspend.ng/api/payments… next links (SSRF-safe).
+
+    Uses ``httpx.URL`` (the parser that sends the request) plus path-segment
+    collapse so ``..`` / ``%2e%2e`` cannot leave ``/api/payments``.
+    """
+    if raw_next is None or raw_next is False:
+        return None
+    text = str(raw_next).strip()
+    if not text:
+        return None
+    try:
+        candidate = httpx.URL(urljoin(current_url, text))
+    except httpx.InvalidURL:
+        return None
+    if candidate.scheme != "https":
+        return None
+    host = (candidate.host or "").lower().rstrip(".")
+    if host != "app.govspend.ng":
+        return None
+    if candidate.port not in (None, 443):
+        return None
+    normalized_path = _collapse_url_path(candidate.path or "")
+    if normalized_path is None:
+        return None
+    if normalized_path != "/api/payments" and not normalized_path.startswith("/api/payments/"):
+        return None
+    # Ensure trailing slash matches the API leaf when path is exactly payments.
+    if normalized_path == "/api/payments":
+        normalized_path = "/api/payments/"
+    return str(candidate.copy_with(path=normalized_path))
+
+
+def _fetch_govspend_page(
+    http: httpx.Client,
+    url: str,
+    *,
+    pacing: LoaderPacing,
+    sleep: Callable[[float], None],
+) -> httpx.Response:
+    """GET one GovSpend page with paced retries on 429/5xx/transport errors."""
+    last_error: Exception | None = None
+    for attempt in range(pacing.max_retries):
+        try:
+            response = http.get(url)
+        except (httpx.TimeoutException, httpx.TransportError) as exc:
+            last_error = exc
+            if attempt + 1 >= pacing.max_retries:
+                raise
+            sleep_backoff(pacing, attempt, reason="transport", sleep=sleep)
+            continue
+        if response.status_code in {401, 403}:
+            return response
+        if should_retry_status(response.status_code):
+            if attempt + 1 >= pacing.max_retries:
+                return response
+            retry_after = retry_after_seconds(response.headers, fallback=0.0)
+            sleep_backoff(
+                pacing,
+                attempt,
+                reason=f"http_{response.status_code}",
+                sleep=sleep,
+                retry_after_s=retry_after,
+            )
+            continue
+        return response
+    if last_error is not None:
+        raise last_error
+    raise RuntimeError(f"GovSpend fetch exhausted retries for {url}")
+
+
 def run_govspend_load(
     engine: Engine,
     *,
     minio_client: Minio,
     bucket: str,
-    max_pages: int = DEFAULT_MAX_PAGES,
+    max_pages: int | None = None,
     client: httpx.Client | None = None,
+    pacing: LoaderPacing | None = None,
     sleep: Callable[[float], None] | None = None,
 ) -> GovSpendLoadSummary:
     """Load GovSpend payment pages with per-page commits.
 
-    Archive raw response bytes before JSON parse. Commit each page before the
-    next request so a later failure cannot roll back earlier fetch/payment rows.
+    ``max_pages=None`` (default) follows API ``next`` until empty — full uncapped
+    load. A positive ``max_pages`` walks ``?page=1..N`` (smoke tests / fail-closed
+    coverage). Archive raw bytes before JSON parse. Commit each page before the
+    next request so a later failure cannot roll back earlier rows.
     """
-    if max_pages < 1:
-        raise ValueError("max_pages must be >= 1")
+    if max_pages is not None and max_pages < 1:
+        raise ValueError("max_pages must be >= 1 when set")
 
+    settings = load_settings()
+    pace = pacing or pacing_from_settings(settings)
     sleeper = sleep or time.sleep
+    if pace.concurrency > 1:
+        logger.info(
+            "GovSpend loader concurrency=%s requested; using serial page fetches "
+            "(safer per-page commits against one host)",
+            pace.concurrency,
+        )
+
     owns_client = client is None
     http = client or httpx.Client(
         timeout=60.0,
@@ -408,9 +514,18 @@ def run_govspend_load(
         with engine.begin() as connection:
             source_id = _ensure_source(connection)
 
-        for page in range(1, max_pages + 1):
-            url = f"{SOURCE_URL}?page={page}"
-            response = http.get(url)
+        page = 1
+        next_url: str | None = f"{SOURCE_URL}?page=1"
+        seen_urls: set[str] = set()
+        while next_url is not None:
+            if max_pages is not None and page > max_pages:
+                break
+            url = next_url if max_pages is None else f"{SOURCE_URL}?page={page}"
+            if url in seen_urls:
+                logger.warning("GovSpend stop page=%s repeated next url=%s", page, url)
+                break
+            seen_urls.add(url)
+            response = _fetch_govspend_page(http, url, pacing=pace, sleep=sleeper)
             body = response.content
             status = response.status_code
 
@@ -496,8 +611,33 @@ def run_govspend_load(
                 page_upd,
                 page_skip,
             )
-            if page < max_pages:
-                sleeper(SLEEP_S)
+
+            if max_pages is not None:
+                page += 1
+                next_url = f"{SOURCE_URL}?page={page}" if page <= max_pages else None
+            else:
+                candidate = normalize_govspend_next_url(payload.get("next"), current_url=url)
+                if payload.get("next") and candidate is None:
+                    with engine.begin() as connection:
+                        _record_failed_fetch(
+                            connection,
+                            source_id=source_id,
+                            url=url,
+                            status_code=status,
+                            body=body,
+                            stored=stored,
+                            error=f"invalid_next:{payload.get('next')!r}",
+                        )
+                    logger.warning(
+                        "GovSpend stop page=%s rejected next=%r",
+                        page,
+                        payload.get("next"),
+                    )
+                    break
+                next_url = candidate
+                page += 1
+            if next_url is not None:
+                pace_between_requests(pace, sleep=sleeper)
     finally:
         if owns_client:
             http.close()

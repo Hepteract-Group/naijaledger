@@ -49,6 +49,21 @@ def test_derive_health_status_tls_expired() -> None:
     assert drift is False
 
 
+def test_derive_health_status_tls_expired_allowlisted_is_degraded() -> None:
+    now = datetime(2026, 7, 7, tzinfo=UTC)
+    expired = now - timedelta(days=1)
+    status, detail, drift = derive_health_status(
+        _probe(tls_not_after=expired),
+        previous_fingerprint=None,
+        now=now,
+        tls_warning_days=30,
+        tls_fetch_allowed=True,
+    )
+    assert status == "degraded"
+    assert "HTTP_INSECURE_TLS_HOSTS" in detail
+    assert drift is False
+
+
 def test_derive_health_status_down_on_connection_error() -> None:
     now = datetime(2026, 7, 7, tzinfo=UTC)
     status, _, _ = derive_health_status(
@@ -117,3 +132,34 @@ def test_probe_source_url_rejects_localhost() -> None:
     client = httpx.Client()
     with pytest.raises(ValueError, match="blocked hostname"):
         probe_source_url("http://localhost/nope", client=client)
+
+
+def test_probe_source_url_blocks_redirect_on_insecure_tls_host(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from naijaledger.config import Settings
+
+    settings = Settings(http_insecure_tls_hosts=["nocopo.bpp.gov.ng"])
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url).startswith("https://nocopo.bpp.gov.ng/")
+        return httpx.Response(302, headers={"location": "https://evil.example/"})
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(
+        "naijaledger.sources.health.fetch_tls_not_after",
+        lambda *_a, **_k: None,
+    )
+    monkeypatch.setattr(
+        "naijaledger.sources.health.create_http_client",
+        lambda *_a, **_k: mock_client,
+    )
+    result = probe_source_url(
+        "https://nocopo.bpp.gov.ng/Open-Data",
+        client=httpx.Client(),
+        settings=settings,
+    )
+    assert result["http_status"] == 302
+    assert result["error"] is not None
+    assert "redirect blocked" in result["error"]

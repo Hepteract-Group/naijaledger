@@ -43,15 +43,25 @@ class Settings(BaseSettings):
     playwright_headless: bool = True
     playwright_network_idle: bool = True
     playwright_post_wait_ms: int = 1000
+    # Hosts whose TLS we deliberately do not verify (founder: NOCOPO expired cert).
+    http_insecure_tls_hosts: list[str] = Field(default_factory=lambda: ["nocopo.bpp.gov.ng"])
     catalog_discovery_max_children: int = 50
     catalog_subdir_max: int = 3
-    normalize_load_max_rows: int = 100
+    # None = uncapped product default. Optional positive int is a smoke-test cap only.
+    normalize_load_max_rows: int | None = None
     budget_pdf_max_bytes: int = 25_000_000
     magika_min_confidence: float = 0.5
     ocr_max_pages: int = 20
     vision_llm_enabled: bool = False
     job_lock_timeout_seconds: int = 1800
     job_max_attempts: int = 3
+    # Loader pacing (see naijaledger.finance.loader_pacing). Pacing ≠ row caps.
+    loader_request_delay_s: float = 0.35
+    loader_publication_delay_s: float = 1.0
+    loader_backoff_base_s: float = 2.0
+    loader_backoff_max_s: float = 60.0
+    loader_max_retries: int = Field(default=4, ge=1)
+    loader_concurrency: int = Field(default=1, ge=1)
 
     @field_validator("api_cors_origins", mode="before")
     @classmethod
@@ -65,4 +75,11 @@ class Settings(BaseSettings):
     def parse_partner_tokens(cls, value: object) -> object:
         if isinstance(value, str):
             return [token.strip() for token in value.split(",") if token.strip()]
+        return value
+
+    @field_validator("http_insecure_tls_hosts", mode="before")
+    @classmethod
+    def parse_insecure_tls_hosts(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [host.strip() for host in value.split(",") if host.strip()]
         return value

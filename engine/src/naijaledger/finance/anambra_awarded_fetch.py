@@ -352,6 +352,9 @@ def try_fetch_datatables_payload(
     client: httpx.Client,
     *,
     length: int = 100,
+    start: int = 0,
+    draw: int = 1,
+    establish_session: bool = True,
 ) -> tuple[dict[str, Any] | None, int | None, str | None]:
     """POST the public DataTables act. Returns (payload, status, error)."""
     validate_probe_url(ANAMBRA_DATATABLES_API_URL)
@@ -363,8 +366,8 @@ def try_fetch_datatables_payload(
         "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
     }
     form = {
-        "draw": "1",
-        "start": "0",
+        "draw": str(max(1, draw)),
+        "start": str(max(0, start)),
         "length": str(max(1, length)),
         "act": ANAMBRA_DATATABLES_API_ACT,
         "filterBy": "release_date",
@@ -374,7 +377,8 @@ def try_fetch_datatables_payload(
     }
     try:
         # Establish PHP session the same way a browser would before the XHR.
-        client.get(ANAMBRA_URL, headers={"User-Agent": _USER_AGENT}, follow_redirects=True)
+        if establish_session:
+            client.get(ANAMBRA_URL, headers={"User-Agent": _USER_AGENT}, follow_redirects=True)
         response = client.post(
             ANAMBRA_DATATABLES_API_URL,
             headers=headers,
@@ -402,6 +406,79 @@ def try_fetch_datatables_payload(
     return payload, response.status_code, None
 
 
+_DATATABLES_PAGE_SIZE = 1_000
+
+
+def fetch_datatables_payload_complete(
+    client: httpx.Client,
+    *,
+    max_rows: int | None,
+) -> tuple[dict[str, Any] | None, int | None, str | None]:
+    """Page DataTables until ``recordsTotal`` is consumed (or ``max_rows``).
+
+    Fail closed when the server returns fewer rows than ``recordsTotal`` claims
+    and no further page advances the cursor — never archive a silent sample.
+    """
+    page_size = (
+        max(1, max_rows)
+        if max_rows is not None and max_rows < _DATATABLES_PAGE_SIZE
+        else _DATATABLES_PAGE_SIZE
+    )
+    collected: list[Any] = []
+    records_total: int | None = None
+    last_status: int | None = None
+    draw = 1
+    start = 0
+    while True:
+        payload, status, error = try_fetch_datatables_payload(
+            client,
+            length=page_size,
+            start=start,
+            draw=draw,
+            establish_session=(draw == 1),
+        )
+        last_status = status
+        if payload is None:
+            return None, status, error
+        if records_total is None:
+            raw_total = payload.get("recordsTotal")
+            try:
+                records_total = int(raw_total) if raw_total is not None else 0
+            except (TypeError, ValueError):
+                records_total = 0
+        rows = payload.get("data")
+        if not isinstance(rows, list):
+            return None, status, "DataTables payload missing data list"
+        if not rows and start == 0 and records_total > 0:
+            return None, status, f"DataTables returned 0 rows but recordsTotal={records_total}"
+        collected.extend(rows)
+        if max_rows is not None and len(collected) >= max_rows:
+            collected = collected[:max_rows]
+            break
+        if records_total is not None and len(collected) >= records_total:
+            break
+        if len(rows) < page_size:
+            if records_total is not None and len(collected) < records_total:
+                return (
+                    None,
+                    status,
+                    f"DataTables short page: got {len(collected)} of recordsTotal={records_total}",
+                )
+            break
+        start += len(rows)
+        draw += 1
+        if draw > 500:
+            return None, status, "DataTables pagination exceeded 500 pages"
+
+    merged: dict[str, Any] = {
+        "draw": 1,
+        "recordsTotal": records_total if records_total is not None else len(collected),
+        "recordsFiltered": records_total if records_total is not None else len(collected),
+        "data": collected,
+    }
+    return merged, last_status, None
+
+
 def fetch_anambra_awarded_contracts_html(
     *,
     client: httpx.Client | None = None,
@@ -419,10 +496,10 @@ def fetch_anambra_awarded_contracts_html(
     api_status: int | None = None
     api_error: str | None = None
     try:
-        length = 100 if max_rows is None else max(1, max_rows)
-        payload, api_status, api_error = try_fetch_datatables_payload(
+        # None = page until recordsTotal; int = cap after paging (fail if short).
+        payload, api_status, api_error = fetch_datatables_payload_complete(
             http_client,
-            length=length,
+            max_rows=max_rows,
         )
         if payload is not None:
             html_bytes, row_count = datatables_payload_to_awarded_contracts_html(

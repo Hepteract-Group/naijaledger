@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 import httpx
 from sqlalchemy import text
 
+from naijaledger.finance.loader_pacing import LoaderPacing
 from naijaledger.finance.ocds import normalize_ocds_release
 from naijaledger.finance.ocds_load import load_normalized_release
 from naijaledger.finance.ocds_models import (
@@ -21,6 +22,7 @@ from naijaledger.finance.ocds_models import (
 )
 from naijaledger.finance.ocp_load import (
     LoadHooks,
+    _gate_publication,
     load_all_publications,
     load_publication_body,
     run_load_job,
@@ -152,6 +154,31 @@ def test_licence_matches_short_form() -> None:
     )
     assert record is not None
     assert licence_matches_record("public domain dedication (pddl)", record)
+
+
+def test_licence_ingest_override_matches_non_pddl_phrase() -> None:
+    record = parse_licence_record(
+        "**Licence phrase as read**: http://oyostate.gov.ng\n"
+        "**Publication URL**: https://example.test\n"
+        "**Date read**: 2026-12-11\n"
+        "**Signed by**: human:founder-2026-12-11\n"
+        "**Ingest override**: founder-directed-2026-12-11\n"
+    )
+    assert record is not None
+    assert record.ingest_override is True
+    assert licence_matches_record("http://oyostate.gov.ng", record)
+    assert not licence_matches_record("http", record)
+    assert not licence_matches_record("http://oyostate.gov.ng (all rights reserved)", record)
+    assert not licence_matches_record("Open Data Commons Public Domain Dedication", record)
+    yes_only = parse_licence_record(
+        "**Licence phrase as read**: http://oyostate.gov.ng\n"
+        "**Publication URL**: https://example.test\n"
+        "**Date read**: 2026-12-11\n"
+        "**Signed by**: human:founder-2026-12-11\n"
+        "**Ingest override**: yes\n"
+    )
+    assert yes_only is not None
+    assert yes_only.ingest_override is False
 
 
 def test_parse_last_retrieved_from_dt_dd() -> None:
@@ -681,6 +708,7 @@ def test_fetch_failed_retry_and_auth_stop(db_connection, monkeypatch, tmp_path) 
         _write_licence(tmp_path, pub.slug, pub.publication_id)
     pddl = (_FIXTURES / "ocp_page_pddl.html").read_text(encoding="utf-8")
     attempts: dict[str, int] = {}
+    pacing = LoaderPacing(max_retries=2)
 
     def http_get(url: str, timeout: float = 30.0):
         attempts[url] = attempts.get(url, 0) + 1
@@ -695,11 +723,11 @@ def test_fetch_failed_retry_and_auth_stop(db_connection, monkeypatch, tmp_path) 
         minio_client=MagicMock(),
         bucket="test",
         licences_dir=tmp_path,
-        hooks=LoadHooks(http_get=http_get, sleep=lambda _: None),
+        hooks=LoadHooks(http_get=http_get, sleep=lambda _: None, pacing=pacing),
         publications=pubs,
     )
     assert summaries[0].skip_reason == "fetch_failed"
-    assert attempts[publication_download_url("107")] == 2
+    assert attempts[publication_download_url("107")] == pacing.max_retries
     assert len(summaries) == 2
     assert summaries[1].skip_reason == "fetch_failed"
     assert summaries[1].auth_stop is True
@@ -1340,17 +1368,14 @@ def test_seed_approved_by_and_no_enqueue(db_connection) -> None:
     ).all()
     assert len(rows) == 9
     approved_count = 0
-    proposed_count = 0
     for row in rows:
         assert row.expected_cadence is None
         if "Oyo" in row.name or "Plateau" in row.name:
-            assert row.approved_by is None
-            proposed_count += 1
+            assert row.approved_by == "human:founder-2026-12-11"
         else:
             assert row.approved_by == "human:issue-203"
-            approved_count += 1
-    assert approved_count == 7
-    assert proposed_count == 2
+        approved_count += 1
+    assert approved_count == 9
     july = db_connection.execute(
         text("SELECT approved_by FROM sources WHERE url LIKE '%nocopo%' OR name LIKE 'Ekiti%'")
     ).all()
@@ -1372,37 +1397,59 @@ def test_seed_approved_by_and_no_enqueue(db_connection) -> None:
     assert summary["inserted"] >= 0
 
 
-def test_oyo_plateau_proposed_no_download(db_connection, monkeypatch, tmp_path) -> None:
-    """Non-blocking: Oyo and Plateau stay proposed and never downloaded."""
+def test_oyo_plateau_approved_with_ingest_override(db_connection, monkeypatch, tmp_path) -> None:
+    """Founder override: Oyo/Plateau are approved and load with non-PDDL records."""
     _fake_store(monkeypatch)
     apply_seed_catalog(db_connection)
-    oyo_url = "https://data.open-contracting.org/en/publication/106"
-    plateau_url = "https://data.open-contracting.org/en/publication/125"
+    oyo_url = "https://data.open-contracting.org/en/publication/106/download?name=full.jsonl.gz"
+    plateau_url = "https://data.open-contracting.org/en/publication/125/download?name=full.jsonl.gz"
     rows = db_connection.execute(
-        text("SELECT url, status FROM sources WHERE url IN (:oyo, :plateau)"),
+        text("SELECT url, status, approved_by FROM sources WHERE url IN (:oyo, :plateau)"),
         {"oyo": oyo_url, "plateau": plateau_url},
     ).all()
     assert len(rows) == 2
     for row in rows:
-        assert row.status == "proposed"
+        assert row.status == "approved"
+        assert row.approved_by == "human:founder-2026-12-11"
 
-    oyo_pub = OcpPublication("oyo", "Oyo", "106", "OY")
-    plateau_pub = OcpPublication("plateau", "Plateau", "125", "PL")
-    called: list[str] = []
+    for slug, phrase, pub_id in (
+        ("oyo", "http://oyostate.gov.ng", "106"),
+        ("plateau", "The publisher has not declared a license", "125"),
+    ):
+        (tmp_path / f"ocp-state-{slug}.md").write_text(
+            f"**Licence phrase as read**: {phrase}\n"
+            f"**Publication URL**: https://data.open-contracting.org/en/publication/{pub_id}\n"
+            "**Date read**: 2026-12-11\n"
+            "**Signed by**: human:founder-2026-12-11\n"
+            "**Ingest override**: founder-directed-2026-12-11\n",
+            encoding="utf-8",
+        )
 
-    def http_get(url: str, timeout: float = 30.0):
-        called.append(url)
-        raise AssertionError(f"should not download for proposed source: {url}")
-
-    summaries = load_all_publications(
-        db_connection,
-        minio_client=MagicMock(),
-        bucket="test",
-        licences_dir=tmp_path,
-        hooks=LoadHooks(http_get=http_get, sleep=lambda _: None),
-        publications=(oyo_pub, plateau_pub),
-    )
-    assert len(summaries) == 2
-    for summary in summaries:
-        assert summary.skip_reason == "no_licence_record"
-    assert called == []
+    pages = {
+        publication_page_url("106"): (
+            200,
+            "<dl><dt>Publisher's license:</dt><dd>http://oyostate.gov.ng</dd></dl>"
+            "<dl><dt>Last retrieved:</dt><dd>April 7, 2024</dd></dl>",
+        ),
+        publication_page_url("125"): (
+            200,
+            "<dl><dt>Publisher's license:</dt>"
+            "<dd>The publisher has not declared a license</dd></dl>"
+            "<dl><dt>Last retrieved:</dt><dd>November 12, 2025</dd></dl>",
+        ),
+    }
+    hooks = LoadHooks(http_get=_http_factory(pages), sleep=lambda _: None)
+    for pub in (
+        OcpPublication("oyo", "Oyo", "106", "OY"),
+        OcpPublication("plateau", "Plateau", "125", "PL"),
+    ):
+        record, retrieved, skip = _gate_publication(
+            pub,
+            licences_dir=tmp_path,
+            hooks=hooks,
+            client=None,
+        )
+        assert skip == ""
+        assert record is not None
+        assert record.ingest_override is True
+        assert retrieved is not None

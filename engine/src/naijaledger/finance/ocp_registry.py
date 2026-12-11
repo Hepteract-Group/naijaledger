@@ -100,6 +100,8 @@ class LicenceRecord:
     phrase: str
     date_read: str
     signed_by: str
+    # Founder-directed ingest when the page licence is not PDDL (Oyo/Plateau).
+    ingest_override: bool = False
 
 
 def parse_licence_record(text: str) -> LicenceRecord | None:
@@ -112,11 +114,15 @@ def parse_licence_record(text: str) -> LicenceRecord | None:
     signed_by = fields.get("signed by")
     if not phrase or not pub_url or not date_read or not signed_by:
         return None
+    override_raw = (fields.get("ingest override") or "").strip().casefold()
+    # Only an explicit founder-directed token opens the non-PDDL gate.
+    ingest_override = override_raw.startswith("founder")
     return LicenceRecord(
         publication_url=pub_url,
         phrase=phrase,
         date_read=date_read,
         signed_by=signed_by,
+        ingest_override=ingest_override,
     )
 
 
@@ -147,13 +153,22 @@ def licence_field_is_pddl(field: str) -> bool:
 
 
 def licence_matches_record(field: str, record: LicenceRecord) -> bool:
-    """PDDL on the page is required; the signed phrase detects drift / mismatch."""
+    """Match live licence field to the signed record.
+
+    PDDL records still require PDDL on the page. Founder ``ingest_override``
+    records (Oyo/Plateau) match the recorded phrase without requiring PDDL.
+    """
+    page = field.strip().casefold()
+    expected = record.phrase.strip().casefold()
+    if record.ingest_override:
+        # Exact phrase match only — substring would let "http" or "license" open.
+        return bool(page) and bool(expected) and page == expected
     if not licence_field_is_pddl(field):
         return False
     # Short-form PDDL on the page is enough when the signed record is also PDDL.
     if licence_field_is_pddl(record.phrase):
         return True
-    return field.strip().casefold() == record.phrase.strip().casefold()
+    return page == expected
 
 
 def _date_from_month_day_year(month_token: str, day: str, year: str) -> date | None:
