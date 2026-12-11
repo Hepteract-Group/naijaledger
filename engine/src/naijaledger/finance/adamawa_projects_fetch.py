@@ -64,7 +64,7 @@ def build_combined_projects_html(card_chunks: list[str]) -> bytes:
     body = "\n".join(card_chunks)
     doc = (
         "<!DOCTYPE html><html><head><title>Adamawa projects (combined)</title></head>"
-        f'<body><!-- paginated combine from {ADAMAWA_URL} -->'
+        f"<body><!-- paginated combine from {ADAMAWA_URL} -->"
         f'<div class="row">{body}</div></body></html>'
     )
     return doc.encode("utf-8")

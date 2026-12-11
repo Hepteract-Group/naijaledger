@@ -148,23 +148,23 @@ _ADAMAWA_HREF = re.compile(
     re.IGNORECASE,
 )
 _ADAMAWA_TITLE = re.compile(
-    r'card-title[^>]*>\s*<a[^>]*>(.*?)</a>',
+    r"card-title[^>]*>\s*<a[^>]*>(.*?)</a>",
     re.IGNORECASE | re.DOTALL,
 )
 _ADAMAWA_ENTITY = re.compile(
-    r'ti-building[\s\S]*?<small[^>]*>(.*?)</small>',
+    r"ti-building[\s\S]*?<small[^>]*>(.*?)</small>",
     re.IGNORECASE | re.DOTALL,
 )
 _ADAMAWA_AMOUNT = re.compile(
-    r'fw-bold text-primary[^>]*>(.*?)</span>',
+    r"fw-bold text-primary[^>]*>(.*?)</span>",
     re.IGNORECASE | re.DOTALL,
 )
 _ADAMAWA_DATE = re.compile(
-    r'ti-calendar[^>]*>\s*</i>\s*([^<]+)',
+    r"ti-calendar[^>]*>\s*</i>\s*([^<]+)",
     re.IGNORECASE,
 )
 _ADAMAWA_STATUS = re.compile(
-    r'badge bg-soft-[^>]+>\s*([^<]*?)\s*</span>',
+    r"badge bg-soft-[^>]+>\s*([^<]*?)\s*</span>",
     re.IGNORECASE | re.DOTALL,
 )
 
