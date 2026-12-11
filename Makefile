@@ -1,4 +1,4 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun ocp-load govspend-load graph-rebuild demo-load-guard demo-load bootstrap-demo bootstrap local-up
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun ocp-load govspend-load graph-rebuild demo-load-guard demo-load demo-load-list bootstrap-demo bootstrap local-up
 
 # Default when neither the caller nor .env provides DATABASE_URL.
 DATABASE_URL_DEFAULT := postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
@@ -166,70 +166,47 @@ demo-load-guard:
 	    echo "demo-load: DEMO_LOAD_ALLOW_REMOTE=1 set; proceeding despite non-local DATABASE_URL." ;; \
 	esac
 
-# Local demo readiness (idempotent; safe to re-run). Loads every HTML portal adapter we ship:
-# Ekiti + Anambra + Osun (full uncapped by default; optional MAX_ROWS=N smoke), then graph-rebuild.
-# Not national coverage — Lagos/Jigawa still need loaders (#192/#193); add OCP/GovSpend via make ocp-load / govspend-load.
-# Partial portal failure warns and continues; exits non-zero only if every portal fails.
-# graph-rebuild failure fails the target even when portals succeeded.
+# Inspect which startup sources are ready (no fetch). Registry lives in Python —
+# see engine/src/naijaledger/finance/demo_load_registry.py.
+demo-load-list:
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-demo-load --list
+
+# Local startup readiness (idempotent; safe to re-run). Runs every *ready* registry
+# entry uncapped by default: HTML portals, naijaledger-ocp-load, naijaledger-govspend-load,
+# then graph-rebuild. Sequential; HTTP pacing/backoff via loader_pacing (#290 on main).
+# Optional smoke caps only: MAX_ROWS / MAX_RELEASES / MAX_PAGES.
+# Partial source failure warns and continues; exits non-zero only if every ready source
+# fails. graph-rebuild failure fails the target.
+# Opt-in for new sources: do NOT edit this recipe — extend the Python registry.
 demo-load: demo-load-guard seed-sources archive-init
-	@export DATABASE_URL="$(DATA_PLANE_DATABASE_URL)"; \
-	failed=""; ok=0; \
-	for src in ekiti anambra osun; do \
-	  if [ -n "$(MAX_ROWS)" ]; then \
-	    echo "demo-load: portal $$src (MAX_ROWS=$(MAX_ROWS))"; \
-	    if (cd engine && uv run naijaledger-portal-load --source $$src --max-rows $(MAX_ROWS)); then \
-	      ok=$$((ok + 1)); \
-	    else \
-	      echo "demo-load: WARNING — $$src portal-load failed; continuing with remaining sources"; \
-	      failed="$$failed $$src"; \
-	    fi; \
-	  else \
-	    echo "demo-load: portal $$src (uncapped)"; \
-	    if (cd engine && uv run naijaledger-portal-load --source $$src); then \
-	      ok=$$((ok + 1)); \
-	    else \
-	      echo "demo-load: WARNING — $$src portal-load failed; continuing with remaining sources"; \
-	      failed="$$failed $$src"; \
-	    fi; \
-	  fi; \
-	done; \
-	if ! $(MAKE) graph-rebuild; then \
-	  echo "demo-load failed: graph-rebuild exited non-zero"; \
-	  exit 1; \
-	fi; \
-	if [ "$$ok" -eq 0 ]; then \
-	  echo "demo-load failed: no portal sources loaded.$$failed"; \
-	  exit 1; \
-	fi; \
-	if [ -n "$$failed" ]; then \
-	  echo "demo-load complete with partial failure:$$failed ($$ok source(s) ok + graph)."; \
-	else \
-	  echo "demo-load complete (uncapped EK+AN+OS portals + graph)."; \
-	fi; \
-	echo "Note: HTML portals ≠ national coverage — add OCP/GovSpend with make ocp-load / govspend-load."
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" \
+		uv run naijaledger-demo-load \
+		$(if $(MAX_ROWS),--max-rows $(MAX_ROWS),) \
+		$(if $(MAX_RELEASES),--max-releases $(MAX_RELEASES),) \
+		$(if $(MAX_PAGES),--max-pages $(MAX_PAGES),)
 
 bootstrap-demo: demo-load
 
-# After docker-up: schema + source catalog + archive + multi-state demo-load (local startup path).
+# After docker-up: schema + source catalog + archive + all-sources demo-load (local startup).
 # Escape hatch for empty-stack work: SKIP_DEMO_LOAD=1 make bootstrap
 # DEMO_LOAD=1 / DEMO=1 retained as no-ops (load is now the default).
 bootstrap: seed-sources archive-init
 ifneq (,$(filter 1,$(SKIP_DEMO_LOAD)))
-	@echo "bootstrap: SKIP_DEMO_LOAD=1 — migrate/seed/archive only (no portal fetch)."
+	@echo "bootstrap: SKIP_DEMO_LOAD=1 — migrate/seed/archive only (no startup fetch)."
 	@echo "Note: Explore/Map/Graph stay empty until you run make demo-load (or omit SKIP_DEMO_LOAD)."
 else
 	$(MAKE) demo-load
 endif
 
-# One-command local data plane + multi-state demo load (founder / local-run path).
+# One-command local data plane + all-sources demo load (founder / local-run path).
 # Does not start long-running app processes — then: make dev-engine & make dev-web.
 # docker-up uses --wait so healthchecks pass before bootstrap/demo-load.
 local-up: docker-up
 	$(MAKE) bootstrap
 ifneq (,$(filter 1,$(SKIP_DEMO_LOAD)))
-	@echo "local-up complete (compose + bootstrap; SKIP_DEMO_LOAD=1 — no portal fetch)."
+	@echo "local-up complete (compose + bootstrap; SKIP_DEMO_LOAD=1 — no startup fetch)."
 else
-	@echo "local-up complete (compose + multi-state demo-load)."
+	@echo "local-up complete (compose + all-sources demo-load)."
 endif
 	@echo "Next: make dev-engine   # :8000"
 	@echo "      make dev-web      # :5173"
