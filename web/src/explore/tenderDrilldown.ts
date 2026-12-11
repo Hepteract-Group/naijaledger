@@ -7,6 +7,7 @@ import {
   type PublicJourneyContract,
   type PublicTender,
 } from "../api/tenders";
+import { formatMoneyFromKobo } from "../money/format";
 
 /** Visible empty themes after a successful check — never invent values. */
 export const EMPTY_ARCHIVE_LABEL = "Not in this archive yet";
@@ -104,15 +105,8 @@ export function formatAwardValue(
   currency: string,
   retrievedOn?: string | null,
 ): string | null {
-  if (amount == null) {
-    return null;
-  }
-  const base = `${amount.toLocaleString()} ${currency}`;
-  if (retrievedOn) {
-    const asOf = dateOnly(retrievedOn);
-    return asOf ? `${base} · as of ${asOf}` : base;
-  }
-  return base;
+  const asOf = retrievedOn ? dateOnly(retrievedOn) : null;
+  return formatMoneyFromKobo(amount, currency, { retrievedOn: asOf });
 }
 
 export function mapJourneyAwards(

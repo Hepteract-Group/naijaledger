@@ -49,9 +49,10 @@ describe("tender drill-down formatters", () => {
     );
   });
 
-  it("keeps retrieval-date honesty on award amounts", () => {
-    expect(formatAwardValue(50, "NGN", "2024-06-01")).toBe("50 NGN · as of 2024-06-01");
-    expect(formatAwardValue(50, "NGN", null)).toBe("50 NGN");
+  it("keeps retrieval-date honesty on award amounts (kobo → major)", () => {
+    expect(formatAwardValue(5_000, "NGN", "2024-06-01")).toBe("50 NGN · as of 2024-06-01");
+    expect(formatAwardValue(5_000, "NGN", null)).toBe("50 NGN");
+    expect(formatAwardValue(37_500_000_000, "NGN", null)).toBe("375,000,000 NGN");
   });
 
   it("maps journey awards with supplier names and tender retrieval date", () => {
@@ -60,7 +61,7 @@ describe("tender drill-down formatters", () => {
         {
           id: "award-1",
           awarded_at: "2024-06-15T12:00:00Z",
-          value_amount: 50,
+          value_amount: 5_000,
           currency: "NGN",
           supplier: {
             id: "supp-1",
@@ -140,7 +141,7 @@ describe("resolveTenderDrilldown", () => {
                 {
                   id: "award-1",
                   awarded_at: "2024-06-15T00:00:00Z",
-                  value_amount: 50,
+                  value_amount: 5_000,
                   currency: "NGN",
                   supplier: {
                     id: "supp-1",
@@ -227,7 +228,7 @@ describe("resolveTenderDrilldown", () => {
                   id: "award-2",
                   tender_id: tender.id,
                   supplier_id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
-                  value_amount: 75,
+                  value_amount: 7_500,
                   currency: "NGN",
                   awarded_at: "2024-07-01T00:00:00Z",
                   ocp_retrieved_on: "2024-07-02",
@@ -238,7 +239,7 @@ describe("resolveTenderDrilldown", () => {
                   id: "award-other",
                   tender_id: "dddddddd-dddd-dddd-dddd-dddddddddddd",
                   supplier_id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
-                  value_amount: 1,
+                  value_amount: 100,
                   currency: "NGN",
                   awarded_at: "2024-01-01T00:00:00Z",
                   ocp_retrieved_on: null,

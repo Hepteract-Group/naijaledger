@@ -30,6 +30,9 @@ def test_parse_naira_and_dates() -> None:
     assert parse_naira_amount("₦947,554.05") == 947554.05
     assert parse_naira_amount("N25,000,000.00") == 25_000_000.0
     assert parse_naira_amount("149,751,772") == 149_751_772.0
+    # Founder #261 sample (ONALAR / Ekiti BPP).
+    assert parse_naira_amount("₦375,000,000.00") == 375_000_000.0
+    assert parse_naira_amount("375,000,000") == 375_000_000.0
     assert parse_naira_amount("not-a-price") is None
     assert parse_naira_amount("not-a-number") is None
     assert parse_portal_date("Monday, July 6, 2026") == "2026-07-06"

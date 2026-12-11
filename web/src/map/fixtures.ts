@@ -129,6 +129,7 @@ export function metricLabel(metric: MapMetric): string {
 export function formatMetricValue(row: StateMetric, metric: MapMetric): string {
   if (metric === "contract_volume") {
     if (row.source === "live") {
+      // Live aggregates are kobo sums — same honesty as Explore money formatter.
       const naira = row.contract_volume / 100;
       return `₦${naira.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
     }
