@@ -77,7 +77,7 @@ function archiveFollowUpNote(
   }
   if (doc.archive_available === true) {
     if (hasSourceUrl) {
-      return "Archived copy held — follow the source link above";
+      return "Archived copy held — source link opens the public page; file download not published yet";
     }
     return "Archived copy held — download not published yet";
   }

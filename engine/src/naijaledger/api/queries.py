@@ -71,12 +71,10 @@ def _public_source_url(*, fetch_url: str | None, source_url: str | None) -> str 
     return None
 
 
-def _document_title(*, title: str | None, source_name: str) -> str | None:
-    """Use document title when set; otherwise the known source name (optional #264 win)."""
+def _document_title(title: str | None) -> str | None:
+    """Keep a real document title when stored; never substitute the source name."""
     if isinstance(title, str) and title.strip():
         return title.strip()
-    if isinstance(source_name, str) and source_name.strip():
-        return source_name.strip()
     return None
 
 
@@ -763,7 +761,7 @@ def _provenance_from_where(
             format=row.format,
             source_id=row.source_id,
             source_name=row.source_name,
-            title=_document_title(title=row.title, source_name=row.source_name),
+            title=_document_title(row.title),
             archive_available=bool(row.archive_available),
             source_url=_public_source_url(
                 fetch_url=row.fetch_url,

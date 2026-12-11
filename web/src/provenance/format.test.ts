@@ -63,9 +63,28 @@ describe("provenance format helpers", () => {
     expect(model.derivation).toBe("extracted");
     expect(model.confidenceLabel).toBe("100%");
     expect(model.archiveNote).toContain("Archived copy held");
-    expect(model.archiveNote).toContain("source link");
+    expect(model.archiveNote).toContain("public page");
     expect(model.documentTitle).toBe("Portal HTML archive");
     expect(model.fetchedAtLabel).toBe("2026-12-01");
+  });
+
+  it("does not treat non-http source_url as an external href", () => {
+    const weird: PublicProvenance = {
+      ...present,
+      documents: [
+        {
+          ...present.documents[0],
+          source_url: "javascript:alert(1)",
+        },
+      ],
+    };
+    const model = toProvenanceStripModel(weird);
+    expect(model.kind).toBe("present");
+    if (model.kind !== "present") {
+      return;
+    }
+    expect(model.sourceHref).toBe("/sources/src-1");
+    expect(model.sourceHrefExternal).toBe(false);
   });
 
   it("falls back to in-app source route when source_url is absent", () => {

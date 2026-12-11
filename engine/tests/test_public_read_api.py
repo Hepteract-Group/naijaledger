@@ -721,6 +721,7 @@ def test_tender_journey_shape_pii_and_empty_steps(
             added_by="test",
         ),
     )
+    fetch_url = f"https://example.test/journey/fetch/{uuid4().hex}"
     fetch_id = db_connection.execute(
         text(
             """
@@ -733,7 +734,7 @@ def test_tender_journey_shape_pii_and_empty_steps(
             RETURNING id
             """
         ),
-        {"source_id": source.id, "url": source.url},
+        {"source_id": source.id, "url": fetch_url},
     ).scalar_one()
     document_id = db_connection.execute(
         text(
@@ -836,7 +837,8 @@ def test_tender_journey_shape_pii_and_empty_steps(
     assert doc["source_name"] == "Journey Portal"
     assert doc["title"] == "Ekiti portal page"
     assert doc["archive_available"] is True
-    assert doc["source_url"] == source.url
+    assert doc["source_url"] == fetch_url
+    assert doc["source_url"] != source.url
     assert doc["fetched_at"] is not None
     assert "archive_key" not in doc
     assert len(body["provenance"]["edges"]) == 2
