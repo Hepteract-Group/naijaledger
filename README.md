@@ -58,7 +58,7 @@ make lint typecheck test
 
 **Local startup triggers the load.** `make bootstrap` (and `make local-up`) runs `demo-load` after migrate/seed/archive. Escape hatch: `SKIP_DEMO_LOAD=1 make bootstrap`.
 
-`make demo-load` runs the **startup registry** (`demo_load_registry.py` / `naijaledger-demo-load`): every ready HTML portal leaf, then OCP + GovSpend CLIs when installed, then graph-rebuild. Product default is **uncapped**. Optional smoke overrides only: `MAX_ROWS` / `MAX_RELEASES` / `MAX_PAGES`. Shared HTTP pacing/backoff is `loader_pacing.py` + `LOADER_*` (landed via #290); this PR imports it — it does not fork pacing.
+`make demo-load` runs the **startup registry** (`demo_load_registry.py` / `naijaledger-demo-load`): every ready HTML portal leaf, then OCP + GovSpend CLIs when installed, then graph-rebuild. Product default is **uncapped**. Optional smoke overrides only: `MAX_ROWS` / `MAX_RELEASES` / `MAX_PAGES`. Shared HTTP pacing/backoff/concurrency lives in `loader_pacing.py` + `LOADER_*` (see #290 / resume stack). Loads **resume by default** (GovSpend page checkpoint; OCP skips already-archived pubs); pass `--refresh` to re-walk. Target ≤30 min wall-clock via `LOADER_CONCURRENCY` + RateGate. Pacing ≠ capping rows.
 
 **Not national coverage.** Lagos (#192) and Jigawa (#193) still need loaders. New sources opt in via the registry / `PORTAL_SOURCES`, not a Makefile state list.
 
@@ -69,13 +69,16 @@ make demo-load-list                   # readiness table, no fetch
 make portal-load-ekiti
 make portal-load-anambra              # Anambra awarded-contracts HTML (identity=legacy; #189/#246)
 make portal-load-osun                 # Osun awarded-contracts HTML (identity=ocp; converges with OCP archive)
-make ocp-load                         # OCP state pubs (incl. founder-unlocked Oyo/Plateau)
-make govspend-load                    # full GovSpend pagination (accredited)
+make ocp-load                         # OCP state pubs (incl. founder-unlocked Oyo/Plateau; skips already-loaded)
+make govspend-load                    # full GovSpend pagination (accredited; resumes by default)
 make graph-rebuild
 # Smoke-test caps only when needed:
 # MAX_ROWS=20 make portal-load-ekiti
 # MAX_RELEASES=20 make ocp-load
 # MAX_PAGES=2 make govspend-load
+# Force re-walk (still deduped upserts):
+# cd engine && uv run naijaledger-govspend-load --refresh
+# cd engine && uv run naijaledger-ocp-load --refresh
 ```
 
 Bare `make docker-up` / `dev-web` / `dev-engine` do not fetch by themselves — the load runs on `bootstrap` / `local-up` (or `demo-load`). The target refuses non-local `DATABASE_URL` hosts unless you set `DEMO_LOAD_ALLOW_REMOTE=1`.

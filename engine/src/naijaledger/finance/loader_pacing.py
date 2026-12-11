@@ -8,32 +8,34 @@ Default posture (documented for operators)
 ------------------------------------------
 | Setting | Env | Default | Role |
 | --- | --- | ---: | --- |
-| request_delay_s | LOADER_REQUEST_DELAY_S | 0.35 | After each successful HTTP request |
-| publication_delay_s | LOADER_PUBLICATION_DELAY_S | 1.0 | Between OCP pubs / portals |
+| request_delay_s | LOADER_REQUEST_DELAY_S | 0.25 | Min gap between request starts (RateGate) |
+| publication_delay_s | LOADER_PUBLICATION_DELAY_S | 0.5 | Gap between OCP pub / portal starts |
 | backoff_base_s | LOADER_BACKOFF_BASE_S | 2.0 | First retry wait on 429/5xx/transport |
 | backoff_max_s | LOADER_BACKOFF_MAX_S | 60.0 | Cap for exponential backoff |
 | max_retries | LOADER_MAX_RETRIES | 4 | Attempts per request (including first) |
-| concurrency | LOADER_CONCURRENCY | 1 | Reserved (>1 ignored until #292; serial now) |
+| concurrency | LOADER_CONCURRENCY | 6 | Parallel workers; RateGate still paces |
 
-Jitter (±15%) is applied to delays so concurrent agents do not sync-thump a host.
+Defaults target ≤30 min wall-clock for ~5k GovSpend pages without capping rows.
+Jitter (±15%) is applied so concurrent workers do not sync-thump a host.
 """
 
 from __future__ import annotations
 
 import logging
 import random
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_REQUEST_DELAY_S = 0.35
+DEFAULT_REQUEST_DELAY_S = 0.25
 DEFAULT_BACKOFF_BASE_S = 2.0
 DEFAULT_BACKOFF_MAX_S = 60.0
 DEFAULT_MAX_RETRIES = 4
-DEFAULT_CONCURRENCY = 1
-DEFAULT_PUBLICATION_DELAY_S = 1.0
+DEFAULT_CONCURRENCY = 6
+DEFAULT_PUBLICATION_DELAY_S = 0.5
 DEFAULT_JITTER_RATIO = 0.15
 
 
@@ -160,3 +162,37 @@ def sleep_backoff(
 
 def should_retry_status(status_code: int) -> bool:
     return status_code == 429 or status_code >= 500
+
+
+class RateGate:
+    """Global minimum gap between request *starts* (thread-safe).
+
+    Concurrency overlaps fetch/DB work; the gate keeps origin QPS polite so
+    wall-clock ≈ pages × request_delay_s rather than pages × (delay + latency).
+    """
+
+    def __init__(
+        self,
+        min_interval_s: float,
+        *,
+        sleep: Callable[[float], None] = time.sleep,
+        jitter_ratio: float = DEFAULT_JITTER_RATIO,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if min_interval_s < 0:
+            raise ValueError("min_interval_s must be >= 0")
+        self._min_interval_s = min_interval_s
+        self._sleep = sleep
+        self._jitter_ratio = jitter_ratio
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._next_start = 0.0
+
+    def wait(self) -> None:
+        with self._lock:
+            now = self._clock()
+            wait_s = max(0.0, self._next_start - now)
+            interval = _with_jitter(self._min_interval_s, self._jitter_ratio)
+            self._next_start = max(now, self._next_start) + interval
+        if wait_s > 0:
+            self._sleep(wait_s)

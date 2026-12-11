@@ -56,12 +56,13 @@ class Settings(BaseSettings):
     job_lock_timeout_seconds: int = 1800
     job_max_attempts: int = 3
     # Loader pacing (see naijaledger.finance.loader_pacing). Pacing ≠ row caps.
-    loader_request_delay_s: float = 0.35
-    loader_publication_delay_s: float = 1.0
+    # Defaults aim ≤30 min wall-clock for full GovSpend (~5k pages) via concurrency.
+    loader_request_delay_s: float = 0.25
+    loader_publication_delay_s: float = 0.5
     loader_backoff_base_s: float = 2.0
     loader_backoff_max_s: float = 60.0
     loader_max_retries: int = Field(default=4, ge=1)
-    loader_concurrency: int = Field(default=1, ge=1)
+    loader_concurrency: int = Field(default=6, ge=1)
 
     @field_validator("api_cors_origins", mode="before")
     @classmethod

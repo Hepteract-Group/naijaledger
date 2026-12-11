@@ -14,6 +14,7 @@ import json
 import logging
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -38,7 +39,7 @@ from naijaledger.extractions.service import (
 from naijaledger.fetch.service import create_fetch_record
 from naijaledger.finance.loader_pacing import (
     LoaderPacing,
-    pace_between_requests,
+    RateGate,
     pacing_from_settings,
     retry_after_seconds,
     should_retry_status,
@@ -69,6 +70,9 @@ class GovSpendLoadSummary:
     inserted: int
     updated: int
     skipped: int
+    resumed_from_page: int = 1
+    last_page: int | None = None
+    mode: str = "resume"
 
 
 def beneficiary_party_type(_name: str) -> str:
@@ -471,6 +475,94 @@ def _fetch_govspend_page(
     raise RuntimeError(f"GovSpend fetch exhausted retries for {url}")
 
 
+def max_loaded_govspend_page(connection: Connection) -> int:
+    """Highest archived GovSpend API page number (0 if none). Resume starts at +1."""
+    row = connection.execute(
+        text(
+            """
+            SELECT MAX((meta->>'page')::int) AS max_page
+            FROM documents
+            WHERE meta->>'export_source' = 'download_page_api'
+              AND meta ? 'page'
+            """
+        )
+    ).first()
+    if row is None or row.max_page is None:
+        return 0
+    return int(row.max_page)
+
+
+def _persist_govspend_page(
+    engine: Engine,
+    *,
+    source_id: UUID,
+    minio_client: Minio,
+    bucket: str,
+    page: int,
+    url: str,
+    response: httpx.Response,
+) -> tuple[int, int, int]:
+    body = response.content
+    payload = response.json()
+    stored = store_raw_bytes(
+        minio_client,
+        bucket,
+        body,
+        content_type="application/json",
+    )
+    with engine.begin() as connection:
+        fetch = create_fetch_record(
+            connection,
+            source_id=source_id,
+            url=url,
+            requested_at=datetime.now(tz=UTC),
+            status_code=response.status_code,
+            ok=True,
+            byte_count=len(body),
+            sha256=stored["content_hash"],
+            headers={k: str(v) for k, v in response.headers.items()},
+            error=None,
+            archive_key=stored["archive_key"],
+        )
+        doc = upsert_document_from_fetch(
+            connection,
+            source_id=source_id,
+            first_fetch_id=fetch.id,
+            sha256=stored["content_hash"],
+            archive_key=stored["archive_key"],
+            format="json",
+            title=f"GovSpend payments page {page}",
+            meta={
+                "export_source": "download_page_api",
+                "page": page,
+                "attribution": ATTRIBUTION,
+            },
+        )
+        document_id = doc["document_id"]
+        extraction = create_extraction(
+            connection,
+            ExtractionCreate(
+                document_id=document_id,
+                method="json",
+                method_version=METHOD_VERSION,
+                derivation="extracted",
+                confidence=1.0,
+                ok=True,
+                payload={"page": page, "row_count": len(payload.get("results") or [])},
+                content_type="application/json",
+                content_type_conf=1.0,
+                status="parsed",
+            ),
+        )
+        return _load_page_rows(
+            connection,
+            rows=list(payload.get("results") or []),
+            page=page,
+            document_id=document_id,
+            extraction_id=extraction.id,
+        )
+
+
 def run_govspend_load(
     engine: Engine,
     *,
@@ -480,130 +572,124 @@ def run_govspend_load(
     client: httpx.Client | None = None,
     pacing: LoaderPacing | None = None,
     sleep: Callable[[float], None] | None = None,
+    resume: bool = True,
+    refresh: bool = False,
 ) -> GovSpendLoadSummary:
-    """Load GovSpend payment pages with per-page commits.
+    """Load GovSpend payments (uncapped by default).
 
-    ``max_pages=None`` (default) follows API ``next`` until empty — full uncapped
-    load. A positive ``max_pages`` walks ``?page=1..N`` (smoke tests / fail-closed
-    coverage). Archive raw bytes before JSON parse. Commit each page before the
-    next request so a later failure cannot roll back earlier rows.
+    Durability / resume
+    -------------------
+    - Payments upsert on ``source_ref=govspend:{payment_no}`` (deduped).
+    - Page archives store ``meta.page``; default ``resume=True`` continues after
+      the highest archived page so a stopped run can finish tomorrow.
+    - ``refresh=True`` re-walks from page 1 (still upserts; no duplicates).
+    - Durable unless the demo DB / archive is wiped.
+
+    Speed
+    -----
+    Parallel page workers (``LOADER_CONCURRENCY``) + global ``RateGate`` on
+    request starts. Pacing ≠ row caps. Per-page commits keep earlier pages durable.
     """
     if max_pages is not None and max_pages < 1:
         raise ValueError("max_pages must be >= 1 when set")
+    if refresh:
+        resume = False
 
     settings = load_settings()
     pace = pacing or pacing_from_settings(settings)
     sleeper = sleep or time.sleep
-    if pace.concurrency > 1:
-        logger.info(
-            "GovSpend loader concurrency=%s requested; using serial page fetches "
-            "(safer per-page commits against one host)",
-            pace.concurrency,
-        )
+    gate = RateGate(
+        pace.request_delay_s,
+        sleep=sleeper,
+        jitter_ratio=pace.jitter_ratio,
+    )
+    mode = "refresh" if refresh else ("resume" if resume else "full")
 
     owns_client = client is None
     http = client or httpx.Client(
         timeout=60.0,
         headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
+        limits=httpx.Limits(max_connections=max(pace.concurrency + 2, 4)),
     )
     inserted = 0
     updated = 0
     skipped = 0
     pages_fetched = 0
+    start_page = 1
+    last_page: int | None = None
     try:
         with engine.begin() as connection:
             source_id = _ensure_source(connection)
+            already = max_loaded_govspend_page(connection) if resume else 0
 
-        page = 1
-        next_url: str | None = f"{SOURCE_URL}?page=1"
-        seen_urls: set[str] = set()
-        while next_url is not None:
-            if max_pages is not None and page > max_pages:
-                break
-            url = next_url if max_pages is None else f"{SOURCE_URL}?page={page}"
-            if url in seen_urls:
-                logger.warning("GovSpend stop page=%s repeated next url=%s", page, url)
-                break
-            seen_urls.add(url)
-            response = _fetch_govspend_page(http, url, pacing=pace, sleep=sleeper)
-            body = response.content
-            status = response.status_code
-
-            # Fail-closed HTTP: archive what we got, record fetch, stop.
-            if status < 200 or status >= 300:
-                stored_err: ArchiveStoreResult | None = None
-                if body:
-                    stored_err = store_raw_bytes(
-                        minio_client,
-                        bucket,
-                        body,
-                        content_type="application/json",
+        gate.wait()
+        probe = _fetch_govspend_page(http, f"{SOURCE_URL}?page=1", pacing=pace, sleep=sleeper)
+        probe_payload = probe.json()
+        api_last = probe_payload.get("last")
+        last_page = int(api_last) if api_last is not None else None
+        if last_page is None:
+            # Fallback: walk ``next`` links only (serial), with SSRF guard.
+            last_page = 1
+            current_url = f"{SOURCE_URL}?page=1"
+            raw_next = probe_payload.get("next")
+            while raw_next:
+                candidate = normalize_govspend_next_url(raw_next, current_url=current_url)
+                if candidate is None:
+                    logger.warning(
+                        "GovSpend stop last-page probe rejected next=%r page=%s",
+                        raw_next,
+                        last_page,
                     )
-                with engine.begin() as connection:
-                    _record_failed_fetch(
-                        connection,
-                        source_id=source_id,
-                        url=url,
-                        status_code=status,
-                        body=body,
-                        stored=stored_err,
-                        error=f"http_{status}",
-                    )
-                logger.warning("GovSpend stop page=%s status=%s", page, status)
-                break
+                    break
+                last_page += 1
+                if max_pages is not None and last_page >= max_pages:
+                    break
+                gate.wait()
+                nxt_resp = _fetch_govspend_page(http, candidate, pacing=pace, sleep=sleeper)
+                current_url = candidate
+                raw_next = nxt_resp.json().get("next")
 
-            # Happy path: archive bytes before parse so MinIO always has a fetch row.
-            stored = store_raw_bytes(
-                minio_client,
-                bucket,
-                body,
-                content_type="application/json",
+        end_page = last_page if max_pages is None else min(last_page, max_pages)
+        start_page = (already + 1) if resume else 1
+        if start_page > end_page:
+            logger.info(
+                "GovSpend resume: already complete through page=%s (last=%s)",
+                already,
+                last_page,
             )
-            try:
-                payload = response.json()
-            except (json.JSONDecodeError, ValueError) as exc:
-                with engine.begin() as connection:
-                    _record_failed_fetch(
-                        connection,
-                        source_id=source_id,
-                        url=url,
-                        status_code=status,
-                        body=body,
-                        stored=stored,
-                        error=f"invalid_json:{exc}",
-                    )
-                logger.warning("GovSpend stop page=%s invalid JSON", page)
-                break
+            return GovSpendLoadSummary(
+                pages_fetched=0,
+                inserted=0,
+                updated=0,
+                skipped=0,
+                resumed_from_page=start_page,
+                last_page=last_page,
+                mode=mode,
+            )
 
-            if not isinstance(payload, dict):
-                with engine.begin() as connection:
-                    _record_failed_fetch(
-                        connection,
-                        source_id=source_id,
-                        url=url,
-                        status_code=status,
-                        body=body,
-                        stored=stored,
-                        error="payload_not_object",
-                    )
-                logger.warning("GovSpend stop page=%s non-object payload", page)
-                break
+        pages = list(range(start_page, end_page + 1))
+        logger.info(
+            "GovSpend load mode=%s pages=%s..%s concurrency=%s delay=%.2fs",
+            mode,
+            start_page,
+            end_page,
+            pace.concurrency,
+            pace.request_delay_s,
+        )
 
-            with engine.begin() as connection:
-                page_ins, page_upd, page_skip = _process_ok_page(
-                    connection,
-                    source_id=source_id,
-                    url=url,
-                    page=page,
-                    response=response,
-                    body=body,
-                    stored=stored,
-                    payload=payload,
-                )
-            inserted += page_ins
-            updated += page_upd
-            skipped += page_skip
-            pages_fetched += 1
+        def _one(page: int) -> tuple[int, int, int, int]:
+            url = f"{SOURCE_URL}?page={page}"
+            gate.wait()
+            response = _fetch_govspend_page(http, url, pacing=pace, sleep=sleeper)
+            page_ins, page_upd, page_skip = _persist_govspend_page(
+                engine,
+                source_id=source_id,
+                minio_client=minio_client,
+                bucket=bucket,
+                page=page,
+                url=url,
+                response=response,
+            )
             logger.info(
                 "GovSpend page=%s inserted=%s updated=%s skipped=%s",
                 page,
@@ -611,33 +697,35 @@ def run_govspend_load(
                 page_upd,
                 page_skip,
             )
+            return page, page_ins, page_upd, page_skip
 
-            if max_pages is not None:
-                page += 1
-                next_url = f"{SOURCE_URL}?page={page}" if page <= max_pages else None
-            else:
-                candidate = normalize_govspend_next_url(payload.get("next"), current_url=url)
-                if payload.get("next") and candidate is None:
-                    with engine.begin() as connection:
-                        _record_failed_fetch(
-                            connection,
-                            source_id=source_id,
-                            url=url,
-                            status_code=status,
-                            body=body,
-                            stored=stored,
-                            error=f"invalid_next:{payload.get('next')!r}",
-                        )
-                    logger.warning(
-                        "GovSpend stop page=%s rejected next=%r",
-                        page,
-                        payload.get("next"),
-                    )
-                    break
-                next_url = candidate
-                page += 1
-            if next_url is not None:
-                pace_between_requests(pace, sleep=sleeper)
+        # If resume skipped page 1, we still probed it for ``last`` only — do not
+        # double-write page 1 unless start_page == 1.
+        if start_page == 1:
+            page_ins, page_upd, page_skip = _persist_govspend_page(
+                engine,
+                source_id=source_id,
+                minio_client=minio_client,
+                bucket=bucket,
+                page=1,
+                url=f"{SOURCE_URL}?page=1",
+                response=probe,
+            )
+            inserted += page_ins
+            updated += page_upd
+            skipped += page_skip
+            pages_fetched += 1
+            pages = [page for page in pages if page != 1]
+
+        workers = max(1, pace.concurrency)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(_one, page) for page in pages]
+            for future in as_completed(futures):
+                _page, page_ins, page_upd, page_skip = future.result()
+                inserted += page_ins
+                updated += page_upd
+                skipped += page_skip
+                pages_fetched += 1
     finally:
         if owns_client:
             http.close()
@@ -647,4 +735,7 @@ def run_govspend_load(
         inserted=inserted,
         updated=updated,
         skipped=skipped,
+        resumed_from_page=start_page,
+        last_page=last_page,
+        mode=mode,
     )

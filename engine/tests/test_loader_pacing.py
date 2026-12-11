@@ -2,6 +2,7 @@
 
 from naijaledger.finance.loader_pacing import (
     LoaderPacing,
+    RateGate,
     backoff_delay_s,
     pace_between_requests,
     pacing_from_settings,
@@ -14,9 +15,27 @@ from naijaledger.finance.loader_pacing import (
 
 def test_validate_pacing_defaults() -> None:
     pacing = validate_pacing(LoaderPacing())
-    assert pacing.request_delay_s == 0.35
-    assert pacing.concurrency == 1
+    assert pacing.request_delay_s == 0.25
+    assert pacing.concurrency == 6
     assert pacing.max_retries == 4
+
+
+def test_rate_gate_spaces_starts() -> None:
+    slept: list[float] = []
+    clock = {"t": 0.0}
+
+    def _clock() -> float:
+        return clock["t"]
+
+    def _sleep(seconds: float) -> None:
+        slept.append(seconds)
+        clock["t"] += seconds
+
+    gate = RateGate(0.5, sleep=_sleep, jitter_ratio=0.0, clock=_clock)
+    gate.wait()
+    assert slept == []
+    gate.wait()
+    assert slept == [0.5]
 
 
 def test_backoff_grows_then_caps() -> None:
