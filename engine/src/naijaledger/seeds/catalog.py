@@ -186,6 +186,34 @@ _STATE_PROCUREMENT_SOURCES: list[SourceCreate] = [
         added_by=SEED_ADDED_BY,
         ingest_role="leaf",
     ),
+    SourceCreate(
+        # Spec 0047 / #296 — static HTML awards table (Status header cell omitted in body).
+        name="Kogi State e-Procurement — Awarded Contracts",
+        jurisdiction="state",
+        region="Kogi",
+        category="procurement",
+        url="https://eproc.bpp.kg.gov.ng/award_contract_.php",
+        fetch_method="scrapling",
+        format="html",
+        expected_cadence=timedelta(days=7),
+        added_by=SEED_ADDED_BY,
+        ingest_role="leaf",
+        approved_by="human:issue-296",
+    ),
+    SourceCreate(
+        # Spec 0048 / #297 — homepage contract-award publications only (no OCID).
+        name="Sokoto State e-Procurement — Contract Award Publications",
+        jurisdiction="state",
+        region="Sokoto",
+        category="procurement",
+        url="https://eprocure.bppppp.sk.gov.ng/",
+        fetch_method="scrapling",
+        format="html",
+        expected_cadence=timedelta(days=7),
+        added_by=SEED_ADDED_BY,
+        ingest_role="leaf",
+        approved_by="human:issue-297",
+    ),
 ]
 
 # Open Contracting Partnership Data Registry bulk files (spec 0041 / #203).

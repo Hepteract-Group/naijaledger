@@ -2,13 +2,22 @@ from pathlib import Path
 
 from sqlalchemy import text
 
-from naijaledger.finance.adapters import ANAMBRA_URL, EKITI_URL, OSUN_URL, adapter_for_source
+from naijaledger.finance.adapters import (
+    ANAMBRA_URL,
+    EKITI_URL,
+    KOGI_URL,
+    OSUN_URL,
+    SOKOTO_URL,
+    adapter_for_source,
+)
 from naijaledger.finance.html_portal import (
     anambra_html_to_ocds_package,
     ekiti_html_to_ocds_package,
+    kogi_html_to_ocds_package,
     osun_html_to_ocds_package,
     parse_naira_amount,
     parse_portal_date,
+    sokoto_html_to_ocds_package,
 )
 from naijaledger.finance.normalize_load import run_normalize_load_for_document
 from naijaledger.finance.ocds import normalize_ocds_document
@@ -644,4 +653,201 @@ def test_load_anambra_html_persists_idempotent_with_provenance(db_connection) ->
         data_override=html,
     )
     assert second["release_count"] == 3
+    assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count
+
+
+def test_parse_sokoto_award_date() -> None:
+    assert parse_portal_date("11 Dec 2024") == "2024-12-11"
+    assert parse_portal_date("05 Nov 2025") == "2025-11-05"
+
+
+def test_kogi_html_to_ocds_package_fixture() -> None:
+    html = (_FIXTURES / "kogi_award_contract.html").read_bytes()
+    package = kogi_html_to_ocds_package(html, max_rows=10)
+    # Two good rows + one null-amount row (still a release).
+    assert package["meta"]["release_count"] == 3
+    assert package["meta"]["method_version"] == "kogi-html-awarded-contracts-1"
+    ocids = {release["ocid"] for release in package["releases"]}
+    assert "ocds-2xftg1-085340-KGS/MHUD/003-NG" in ocids
+    assert "ocds-2xftg1-fixture-null-amount-NG" in ocids
+
+    hostel = next(r for r in package["releases"] if "085340" in r["ocid"])
+    assert hostel["tender"]["value"]["amount"] == 1_479_320_889.0
+    assert hostel["tender"]["nlStateCode"] == "KO"
+    assert hostel["awards"][0]["suppliers"][0]["name"] == "QIBLAH GLOBAL OPTIONS LTD"
+    assert "nlStatusRaw" not in hostel["tender"]  # Status cell absent — not invented
+
+    null_amt = next(r for r in package["releases"] if "null-amount" in r["ocid"])
+    assert "value" not in null_amt["tender"]
+    assert "value" not in null_amt["awards"][0]
+
+    releases = normalize_ocds_document(package)
+    assert len(releases) == 3
+    first = next(r for r in releases if "085340" in r.ocid)
+    assert first.tender is not None
+    assert first.tender.state_code == "KO"
+
+
+def test_adapter_for_kogi_html() -> None:
+    adapter = adapter_for_source(source_url=KOGI_URL, document_format="html")
+    assert adapter is not None
+    assert adapter.adapter_id == "kogi-html-awarded-contracts"
+    assert adapter.identity == "legacy"
+
+
+def test_load_kogi_html_idempotent(db_connection) -> None:
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Kogi fixture source",
+            jurisdiction="state",
+            region="Kogi",
+            category="procurement",
+            url=KOGI_URL,
+            fetch_method="scrapling",
+            format="html",
+            added_by=SEED_ADDED_BY,
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true, 'kogi-html-hash', 'sha256/kogi-html-hash'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key, title
+            ) VALUES (
+                :source_id, :fetch_id, 'kogi-html-hash', 'html',
+                'sha256/kogi-html-hash', 'Kogi fixture'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+    html = (_FIXTURES / "kogi_award_contract.html").read_bytes()
+    first = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        max_rows=10,
+        data_override=html,
+    )
+    assert first["release_count"] == 3
+    tender_count = db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one()
+    assert tender_count == 3
+    second = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        max_rows=10,
+        data_override=html,
+    )
+    assert second["release_count"] == 3
+    assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count
+
+
+def test_sokoto_html_to_ocds_package_fixture() -> None:
+    html = (_FIXTURES / "sokoto_award_publications.html").read_bytes()
+    package = sokoto_html_to_ocds_package(html, max_rows=10)
+    assert package["meta"]["release_count"] == 2
+    assert package["meta"]["coverage"] == "homepage-award-table-only"
+    again = sokoto_html_to_ocds_package(html, max_rows=10)
+    assert {r["ocid"] for r in package["releases"]} == {r["ocid"] for r in again["releases"]}
+    for release in package["releases"]:
+        assert release["ocid"].startswith("ocds-nl-so-")
+        assert release["meta"]["ocid_synthetic"] is True
+        assert release["tender"]["nlStateCode"] == "SO"
+    solar = next(r for r in package["releases"] if "SOLAR" in r["tender"]["title"])
+    assert solar["tender"]["value"]["amount"] == 2_445_694_875.0
+    assert solar["awards"][0]["date"] == "2024-12-11T00:00:00Z"
+    assert "ABLEFIELD" in solar["awards"][0]["suppliers"][0]["name"]
+
+    releases = normalize_ocds_document(package)
+    assert len(releases) == 2
+    assert all(r.tender is not None and r.tender.state_code == "SO" for r in releases)
+
+
+def test_adapter_for_sokoto_html() -> None:
+    adapter = adapter_for_source(source_url=SOKOTO_URL, document_format="html")
+    assert adapter is not None
+    assert adapter.adapter_id == "sokoto-html-award-publications"
+    assert adapter.identity == "legacy"
+
+
+def test_load_sokoto_html_idempotent(db_connection) -> None:
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Sokoto fixture source",
+            jurisdiction="state",
+            region="Sokoto",
+            category="procurement",
+            url=SOKOTO_URL,
+            fetch_method="scrapling",
+            format="html",
+            added_by=SEED_ADDED_BY,
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true, 'sokoto-html-hash', 'sha256/sokoto-html-hash'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key, title
+            ) VALUES (
+                :source_id, :fetch_id, 'sokoto-html-hash', 'html',
+                'sha256/sokoto-html-hash', 'Sokoto fixture'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+    html = (_FIXTURES / "sokoto_award_publications.html").read_bytes()
+    first = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        max_rows=10,
+        data_override=html,
+    )
+    assert first["release_count"] == 2
+    tender_count = db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one()
+    assert tender_count == 2
+    second = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        max_rows=10,
+        data_override=html,
+    )
+    assert second["release_count"] == 2
     assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count
