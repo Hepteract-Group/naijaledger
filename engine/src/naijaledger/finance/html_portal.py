@@ -223,9 +223,11 @@ def parse_portal_date(raw: str) -> str | None:
     if re.match(r"^\d{1,2}-\d{1,2}-\d{4}\s+\d", text):
         text = text.split(None, 1)[0]
     # Drop fractional seconds / timezone suffixes for strptime variants below.
+    text = text.replace("\xa0", " ")
     for fmt in (
         "%A, %B %d, %Y",
         "%B %d, %Y",
+        "%b %d, %Y",  # Adamawa list cards: "Jul 14, 2020"
         "%d %b %Y",  # Sokoto award pubs: "11 Dec 2024"
         "%d %B %Y",
         "%Y-%m-%d %H:%M:%S",
@@ -1149,13 +1151,13 @@ def adamawa_card_to_ocds_release(card_html: str) -> dict[str, Any] | None:
     amount_m = _ADAMAWA_AMOUNT.search(card_html)
     date_m = _ADAMAWA_DATE.search(card_html)
     status_m = _ADAMAWA_STATUS.search(card_html)
-    title = _strip_tags(title_m.group(1)) if title_m else ""
+    title = unescape(_strip_tags(title_m.group(1))) if title_m else ""
     entity = unescape(_strip_tags(entity_m.group(1))) if entity_m else ""
     cost_raw = _strip_tags(amount_m.group(1)) if amount_m else ""
     amount = parse_naira_amount(cost_raw) if cost_raw else None
-    award_date = parse_portal_date(date_m.group(1).strip()) if date_m else None
+    list_date = parse_portal_date(date_m.group(1).strip()) if date_m else None
     status_raw = _strip_tags(status_m.group(1)) if status_m else ""
-    fiscal_year = _year_from_text(award_date or "") if award_date else None
+    fiscal_year = _year_from_text(list_date or "") if list_date else None
 
     buyer_id = _party_id("buyer", entity or "unknown-agency")
     parties: list[dict[str, Any]] = []
@@ -1169,7 +1171,10 @@ def adamawa_card_to_ocds_release(card_html: str) -> dict[str, Any] | None:
         "nlStateCode": _ADAMAWA_STATE_CODE,
         "nlFiscalYear": fiscal_year,
     }
+    # Card calendar is a list date, not publication_date (Explore labels that field).
     _apply_portal_listing_fields(tender, status_raw=status_raw, publication_raw="")
+    if list_date is not None:
+        tender["nlListDate"] = list_date
     # Recorded zeros stay 0 — do not treat as missing (spec 0050 / #190).
     if amount is not None:
         tender["value"] = {"amount": amount, "currency": "NGN"}
@@ -1189,8 +1194,6 @@ def adamawa_card_to_ocds_release(card_html: str) -> dict[str, Any] | None:
     }
     if entity:
         release["buyer"] = {"id": buyer_id, "name": entity}
-    if award_date is not None:
-        release["date"] = f"{award_date}T00:00:00Z"
     return release
 
 

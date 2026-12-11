@@ -76,12 +76,20 @@ def fetch_adamawa_projects_pages(
     max_pages: int | None = None,
     page_delay_s: float = _PAGE_DELAY_S,
 ) -> tuple[bytes, dict[str, Any]]:
-    """GET successive list pages; return combined HTML + meta."""
+    """GET successive list pages; return combined HTML + meta.
+
+    Meta includes ``stop_reason``:
+    - ``no_new_ocids`` — clean end of crawl
+    - ``http_error`` — a later page returned HTTP ≥400 (partial)
+    - ``card_href_mismatch`` — href OCIDs exceeded extractable cards (partial)
+    - ``max_pages`` — hit the page cap
+    """
     all_cards: list[str] = []
     seen_ocids: set[str] = set()
     pages_fetched = 0
     page_limit = max_pages if max_pages is not None else _MAX_PAGES_HARD_CAP
     last_status = 200
+    stop_reason = "max_pages"
 
     for page in range(1, page_limit + 1):
         url = projects_page_url(page)
@@ -93,6 +101,7 @@ def fetch_adamawa_projects_pages(
         last_status = response.status_code
         if response.status_code >= 400:
             logger.warning("Adamawa page %s HTTP %s — stopping", page, response.status_code)
+            stop_reason = "http_error"
             break
         html = response.text
         ocids = extract_page_ocids(html)
@@ -100,6 +109,17 @@ def fetch_adamawa_projects_pages(
         new_ocids = [ocid for ocid in ocids if ocid not in seen_ocids]
         if not new_ocids:
             logger.info("Adamawa page %s produced no new OCIDs — stopping", page)
+            stop_reason = "no_new_ocids"
+            break
+        if len(cards) < len(new_ocids):
+            # Count href OCIDs as seen only when we also archive matching cards.
+            logger.warning(
+                "Adamawa page %s: %s new OCIDs but %s cards — stopping as partial",
+                page,
+                len(new_ocids),
+                len(cards),
+            )
+            stop_reason = "card_href_mismatch"
             break
         for ocid in new_ocids:
             seen_ocids.add(ocid)
@@ -113,6 +133,8 @@ def fetch_adamawa_projects_pages(
         )
         if page < page_limit:
             time.sleep(page_delay_s)
+    else:
+        stop_reason = "max_pages"
 
     combined = build_combined_projects_html(all_cards)
     meta = {
@@ -121,6 +143,7 @@ def fetch_adamawa_projects_pages(
         "ocid_count": len(seen_ocids),
         "max_pages": max_pages,
         "last_status": last_status,
+        "stop_reason": stop_reason,
     }
     return combined, meta
 
@@ -173,6 +196,18 @@ def adamawa_projects_fetch_source(
                 bucket=bucket,
             )
 
+        stop_reason = str(meta.get("stop_reason") or "")
+        partial = stop_reason in {"http_error", "card_href_mismatch"}
+        # Always archive bytes already fetched. persist_fetch_capture drops the body
+        # when error= is set, so partial stops are stamped on document_meta instead.
+        if partial:
+            logger.warning(
+                "Adamawa paginated fetch partial (%s): pages=%s ocids=%s last_status=%s",
+                stop_reason,
+                meta.get("pages_fetched"),
+                meta.get("ocid_count"),
+                meta.get("last_status"),
+            )
         return persist_fetch_capture(
             connection,
             source,
@@ -188,6 +223,8 @@ def adamawa_projects_fetch_source(
             document_meta={
                 "adamawa_projects_fetch": {
                     "role": "combined_paginated_list",
+                    "partial": partial,
+                    "partial_reason": stop_reason if partial else None,
                     **meta,
                 }
             },

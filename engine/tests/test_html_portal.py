@@ -56,6 +56,7 @@ def test_parse_naira_and_dates() -> None:
     assert parse_naira_amount("not-a-price") is None
     assert parse_naira_amount("not-a-number") is None
     assert parse_portal_date("Monday, July 6, 2026") == "2026-07-06"
+    assert parse_portal_date("Jul 14, 2020") == "2020-07-14"  # Adamawa list cards
     assert parse_portal_date("2026-08-03 13:28:05") == "2026-08-03"
     assert parse_portal_date("2026-07-13T15:27:58") == "2026-07-13"
     assert parse_portal_date("29-06-2026") == "2026-06-29"
@@ -1061,6 +1062,9 @@ def test_adamawa_html_to_ocds_package_fixture() -> None:
     assert by_ocid["ocds-adamawa-2025-004"]["tender"]["value"]["amount"] == 700_000_000.0
     assert by_ocid["ocds-adamawa-2025-001"]["awards"] == []
     assert by_ocid["ocds-adamawa-2025-001"]["tender"]["nlStateCode"] == "AD"
+    assert by_ocid["ocds-adamawa-2025-001"]["tender"]["nlListDate"] == "2020-07-14"
+    assert by_ocid["ocds-adamawa-2025-001"]["tender"]["nlFiscalYear"] == 2020
+    assert "publication_date" not in by_ocid["ocds-adamawa-2025-001"]["tender"]
     assert "Mubi North" in by_ocid["ocds-adamawa-2025-001"]["buyer"]["name"]
 
     releases = normalize_ocds_document(package)
@@ -1069,6 +1073,15 @@ def test_adamawa_html_to_ocds_package_fixture() -> None:
     assert zero.tender is not None
     assert zero.tender.state_code == "AD"
     assert zero.tender.value_amount == 0
+    assert zero.tender.fiscal_year == 2020
+    assert zero.tender.meta is not None
+    assert zero.tender.meta["list_date"] == "2020-07-14"
+    assert "publication_date" not in zero.tender.meta
+    funded = next(r for r in releases if r.ocid.endswith("004"))
+    assert funded.tender is not None
+    assert funded.tender.fiscal_year == 2020
+    assert funded.tender.meta is not None
+    assert funded.tender.meta["list_date"] == "2020-07-14"
 
 
 def test_adapter_for_adamawa_html() -> None:
@@ -1088,3 +1101,114 @@ def test_adamawa_pagination_helpers() -> None:
     assert len(cards) >= 2
     combined = build_combined_projects_html(cards)
     assert b"ocds-adamawa-2025-004" in combined
+
+
+def test_adamawa_fetch_pages_stops_on_repeat_ocids() -> None:
+    from naijaledger.finance.adamawa_projects_fetch import fetch_adamawa_projects_pages
+
+    page1 = (_FIXTURES / "adamawa_projects.html").read_text(encoding="utf-8")
+    # Second page repeats the same OCIDs → crawl should stop without duplicating.
+    page2 = page1
+
+    class _Resp:
+        def __init__(self, text: str, status_code: int = 200) -> None:
+            self.text = text
+            self.status_code = status_code
+
+    class _Client:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def get(self, url: str, **_kwargs: object) -> _Resp:
+            self.calls += 1
+            if "page=2" in url:
+                return _Resp(page2)
+            return _Resp(page1)
+
+    client = _Client()
+    body, meta = fetch_adamawa_projects_pages(client, max_pages=5, page_delay_s=0)  # type: ignore[arg-type]
+    assert client.calls == 2
+    assert meta["stop_reason"] == "no_new_ocids"
+    assert meta["pages_fetched"] == 1
+    assert meta["ocid_count"] == 2
+    assert body.count(b"ocds-adamawa-2025-001") == 1
+
+
+def test_load_adamawa_html_idempotent(db_connection) -> None:
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Adamawa fixture source",
+            jurisdiction="state",
+            region="Adamawa",
+            category="procurement",
+            url=ADAMAWA_URL,
+            fetch_method="scrapling",
+            format="html",
+            added_by=SEED_ADDED_BY,
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true, 'adamawa-html-hash', 'sha256/adamawa-html-hash'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key, title
+            ) VALUES (
+                :source_id, :fetch_id, 'adamawa-html-hash', 'html',
+                'sha256/adamawa-html-hash', 'Adamawa fixture'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+
+    html = (_FIXTURES / "adamawa_projects.html").read_bytes()
+    summary = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        data_override=html,
+    )
+    assert summary["skipped"] is False
+    assert summary["release_count"] == 2
+    assert summary["tenders_upserted"] == 2
+    assert summary["awards_upserted"] == 0
+
+    zero = db_connection.execute(
+        text(
+            """
+            SELECT value_amount, fiscal_year, meta->>'list_date' AS list_date
+            FROM tenders WHERE ocid = 'ocds-adamawa-2025-001'
+            """
+        )
+    ).one()
+    assert zero.value_amount == 0
+    assert zero.fiscal_year == 2020
+    assert zero.list_date == "2020-07-14"
+
+    tender_count = db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one()
+    assert tender_count == 2
+    second = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        data_override=html,
+    )
+    assert second["release_count"] == 2
+    assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count
