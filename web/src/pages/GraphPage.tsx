@@ -373,8 +373,9 @@ export function GraphPage() {
                 {(() => {
                   const provKind = provenanceKindForNode(selected.kind);
                   if (!provKind || showingSample) {
-                    // Sample nodes and contract seeds: never invent citations.
-                    return <ProvenanceStrip provenance={null} />;
+                    // Contract seeds have no /provenance route; sample nodes are not
+                    // archive rows — unavailable, not "missing" (no lookup ran).
+                    return <ProvenanceStrip unavailable />;
                   }
                   return <SubjectProvenanceStrip kind={provKind} subjectId={selected.id} />;
                 })()}
