@@ -12,7 +12,7 @@ from naijaledger.finance.html_portal import (
 )
 from naijaledger.finance.normalize_load import run_normalize_load_for_document
 from naijaledger.finance.ocds import normalize_ocds_document
-from naijaledger.finance.ocds_load import load_normalized_release
+from naijaledger.finance.ocds_load import _upsert_party, load_normalized_release
 from naijaledger.finance.ocds_models import (
     NormalizedAward,
     NormalizedParty,
@@ -130,6 +130,65 @@ def test_osun_html_to_ocds_package_fixture() -> None:
     assert lot1.tender is not None
     assert lot1.tender.value_amount == 1_025_327_837_038  # naira → kobo
     assert lot1.awards[0].value_amount == 1_025_327_837_038
+    # Osun fixture has no Class/Asset/Employee columns — supplier omits those keys.
+    for release in releases:
+        supplier = next(p for p in release.parties.values() if p.party_type == "company")
+        assert supplier.meta is not None
+        assert "portal_class" not in supplier.meta
+        assert "portal_asset_range" not in supplier.meta
+        assert "portal_employee_count" not in supplier.meta
+
+
+def test_party_portal_meta_survives_roles_only_reload(db_connection) -> None:
+    """Shallow-merge keeps Class/Asset/Employee when a later load only carries roles."""
+    seeded = _upsert_party(
+        db_connection,
+        NormalizedParty(
+            party_type="company",
+            canonical_name="Merge Probe Contractor",
+            meta={
+                "roles": ["supplier"],
+                "portal_class": "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)",
+                "portal_asset_range": "₦1 to ₦5,000,000",
+                "portal_employee_count": "3",
+            },
+        ),
+    )
+    _upsert_party(
+        db_connection,
+        NormalizedParty(
+            party_type="company",
+            canonical_name="Merge Probe Contractor",
+            meta={"roles": ["supplier"]},
+        ),
+    )
+    kept = db_connection.execute(
+        text("SELECT meta FROM parties WHERE id = :id"),
+        {"id": seeded},
+    ).one()
+    assert kept.meta["roles"] == ["supplier"]
+    assert kept.meta["portal_class"] == "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)"
+    assert kept.meta["portal_asset_range"] == "₦1 to ₦5,000,000"
+    assert kept.meta["portal_employee_count"] == "3"
+
+    _upsert_party(
+        db_connection,
+        NormalizedParty(
+            party_type="company",
+            canonical_name="Merge Probe Contractor",
+            meta={
+                "roles": ["supplier"],
+                "portal_class": "GOVERNMENT ORGANISATION (GO)",
+            },
+        ),
+    )
+    overwritten = db_connection.execute(
+        text("SELECT meta FROM parties WHERE id = :id"),
+        {"id": seeded},
+    ).one()
+    assert overwritten.meta["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
+    assert overwritten.meta["portal_asset_range"] == "₦1 to ₦5,000,000"
+    assert overwritten.meta["portal_employee_count"] == "3"
 
 
 def test_osun_unparseable_amount_stays_null() -> None:

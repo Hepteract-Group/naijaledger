@@ -311,7 +311,7 @@ export function ExplorePage() {
         </div>
         <InfoTip label={`What are ${TAB_LABELS[resource]}?`}>
           {resource === "parties"
-            ? "The people and organisations in public finance: government agencies, companies, and persons. Each has a canonical name, aliases, and IDs such as RC, CAC, or TIN."
+            ? "The people and organisations in public finance: government agencies, companies, and persons. Each has a canonical name and aliases. Portal class, asset range, and employees are what a state awards portal declared — not CAC / RC / TIN registry facts."
             : resource === "tenders"
               ? "Procurement opportunities posted by an agency — title, method (open, selective, limited, direct), value, and bidding window. Awards and contracts hang off these."
               : "Automated red-flag hypotheses, not proven claims. They mark patterns that need human review before anything is treated as fact."}
@@ -659,11 +659,11 @@ export function ExplorePage() {
                       <dd>{detail.row.portal_class?.trim() || "—"}</dd>
                     </div>
                     <div>
-                      <dt>Asset range</dt>
+                      <dt>Portal asset range</dt>
                       <dd>{detail.row.portal_asset_range?.trim() || "—"}</dd>
                     </div>
                     <div>
-                      <dt>Employees</dt>
+                      <dt>Portal employees</dt>
                       <dd>{detail.row.portal_employee_count?.trim() || "—"}</dd>
                     </div>
                     <div className="detail-panel__provenance">

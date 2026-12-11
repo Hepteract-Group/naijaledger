@@ -128,7 +128,7 @@ def _upsert_party(connection: Connection, party: NormalizedParty) -> UUID:
         identifiers = _merge_identifiers(existing.identifiers, party.identifiers)
         # Shallow-merge so portal descriptors from one state survive a later
         # load that only carries roles (multi-state / blank-if-absent).
-        merged_meta = _shallow_merge_meta(existing.meta, party.meta)
+        merged_meta = _shallow_merge_meta(_as_meta_dict(existing.meta), party.meta)
         connection.execute(
             text(
                 """

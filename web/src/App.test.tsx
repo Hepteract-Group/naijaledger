@@ -371,9 +371,9 @@ describe("App routes", () => {
     const detail = await screen.findByLabelText("Row detail");
     expect(within(detail).getByText("Portal class")).toBeTruthy();
     expect(within(detail).getByText("LIMITED LIABILITY COMPANY (LIMITED BY SHARES)")).toBeTruthy();
-    expect(within(detail).getByText("Asset range")).toBeTruthy();
+    expect(within(detail).getByText("Portal asset range")).toBeTruthy();
     expect(within(detail).getByText("₦5,000,001 to ₦10,000,000")).toBeTruthy();
-    expect(within(detail).getByText("Employees")).toBeTruthy();
+    expect(within(detail).getByText("Portal employees")).toBeTruthy();
     expect(within(detail).getByText("8")).toBeTruthy();
   });
 
