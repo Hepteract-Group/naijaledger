@@ -46,8 +46,25 @@ _JIGAWA_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
         "name of contractors/suppliers",
         "name of contractors",
     ),
+    "address": (
+        "address of contractors/ suppliers",
+        "address of contractors/suppliers",
+        "address of contractors",
+    ),
+    "duration": ("contract duration", "duration"),
 }
 _JIGAWA_REQUIRED = ("entity", "title", "contractor", "amount")
+_BANNER_TITLES = frozenset(
+    {
+        "total",
+        "grand total",
+        "sub total",
+        "subtotal",
+        "health sector",
+        "education sector",
+        "works sector",
+    }
+)
 
 _AWARD_REGISTER_NAME = re.compile(r"award[-_\s]?register", re.IGNORECASE)
 _YEAR = re.compile(r"\b((?:19|20)\d{2})\b")
@@ -90,8 +107,16 @@ def _header_map(
     normalized = [_norm_header(cell) for cell in header_row]
     found: dict[str, int] = {}
     for field, field_aliases in aliases.items():
+        # Prefer exact header match so short aliases (e.g. ``amount``) do not
+        # bind to longer neighbours like ``amount in words``.
         for index, label in enumerate(normalized):
-            if any(label == alias or label.startswith(alias) for alias in field_aliases):
+            if any(label == alias for alias in field_aliases):
+                found[field] = index
+                break
+        if field in found:
+            continue
+        for index, label in enumerate(normalized):
+            if any(label.startswith(alias) for alias in field_aliases):
                 found[field] = index
                 break
     if any(field not in found for field in required):
@@ -105,12 +130,17 @@ def _parse_amount(raw: str) -> float | None:
         return None
     parsed = parse_naira_amount(cleaned)
     if parsed is not None:
+        if parsed != parsed or parsed in (float("inf"), float("-inf")):
+            return None
         return parsed
     # Plain numeric cells from openpyxl (no currency symbol).
     try:
-        return float(re.sub(r"[,\s]", "", cleaned))
+        value = float(re.sub(r"[,\s]", "", cleaned))
     except ValueError:
         return None
+    if value != value or value in (float("inf"), float("-inf")):
+        return None
+    return value
 
 
 def _year_from(*texts: str) -> int | None:
@@ -366,11 +396,17 @@ def _jigawa_row_to_release(
     award_raw = _cell(row, columns.get("award_date"))
     contract_no = _cell(row, columns.get("contract_no"))
     year_raw = _cell(row, columns.get("year"))
-    if not entity and not title and not contractor:
-        return None
+    address = _cell(row, columns.get("address"))
+    duration = _cell(row, columns.get("duration"))
     if _norm_header(entity).startswith("name of procuring"):
         return None
     if "ocds format" in _norm_header(entity):
+        return None
+    # Section banners / totals: not awards (spec 0046).
+    if _norm_header(title) in _BANNER_TITLES or _norm_header(entity) in _BANNER_TITLES:
+        return None
+    # Require a contract number, or both title and contractor.
+    if not contract_no and not (title and contractor):
         return None
 
     amount = _parse_amount(amount_raw)
@@ -409,7 +445,7 @@ def _jigawa_row_to_release(
     fiscal_year = _year_from(year_raw, award_date or "", award_raw)
     tender: dict[str, Any] = {
         "id": ocid,
-        "title": title or ocid,
+        "title": title or contract_no or ocid,
         "procuringEntity": {"id": buyer_id, "name": entity} if entity else None,
         "nlStateCode": JIGAWA_STATE_CODE,
         "nlFiscalYear": fiscal_year,
@@ -436,6 +472,10 @@ def _jigawa_row_to_release(
     }
     if contract_no:
         meta["contract_no"] = contract_no
+    if address:
+        meta["address"] = address
+    if duration:
+        meta["contract_duration"] = duration
 
     release: dict[str, Any] = {
         "ocid": ocid,

@@ -3,6 +3,9 @@
 Fetches the catalog HTML (which discovers children via link discovery), then runs
 ``normalize_load`` on allowlisted archived child documents. Product default is
 uncapped. Specs 0045 / 0046 / 0037.
+
+Each catalog fetch and each child normalize commits on its own so a bad PDF does
+not roll back earlier fetch records (resume-friendly).
 """
 
 from __future__ import annotations
@@ -132,6 +135,50 @@ def _child_document_candidates(
     return out
 
 
+def _select_children(
+    connection: Connection,
+    *,
+    catalog: SourceRecord,
+    spec: CatalogSpec,
+    max_documents: int | None,
+) -> tuple[list[tuple[Document, str]], list[dict[str, Any]]]:
+    candidates = _child_document_candidates(
+        connection,
+        source_id=catalog.id,
+        formats=spec.formats,
+    )
+    skipped: list[dict[str, Any]] = []
+    selected: list[tuple[Document, str]] = []
+    for document, fetch_url in candidates:
+        if not spec.allowlist(fetch_url, document.title):
+            skipped.append(
+                {
+                    "document_id": str(document.id),
+                    "url": fetch_url,
+                    "reason": "allowlist_miss",
+                }
+            )
+            continue
+        adapter = adapter_for_source(
+            source_url=catalog.url,
+            document_format=document.format,
+        )
+        if adapter is None:
+            skipped.append(
+                {
+                    "document_id": str(document.id),
+                    "url": fetch_url,
+                    "reason": "no_adapter",
+                }
+            )
+            continue
+        selected.append((document, fetch_url))
+
+    if max_documents is not None:
+        selected = selected[: max(0, max_documents)]
+    return selected, skipped
+
+
 def run_catalog_load(
     engine: Engine,
     *,
@@ -146,14 +193,19 @@ def run_catalog_load(
     spec = _CATALOG_SPECS[source]
     loaded: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
+    normalize_skipped: list[dict[str, Any]] = []
 
     with engine.begin() as connection:
         catalog = find_catalog_source(connection, source)
         if catalog.status != "approved":
             msg = f"{source} source {catalog.id} is not approved (status={catalog.status})"
             raise RuntimeError(msg)
+        catalog_id = catalog.id
+        catalog_url = catalog.url
 
-        if fetch:
+    if fetch:
+        with engine.begin() as connection:
+            catalog = find_catalog_source(connection, source)
             minio = create_minio_client(settings)
             with create_http_client(settings) as http_client:
                 result = scrapling_fetch_source(
@@ -168,68 +220,62 @@ def run_catalog_load(
                 msg = f"{source} catalog fetch failed: {result}"
                 raise RuntimeError(msg)
 
-        candidates = _child_document_candidates(
+    with engine.begin() as connection:
+        catalog = find_catalog_source(connection, source)
+        selected, skipped = _select_children(
             connection,
-            source_id=catalog.id,
-            formats=spec.formats,
+            catalog=catalog,
+            spec=spec,
+            max_documents=max_documents,
         )
-        selected: list[tuple[Document, str]] = []
-        for document, fetch_url in candidates:
-            if not spec.allowlist(fetch_url, document.title):
-                skipped.append(
-                    {
-                        "document_id": str(document.id),
-                        "url": fetch_url,
-                        "reason": "allowlist_miss",
-                    }
-                )
-                continue
-            adapter = adapter_for_source(
-                source_url=catalog.url,
-                document_format=document.format,
-            )
-            if adapter is None:
-                skipped.append(
-                    {
-                        "document_id": str(document.id),
-                        "url": fetch_url,
-                        "reason": "no_adapter",
-                    }
-                )
-                continue
-            selected.append((document, fetch_url))
+        # Materialize ids/urls so normalize can use short-lived connections.
+        selected_ids = [
+            (document.id, fetch_url, document.title) for document, fetch_url in selected
+        ]
 
-        if max_documents is not None:
-            selected = selected[: max(0, max_documents)]
-
-        minio = create_minio_client(settings)
-        for index, (document, fetch_url) in enumerate(selected):
-            if index > 0:
-                pace_between_publications(pacing)
+    minio = create_minio_client(settings)
+    for index, (document_id, fetch_url, title) in enumerate(selected_ids):
+        if index > 0:
+            pace_between_publications(pacing)
+        with engine.begin() as connection:
             summary = run_normalize_load_for_document(
                 connection,
-                document.id,
+                document_id,
                 minio_client=minio,
                 bucket=settings.minio_bucket,
                 settings=settings,
                 max_rows=max_rows,
             )
-            loaded.append(
-                {
-                    "document_id": str(document.id),
-                    "url": fetch_url,
-                    "title": document.title,
-                    **summary,
-                }
-            )
+        item = {
+            "document_id": str(document_id),
+            "url": fetch_url,
+            "title": title,
+            **summary,
+        }
+        if summary.get("skipped"):
+            normalize_skipped.append(item)
+        else:
+            loaded.append(item)
+
+    if not selected_ids:
+        logger.warning(
+            "%s catalog-load: no allowlisted children (format=%s). "
+            "Archived siblings may be PDF-only or outside the allowlist; "
+            "loaded=0 is not a completed award load.",
+            source,
+            sorted(spec.formats),
+        )
 
     return {
         "source": source,
-        "catalog_url": spec.url,
+        "catalog_url": catalog_url,
+        "catalog_id": str(catalog_id),
         "documents_loaded": len(loaded),
-        "documents_skipped": len(skipped),
+        "documents_skipped": len(skipped) + len(normalize_skipped),
+        "documents_normalize_skipped": len(normalize_skipped),
         "loaded": loaded,
         "skipped": skipped,
+        "normalize_skipped": normalize_skipped,
     }
 
 
@@ -283,11 +329,21 @@ def run(argv: list[str] | None = None) -> None:
     print(
         f"source={summary['source']}\t"
         f"loaded={summary['documents_loaded']}\t"
-        f"skipped={summary['documents_skipped']}"
+        f"skipped={summary['documents_skipped']}\t"
+        f"normalize_skipped={summary['documents_normalize_skipped']}"
     )
+    if summary["documents_loaded"] == 0:
+        print(
+            "  note: loaded=0 — no allowlisted children normalized "
+            "(check format allowlist / live catalog links)"
+        )
     for item in summary["loaded"]:
         print(
             f"  doc={item['document_id']}\tskipped={item.get('skipped')}\ttitle={item.get('title')}"
+        )
+    for item in summary.get("normalize_skipped") or []:
+        print(
+            f"  skip={item['document_id']}\treason={item.get('reason')}\ttitle={item.get('title')}"
         )
 
 
