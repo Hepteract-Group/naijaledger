@@ -569,6 +569,63 @@ describe("App routes", () => {
     expect(screen.queryByText(/live network has no connections yet/i)).toBeNull();
   });
 
+  it("shows unavailable provenance for sample and live contract seeds", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/v1/graph/subgraph")) {
+          return {
+            ok: true,
+            json: async () => ({
+              id: "live-with-contract",
+              title: "Live finance graph",
+              demo: false,
+              available: true,
+              nodes: [
+                {
+                  id: "c-live",
+                  labels: ["Contract"],
+                  name: "Live signed deal",
+                  kind: "contract",
+                },
+              ],
+              links: [],
+            }),
+          };
+        }
+        return { ok: false, status: 404, json: async () => ({}) };
+      }),
+    );
+
+    render(<App />);
+    clickNav("Graph");
+    expect(await screen.findByRole("heading", { name: "Who connects to whom" })).toBeTruthy();
+    expect(await screen.findByText(/live network of agencies/i)).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText(/search people, orgs, contracts/i), {
+      target: { value: "Live signed" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Live signed deal/i }));
+    expect(await screen.findByText("Signed contract record")).toBeTruthy();
+    expect(screen.getByText("Provenance not available yet")).toBeTruthy();
+    expect(screen.queryByText("Provenance missing")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText("Start from"), { target: { value: "sample" } });
+    expect(
+      await screen.findByText(/showing a labelled sample\. these are not published claims/i),
+    ).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText(/search people, orgs, contracts/i), {
+      target: { value: "Sample contract" },
+    });
+    fireEvent.click(await screen.findByRole("button", { name: /Sample contract/i }));
+    expect(await screen.findByText(/Sample contract · illustrative \(sample\)/)).toBeTruthy();
+    expect(screen.getByText("Provenance not available yet")).toBeTruthy();
+    expect(screen.queryByText("Provenance missing")).toBeNull();
+  });
+
   it("opens the demo map page from nav", async () => {
     stubMatchMedia(false);
     stubObservers();

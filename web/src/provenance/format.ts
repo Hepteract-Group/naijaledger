@@ -32,8 +32,18 @@ export type ProvenanceStripModel =
       documentTitle: string | null;
     };
 
-function primaryDocument(documents: PublicProvenanceDocument[]): PublicProvenanceDocument | null {
-  return documents[0] ?? null;
+/**
+ * Bind strip citation fields to the primary edge's document — never documents[0]
+ * independently (API orders docs by id, edges by created_at).
+ */
+function documentForPrimaryEdge(
+  documents: PublicProvenanceDocument[],
+  documentId: string | null | undefined,
+): PublicProvenanceDocument | null {
+  if (!documentId) {
+    return null;
+  }
+  return documents.find((doc) => doc.id === documentId) ?? null;
 }
 
 /**
@@ -54,8 +64,8 @@ export function toProvenanceStripModel(
     return { kind: "missing" };
   }
 
-  const doc = primaryDocument(provenance.documents);
   const edge = provenance.edges[0] ?? null;
+  const doc = documentForPrimaryEdge(provenance.documents, edge?.document_id);
   const sourceName = doc?.source_name.trim() || "Source document";
   const format = doc?.format.trim() || "unknown";
   const sha = shortSha(doc?.sha256);

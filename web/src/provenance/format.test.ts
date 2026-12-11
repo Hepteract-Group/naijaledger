@@ -57,6 +57,66 @@ describe("provenance format helpers", () => {
     expect(model.documentTitle).toBe("Portal HTML archive");
   });
 
+  it("pairs strip citation fields to edges[0].document_id, not documents[0]", () => {
+    const multiDoc: PublicProvenance = {
+      edge_count: 2,
+      status: "present",
+      // Sorted by id (API) — lowest id first, intentionally not the primary edge's doc.
+      documents: [
+        {
+          id: "doc-aaa",
+          sha256: "1111111111aaaaaaaaaa",
+          format: "pdf",
+          source_id: "src-aaa",
+          source_name: "Wrong portal (documents[0])",
+          title: "Unrelated PDF",
+          archive_available: false,
+        },
+        {
+          id: "doc-zzz",
+          sha256: "zzzzzzzzzz9999999999",
+          format: "html",
+          source_id: "src-zzz",
+          source_name: "Correct OCDS portal",
+          title: "Matching HTML archive",
+          archive_available: true,
+        },
+      ],
+      edges: [
+        {
+          id: "edge-oldest",
+          document_id: "doc-zzz",
+          extraction_id: "ext-zzz",
+          method: "json",
+          derivation: "extracted",
+          confidence: 0.91,
+        },
+        {
+          id: "edge-newer",
+          document_id: "doc-aaa",
+          extraction_id: "ext-aaa",
+          method: "ocr",
+          derivation: "inferred",
+          confidence: 0.4,
+        },
+      ],
+    };
+
+    const model = toProvenanceStripModel(multiDoc);
+    expect(model.kind).toBe("present");
+    if (model.kind !== "present") {
+      return;
+    }
+    expect(model.sourceName).toBe("Correct OCDS portal");
+    expect(model.sourceHref).toBe("/sources/src-zzz");
+    expect(model.formatLabel).toBe("html");
+    expect(model.shaShort).toBe("zzzzzzzzzz");
+    expect(model.documentTitle).toBe("Matching HTML archive");
+    expect(model.derivation).toBe("extracted");
+    expect(model.confidenceLabel).toBe("91%");
+    expect(model.archiveNote).toContain("signed download not ready");
+  });
+
   it("never invents citations when edges are missing", () => {
     expect(toProvenanceStripModel(null).kind).toBe("missing");
     expect(
