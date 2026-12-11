@@ -250,7 +250,10 @@ export function ExplorePage() {
     if (compareRows.length !== 2 || !el || typeof el.scrollIntoView !== "function") {
       return;
     }
-    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
   }, [compareRows.length]);
 
   const rowCount =
@@ -471,16 +474,18 @@ export function ExplorePage() {
                           <>
                             <p className="compare-panel__kicker">{row.party_type}</p>
                             <p className="compare-panel__name">{row.canonical_name}</p>
-                            <p>Aliases: {row.aliases.length ? row.aliases.join(", ") : "—"}</p>
+                            <p className="compare-panel__meta">
+                              Aliases: {row.aliases.length ? row.aliases.join(", ") : "—"}
+                            </p>
                           </>
                         ) : null}
                         {"title" in row ? (
                           <>
                             <p className="compare-panel__kicker">{row.method ?? "tender"}</p>
                             <p className="compare-panel__name">{row.title}</p>
-                            <p>Place: {placeLabel(row)}</p>
-                            <p>Year: {row.fiscal_year ?? "—"}</p>
-                            <p>
+                            <p className="compare-panel__meta">Place: {placeLabel(row)}</p>
+                            <p className="compare-panel__meta">Year: {row.fiscal_year ?? "—"}</p>
+                            <p className="compare-panel__meta">
                               Value:{" "}
                               {formatAmount(row.value_amount, row.currency, row.ocp_retrieved_on)}
                             </p>
@@ -490,7 +495,7 @@ export function ExplorePage() {
                           <>
                             <p className="compare-panel__kicker">{row.severity} · hypothesis</p>
                             <p className="compare-panel__name">{row.rule}</p>
-                            <p>
+                            <p className="compare-panel__meta">
                               Subject: {row.subject_type}/{row.subject_id}
                             </p>
                           </>

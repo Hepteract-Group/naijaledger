@@ -317,7 +317,13 @@ describe("App routes", () => {
   it("compares two contracts above the table (not below the fold)", async () => {
     stubMatchMedia(false);
     stubObservers();
-    Element.prototype.scrollIntoView = vi.fn();
+    const previousScrollIntoView = Element.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(Element.prototype, "scrollIntoView", {
+      configurable: true,
+      writable: true,
+      value: scrollIntoView,
+    });
     const tenders = [
       {
         id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
@@ -377,29 +383,41 @@ describe("App routes", () => {
       }),
     );
 
-    render(<App />);
-    clickNav("Explore");
-    await screen.findByRole("heading", { name: "Follow a trail" });
-    fireEvent.click(screen.getByRole("tab", { name: "Contracts" }));
-    expect(await screen.findByText("Road package A")).toBeTruthy();
+    try {
+      render(<App />);
+      clickNav("Explore");
+      await screen.findByRole("heading", { name: "Follow a trail" });
+      fireEvent.click(screen.getByRole("tab", { name: "Contracts" }));
+      expect(await screen.findByText("Road package A")).toBeTruthy();
 
-    const compare = screen.getByLabelText("Compare selection");
-    expect(within(compare).getByText(/check two rows/i)).toBeTruthy();
+      const compare = screen.getByLabelText("Compare selection");
+      const table = screen.getByRole("table");
+      expect(
+        compare.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(within(compare).getByText(/check two rows/i)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: /compare road package a/i }));
-    expect(within(compare).getByText(/one row selected/i)).toBeTruthy();
+      fireEvent.click(screen.getByRole("checkbox", { name: /compare road package a/i }));
+      expect(within(compare).getByText(/one row selected/i)).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("checkbox", { name: /compare clinic package b/i }));
-    expect(within(compare).getByText("Road package A")).toBeTruthy();
-    expect(within(compare).getByText("Clinic package B")).toBeTruthy();
-    expect(within(compare).getByText(/Place: EK · Ado/i)).toBeTruthy();
-    expect(within(compare).getByText(/Place: OS · Osogbo/i)).toBeTruthy();
-    expect(within(compare).getByText(/Year: 2024/i)).toBeTruthy();
-    expect(within(compare).getByText(/Year: 2025/i)).toBeTruthy();
-    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("checkbox", { name: /compare clinic package b/i }));
+      expect(within(compare).getByText("Road package A")).toBeTruthy();
+      expect(within(compare).getByText("Clinic package B")).toBeTruthy();
+      expect(within(compare).getByText(/Place: EK · Ado/i)).toBeTruthy();
+      expect(within(compare).getByText(/Place: OS · Osogbo/i)).toBeTruthy();
+      expect(within(compare).getByText(/Year: 2024/i)).toBeTruthy();
+      expect(within(compare).getByText(/Year: 2025/i)).toBeTruthy();
+      expect(scrollIntoView).toHaveBeenCalled();
 
-    fireEvent.click(within(compare).getByRole("button", { name: /clear selection/i }));
-    expect(within(compare).getByText(/check two rows/i)).toBeTruthy();
+      fireEvent.click(within(compare).getByRole("button", { name: /clear selection/i }));
+      expect(within(compare).getByText(/check two rows/i)).toBeTruthy();
+    } finally {
+      Object.defineProperty(Element.prototype, "scrollIntoView", {
+        configurable: true,
+        writable: true,
+        value: previousScrollIntoView,
+      });
+    }
   });
 
   it("shows portal Class / Asset / Employees on company detail cards", async () => {
