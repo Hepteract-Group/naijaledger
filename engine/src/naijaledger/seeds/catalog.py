@@ -113,6 +113,7 @@ _STATE_PROCUREMENT_SOURCES: list[SourceCreate] = [
         ingest_role="leaf",
     ),
     SourceCreate(
+        # Spec 0050 / #190 — paginated list cards; ₦0 stored as zero; no contractor on list.
         name="Adamawa State Open Contracting Portal",
         jurisdiction="state",
         region="Adamawa",
@@ -123,6 +124,7 @@ _STATE_PROCUREMENT_SOURCES: list[SourceCreate] = [
         expected_cadence=timedelta(days=7),
         added_by=SEED_ADDED_BY,
         ingest_role="leaf",
+        approved_by="human:issue-190",
     ),
     SourceCreate(
         name="Gombe State Due Process Portal",

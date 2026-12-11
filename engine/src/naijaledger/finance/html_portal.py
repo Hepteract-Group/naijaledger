@@ -134,6 +134,40 @@ _SOKOTO_REQUIRED = ("title", "entity", "contractor", "amount")
 _BENUE_METHOD_VERSION = "benue-data-page-awards-1"
 _BENUE_STATE_CODE = "BE"
 _BENUE_OCID_PREFIX = "ocds-nl-be-"
+
+# Adamawa projects list cards (probed 2026-12-11). Full OCID in href; display badge truncated.
+# List has no contractor — tender+amount only; ₦0 stored as 0 (publisher-recorded).
+_ADAMAWA_METHOD_VERSION = "adamawa-html-projects-1"
+_ADAMAWA_STATE_CODE = "AD"
+_ADAMAWA_CARD = re.compile(
+    r'<div class="card card-hover h-100 border-0">(.*?)</div>\s*</div>\s*</div>\s*</div>',
+    re.IGNORECASE | re.DOTALL,
+)
+_ADAMAWA_HREF = re.compile(
+    r'href=["\'][^"\']*/projects/(ocds-adamawa-[^"\'/]+)["\']',
+    re.IGNORECASE,
+)
+_ADAMAWA_TITLE = re.compile(
+    r'card-title[^>]*>\s*<a[^>]*>(.*?)</a>',
+    re.IGNORECASE | re.DOTALL,
+)
+_ADAMAWA_ENTITY = re.compile(
+    r'ti-building[\s\S]*?<small[^>]*>(.*?)</small>',
+    re.IGNORECASE | re.DOTALL,
+)
+_ADAMAWA_AMOUNT = re.compile(
+    r'fw-bold text-primary[^>]*>(.*?)</span>',
+    re.IGNORECASE | re.DOTALL,
+)
+_ADAMAWA_DATE = re.compile(
+    r'ti-calendar[^>]*>\s*</i>\s*([^<]+)',
+    re.IGNORECASE,
+)
+_ADAMAWA_STATUS = re.compile(
+    r'badge bg-soft-[^>]+>\s*([^<]*?)\s*</span>',
+    re.IGNORECASE | re.DOTALL,
+)
+
 _DATA_PAGE_ATTR = re.compile(
     r"""data-page-data\s*=\s*["'](.*?)["']""",
     re.IGNORECASE | re.DOTALL,
@@ -1091,5 +1125,104 @@ def benue_html_to_ocds_package(
             "converter": "benue_html_to_ocds_package",
             "method_version": _BENUE_METHOD_VERSION,
             "release_count": len(releases),
+        },
+    }
+
+
+_HTML_TAG = re.compile(r"<[^>]+>")
+
+
+def _strip_tags(raw: str) -> str:
+    return re.sub(r"\s+", " ", _HTML_TAG.sub(" ", raw)).strip()
+
+
+def adamawa_card_to_ocds_release(card_html: str) -> dict[str, Any] | None:
+    """Map one Adamawa list card. ₦0 is stored as 0; contractor absent on list."""
+    href = _ADAMAWA_HREF.search(card_html)
+    if href is None:
+        return None
+    ocid = href.group(1).strip()
+    if not _OCID.match(ocid):
+        return None
+    title_m = _ADAMAWA_TITLE.search(card_html)
+    entity_m = _ADAMAWA_ENTITY.search(card_html)
+    amount_m = _ADAMAWA_AMOUNT.search(card_html)
+    date_m = _ADAMAWA_DATE.search(card_html)
+    status_m = _ADAMAWA_STATUS.search(card_html)
+    title = _strip_tags(title_m.group(1)) if title_m else ""
+    entity = unescape(_strip_tags(entity_m.group(1))) if entity_m else ""
+    cost_raw = _strip_tags(amount_m.group(1)) if amount_m else ""
+    amount = parse_naira_amount(cost_raw) if cost_raw else None
+    award_date = parse_portal_date(date_m.group(1).strip()) if date_m else None
+    status_raw = _strip_tags(status_m.group(1)) if status_m else ""
+    fiscal_year = _year_from_text(award_date or "") if award_date else None
+
+    buyer_id = _party_id("buyer", entity or "unknown-agency")
+    parties: list[dict[str, Any]] = []
+    if entity:
+        parties.append({"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]})
+
+    tender: dict[str, Any] = {
+        "id": ocid,
+        "title": title or ocid,
+        "procuringEntity": {"id": buyer_id, "name": entity} if entity else None,
+        "nlStateCode": _ADAMAWA_STATE_CODE,
+        "nlFiscalYear": fiscal_year,
+    }
+    _apply_portal_listing_fields(tender, status_raw=status_raw, publication_raw="")
+    # Recorded zeros stay 0 — do not treat as missing (spec 0050 / #190).
+    if amount is not None:
+        tender["value"] = {"amount": amount, "currency": "NGN"}
+
+    release: dict[str, Any] = {
+        "ocid": ocid,
+        "parties": parties,
+        "tender": {k: v for k, v in tender.items() if v is not None},
+        # List page has no contractor — no invented award/supplier.
+        "awards": [],
+        "meta": {
+            "portal": "adamawa-html-projects",
+            "method_version": _ADAMAWA_METHOD_VERSION,
+            "list_page": True,
+            "contractor_absent_on_list": True,
+        },
+    }
+    if entity:
+        release["buyer"] = {"id": buyer_id, "name": entity}
+    if award_date is not None:
+        release["date"] = f"{award_date}T00:00:00Z"
+    return release
+
+
+def adamawa_html_to_ocds_package(
+    html: bytes,
+    *,
+    max_rows: int | None = None,
+) -> dict[str, Any]:
+    """Convert Adamawa projects list HTML (one or many pages concatenated) → OCDS."""
+    text = html.decode("utf-8", errors="replace")
+    releases: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for match in _ADAMAWA_CARD.finditer(text):
+        release = adamawa_card_to_ocds_release(match.group(0))
+        if release is None:
+            continue
+        ocid = str(release["ocid"])
+        if ocid in seen:
+            continue
+        seen.add(ocid)
+        releases.append(release)
+        if max_rows is not None and len(releases) >= max_rows:
+            break
+    return {
+        "uri": "naijaledger:adamawa-html-projects",
+        "version": "1.1",
+        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": releases,
+        "meta": {
+            "converter": "adamawa_html_to_ocds_package",
+            "method_version": _ADAMAWA_METHOD_VERSION,
+            "release_count": len(releases),
+            "coverage": "projects-list-cards",
         },
     }

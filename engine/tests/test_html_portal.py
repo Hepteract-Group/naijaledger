@@ -2,7 +2,14 @@ from pathlib import Path
 
 from sqlalchemy import text
 
+from naijaledger.finance.adamawa_projects_fetch import (
+    build_combined_projects_html,
+    extract_card_html_chunks,
+    extract_page_ocids,
+    projects_page_url,
+)
 from naijaledger.finance.adapters import (
+    ADAMAWA_URL,
     ANAMBRA_URL,
     BENUE_URL,
     EKITI_URL,
@@ -12,6 +19,7 @@ from naijaledger.finance.adapters import (
     adapter_for_source,
 )
 from naijaledger.finance.html_portal import (
+    adamawa_html_to_ocds_package,
     anambra_html_to_ocds_package,
     benue_html_to_ocds_package,
     ekiti_html_to_ocds_package,
@@ -1041,3 +1049,42 @@ def test_load_benue_html_idempotent(db_connection) -> None:
     )
     assert second["release_count"] == 4
     assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count
+
+
+def test_adamawa_html_to_ocds_package_fixture() -> None:
+    html = (_FIXTURES / "adamawa_projects.html").read_bytes()
+    package = adamawa_html_to_ocds_package(html, max_rows=10)
+    assert package["meta"]["release_count"] == 2
+    assert package["meta"]["method_version"] == "adamawa-html-projects-1"
+    by_ocid = {r["ocid"]: r for r in package["releases"]}
+    assert by_ocid["ocds-adamawa-2025-001"]["tender"]["value"]["amount"] == 0.0
+    assert by_ocid["ocds-adamawa-2025-004"]["tender"]["value"]["amount"] == 700_000_000.0
+    assert by_ocid["ocds-adamawa-2025-001"]["awards"] == []
+    assert by_ocid["ocds-adamawa-2025-001"]["tender"]["nlStateCode"] == "AD"
+    assert "Mubi North" in by_ocid["ocds-adamawa-2025-001"]["buyer"]["name"]
+
+    releases = normalize_ocds_document(package)
+    assert len(releases) == 2
+    zero = next(r for r in releases if r.ocid.endswith("001"))
+    assert zero.tender is not None
+    assert zero.tender.state_code == "AD"
+    assert zero.tender.value_amount == 0
+
+
+def test_adapter_for_adamawa_html() -> None:
+    adapter = adapter_for_source(source_url=ADAMAWA_URL, document_format="html")
+    assert adapter is not None
+    assert adapter.adapter_id == "adamawa-html-projects"
+    assert adapter.identity == "legacy"
+
+
+def test_adamawa_pagination_helpers() -> None:
+    assert projects_page_url(1).endswith("/projects")
+    assert projects_page_url(2).endswith("?page=2")
+    html = (_FIXTURES / "adamawa_projects.html").read_text(encoding="utf-8")
+    ocids = extract_page_ocids(html)
+    assert "ocds-adamawa-2025-001" in ocids
+    cards = extract_card_html_chunks(html)
+    assert len(cards) >= 2
+    combined = build_combined_projects_html(cards)
+    assert b"ocds-adamawa-2025-004" in combined
