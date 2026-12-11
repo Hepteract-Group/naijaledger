@@ -18,6 +18,7 @@ from naijaledger.fetch.capture import (
     persist_fetch_capture,
     record_batch_result,
 )
+from naijaledger.http.client import url_allows_insecure_tls
 from naijaledger.sources.health import validate_probe_url
 from naijaledger.sources.models import SourceRecord
 from naijaledger.sources.service import list_sources
@@ -77,6 +78,9 @@ def playwright_fetch_options(url: str, *, settings: Settings) -> dict[str, Any]:
         options["page_action"] = dismiss_nocopo_license_modal
     if "dueprocess.gm.gov.ng" in host:
         options["wait"] = max(int(options["wait"]), 3000)
+    # Scrapling passes additional_args into Playwright new_context(...).
+    if url_allows_insecure_tls(url, settings):
+        options["additional_args"] = {"ignore_https_errors": True}
     return options
 
 

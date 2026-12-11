@@ -10,7 +10,8 @@ from uuid import UUID
 import httpx
 from sqlalchemy.engine import Connection
 
-from naijaledger.http.client import create_http_client
+from naijaledger.config import Settings, load_settings
+from naijaledger.http.client import create_http_client, url_allows_insecure_tls
 from naijaledger.sources.models import SourceRecord, SourceUpdate
 from naijaledger.sources.service import list_sources, update_source
 from naijaledger.sources.types import HealthStatus
@@ -77,8 +78,16 @@ def fetch_tls_not_after(
     *,
     port: int = 443,
     timeout: float = 10.0,
+    insecure: bool = False,
 ) -> datetime | None:
-    context = ssl.create_default_context()
+    # Unverified context still reads notAfter so allowlisted hosts (NOCOPO) can
+    # report expiry while HTTP fetch proceeds with verify disabled.
+    if insecure:
+        context = ssl.create_default_context()
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+    else:
+        context = ssl.create_default_context()
     try:
         with socket.create_connection((hostname, port), timeout=timeout) as sock:
             with context.wrap_socket(sock, server_hostname=hostname) as tls_sock:
@@ -98,31 +107,48 @@ def probe_source_url(
     url: str,
     *,
     client: httpx.Client,
+    settings: Settings | None = None,
 ) -> HealthProbeResult:
     validate_probe_url(url)
+    config = settings or load_settings()
     parsed = urlparse(url)
+    insecure = url_allows_insecure_tls(url, config)
     tls_not_after: datetime | None = None
     if parsed.scheme == "https" and parsed.hostname:
-        tls_not_after = fetch_tls_not_after(parsed.hostname, port=parsed.port or 443)
-
-    try:
-        response = client.get(url, follow_redirects=True)
-    except httpx.HTTPError as exc:
-        return HealthProbeResult(
-            http_status=None,
-            tls_not_after=tls_not_after,
-            content_fingerprint=None,
-            error=str(exc),
+        tls_not_after = fetch_tls_not_after(
+            parsed.hostname,
+            port=parsed.port or 443,
+            insecure=insecure,
         )
 
-    body = response.content
-    fingerprint = content_fingerprint(body) if body else None
-    return HealthProbeResult(
-        http_status=response.status_code,
-        tls_not_after=tls_not_after,
-        content_fingerprint=fingerprint,
-        error=None,
-    )
+    probe_client = client
+    owned_client = False
+    if insecure:
+        # Shared monitor clients verify TLS; swap for allowlisted hosts.
+        probe_client = create_http_client(config, url=url)
+        owned_client = True
+    try:
+        try:
+            response = probe_client.get(url, follow_redirects=True)
+        except httpx.HTTPError as exc:
+            return HealthProbeResult(
+                http_status=None,
+                tls_not_after=tls_not_after,
+                content_fingerprint=None,
+                error=str(exc),
+            )
+
+        body = response.content
+        fingerprint = content_fingerprint(body) if body else None
+        return HealthProbeResult(
+            http_status=response.status_code,
+            tls_not_after=tls_not_after,
+            content_fingerprint=fingerprint,
+            error=None,
+        )
+    finally:
+        if owned_client:
+            probe_client.close()
 
 
 def derive_health_status(
@@ -131,8 +157,15 @@ def derive_health_status(
     previous_fingerprint: str | None,
     now: datetime,
     tls_warning_days: int,
+    tls_fetch_allowed: bool = False,
 ) -> tuple[HealthStatus, str, bool]:
     if probe["tls_not_after"] is not None and probe["tls_not_after"] <= now:
+        if tls_fetch_allowed:
+            return (
+                "degraded",
+                "TLS certificate expired; fetch allowed (HTTP_INSECURE_TLS_HOSTS)",
+                False,
+            )
         return "tls_expired", "TLS certificate has expired", False
 
     if probe["error"] is not None:
@@ -191,13 +224,16 @@ def check_source_health(
     client: httpx.Client,
     now: datetime,
     tls_warning_days: int,
+    settings: Settings | None = None,
 ) -> HealthCheckOutcome:
-    probe = probe_source_url(source.url, client=client)
+    config = settings or load_settings()
+    probe = probe_source_url(source.url, client=client, settings=config)
     health_status, detail, schema_drift = derive_health_status(
         probe,
         previous_fingerprint=source.schema_fingerprint,
         now=now,
         tls_warning_days=tls_warning_days,
+        tls_fetch_allowed=url_allows_insecure_tls(source.url, config),
     )
 
     fingerprint = probe["content_fingerprint"]

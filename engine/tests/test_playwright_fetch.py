@@ -58,6 +58,17 @@ def test_playwright_fetch_options_for_nocopo_includes_page_action() -> None:
         settings=Settings(),
     )
     assert options["page_action"] is dismiss_nocopo_license_modal
+    assert options["additional_args"] == {"ignore_https_errors": True}
+
+
+def test_playwright_fetch_options_skips_tls_bypass_for_other_hosts() -> None:
+    from naijaledger.config import Settings
+
+    options = playwright_fetch_options(
+        "https://project.dueprocess.gm.gov.ng/projects",
+        settings=Settings(),
+    )
+    assert "additional_args" not in options
 
 
 def test_playwright_fetch_options_for_gombe_waits_longer() -> None:

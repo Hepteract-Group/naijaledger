@@ -49,6 +49,21 @@ def test_derive_health_status_tls_expired() -> None:
     assert drift is False
 
 
+def test_derive_health_status_tls_expired_allowlisted_is_degraded() -> None:
+    now = datetime(2026, 7, 7, tzinfo=UTC)
+    expired = now - timedelta(days=1)
+    status, detail, drift = derive_health_status(
+        _probe(tls_not_after=expired),
+        previous_fingerprint=None,
+        now=now,
+        tls_warning_days=30,
+        tls_fetch_allowed=True,
+    )
+    assert status == "degraded"
+    assert "HTTP_INSECURE_TLS_HOSTS" in detail
+    assert drift is False
+
+
 def test_derive_health_status_down_on_connection_error() -> None:
     now = datetime(2026, 7, 7, tzinfo=UTC)
     status, _, _ = derive_health_status(

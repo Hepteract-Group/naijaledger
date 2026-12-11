@@ -43,6 +43,8 @@ class Settings(BaseSettings):
     playwright_headless: bool = True
     playwright_network_idle: bool = True
     playwright_post_wait_ms: int = 1000
+    # Hosts whose TLS we deliberately do not verify (founder: NOCOPO expired cert).
+    http_insecure_tls_hosts: list[str] = Field(default_factory=lambda: ["nocopo.bpp.gov.ng"])
     catalog_discovery_max_children: int = 50
     catalog_subdir_max: int = 3
     # None = uncapped product default. Optional positive int is a smoke-test cap only.
@@ -73,4 +75,11 @@ class Settings(BaseSettings):
     def parse_partner_tokens(cls, value: object) -> object:
         if isinstance(value, str):
             return [token.strip() for token in value.split(",") if token.strip()]
+        return value
+
+    @field_validator("http_insecure_tls_hosts", mode="before")
+    @classmethod
+    def parse_insecure_tls_hosts(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [host.strip() for host in value.split(",") if host.strip()]
         return value

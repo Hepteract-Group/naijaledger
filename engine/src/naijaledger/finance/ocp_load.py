@@ -269,13 +269,19 @@ def _gate_publication(
     record = load_licence_record(licences_dir, publication.slug)
     if record is None:
         return None, None, "no_licence_record"
-    if not licence_field_is_pddl(record.phrase):
+    if not licence_field_is_pddl(record.phrase) and not record.ingest_override:
         logger.warning(
             "OCP signed licence record is not PDDL slug=%s phrase=%s",
             publication.slug,
             record.phrase,
         )
         return None, None, "licence_not_pddl"
+    if record.ingest_override:
+        logger.info(
+            "OCP founder ingest_override slug=%s signed_by=%s",
+            publication.slug,
+            record.signed_by,
+        )
     expected_page = publication_page_url(publication.publication_id).rstrip("/")
     if record.publication_url.rstrip("/") != expected_page:
         logger.warning(
