@@ -175,6 +175,7 @@ _STATE_PROCUREMENT_SOURCES: list[SourceCreate] = [
         ingest_role="leaf",
     ),
     SourceCreate(
+        # Spec 0049 / #191 — Inertia data-page-data awards (amounts present 2026-12-11).
         name="Benue State Procurement Portal",
         jurisdiction="state",
         region="Benue",
@@ -185,6 +186,35 @@ _STATE_PROCUREMENT_SOURCES: list[SourceCreate] = [
         expected_cadence=timedelta(days=7),
         added_by=SEED_ADDED_BY,
         ingest_role="leaf",
+        approved_by="human:issue-191",
+    ),
+    SourceCreate(
+        # Spec 0047 / #296 — static HTML awards table (Status header cell omitted in body).
+        name="Kogi State e-Procurement — Awarded Contracts",
+        jurisdiction="state",
+        region="Kogi",
+        category="procurement",
+        url="https://eproc.bpp.kg.gov.ng/award_contract_.php",
+        fetch_method="scrapling",
+        format="html",
+        expected_cadence=timedelta(days=7),
+        added_by=SEED_ADDED_BY,
+        ingest_role="leaf",
+        approved_by="human:issue-296",
+    ),
+    SourceCreate(
+        # Spec 0048 / #297 — homepage contract-award publications only (no OCID).
+        name="Sokoto State e-Procurement — Contract Award Publications",
+        jurisdiction="state",
+        region="Sokoto",
+        category="procurement",
+        url="https://eprocure.bppppp.sk.gov.ng/",
+        fetch_method="scrapling",
+        format="html",
+        expected_cadence=timedelta(days=7),
+        added_by=SEED_ADDED_BY,
+        ingest_role="leaf",
+        approved_by="human:issue-297",
     ),
 ]
 
@@ -203,6 +233,21 @@ _OCP_STATE_BULK_SOURCES: list[SourceCreate] = [
         added_by=SEED_ADDED_BY,
         ingest_role="leaf",
         approved_by="human:issue-203",
+    ),
+    SourceCreate(
+        # OCP pub 127 (PDDL). Live AJAX leaf stays separate (#189/#246); this is
+        # the bulk honesty path when the portal shell returns 0 OCIDs (#295).
+        name="OCP Data Registry — Anambra awards",
+        jurisdiction="state",
+        region="Anambra",
+        category="procurement",
+        url="https://data.open-contracting.org/en/publication/127/download?name=full.jsonl.gz",
+        fetch_method="api",
+        format="json",
+        expected_cadence=None,
+        added_by=SEED_ADDED_BY,
+        ingest_role="leaf",
+        approved_by="human:issue-295",
     ),
     SourceCreate(
         name="OCP Data Registry — Cross River awards",

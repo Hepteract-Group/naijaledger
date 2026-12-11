@@ -12,7 +12,7 @@ from naijaledger.finance.portal_load_cli import _PORTAL_URLS, PORTAL_SOURCES
 
 def test_portal_sources_align_with_url_map() -> None:
     assert set(PORTAL_SOURCES) == set(_PORTAL_URLS)
-    assert PORTAL_SOURCES == ("ekiti", "anambra", "osun")
+    assert PORTAL_SOURCES == ("ekiti", "anambra", "osun", "kogi", "sokoto", "benue")
 
 
 def test_startup_registry_includes_every_portal_leaf() -> None:

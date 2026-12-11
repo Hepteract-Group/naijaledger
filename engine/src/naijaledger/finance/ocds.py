@@ -415,6 +415,11 @@ def normalize_ocds_release(release: dict[str, Any]) -> NormalizedRelease:
             "amount_kobo",
             "portal",
             "method_version",
+            "ocid_synthetic",
+            "coverage",
+            "publisher_award_id",
+            "award_status",
+            "project_status",
         ):
             if key in release_meta and key not in tender_meta:
                 tender_meta[key] = release_meta[key]

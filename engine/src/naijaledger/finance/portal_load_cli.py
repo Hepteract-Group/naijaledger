@@ -17,7 +17,14 @@ from naijaledger.db.connection import create_db_engine
 from naijaledger.documents.models import Document
 from naijaledger.documents.service import get_document
 from naijaledger.fetch.scrapling_fetch import scrapling_fetch_source
-from naijaledger.finance.adapters import ANAMBRA_URL, EKITI_URL, OSUN_URL
+from naijaledger.finance.adapters import (
+    ANAMBRA_URL,
+    BENUE_URL,
+    EKITI_URL,
+    KOGI_URL,
+    OSUN_URL,
+    SOKOTO_URL,
+)
 from naijaledger.finance.anambra_awarded_fetch import anambra_awarded_fetch_source
 from naijaledger.finance.normalize_load import run_normalize_load_for_document
 from naijaledger.http.client import create_http_client
@@ -28,13 +35,16 @@ logger = logging.getLogger("naijaledger.finance.portal_load")
 
 # Single source of truth for HTML portal leaves. Adding a key here (plus adapter
 # + URL constant) auto-includes the portal in ``naijaledger-demo-load`` startup.
-PORTAL_SOURCES: tuple[str, ...] = ("ekiti", "anambra", "osun")
-PortalSource = Literal["ekiti", "anambra", "osun"]
+PORTAL_SOURCES: tuple[str, ...] = ("ekiti", "anambra", "osun", "kogi", "sokoto", "benue")
+PortalSource = Literal["ekiti", "anambra", "osun", "kogi", "sokoto", "benue"]
 
 _PORTAL_URLS: dict[PortalSource, str] = {
     "ekiti": EKITI_URL,
     "anambra": ANAMBRA_URL,
     "osun": OSUN_URL,
+    "kogi": KOGI_URL,
+    "sokoto": SOKOTO_URL,
+    "benue": BENUE_URL,
 }
 
 # Keep Literal choices and PORTAL_SOURCES aligned (tests assert this).
