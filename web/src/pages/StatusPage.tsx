@@ -1,8 +1,12 @@
 import { useEffect, useState } from "react";
+import { describeApiLoadError, type ApiLoadErrorCopy } from "../api/failureMessage";
 import { fetchEngineHealth, type EngineHealth } from "../api/health";
+import { ApiErrorBanner } from "../components/ApiErrorBanner";
 
 type LoadState =
-  { kind: "loading" } | { kind: "ok"; health: EngineHealth } | { kind: "error"; message: string };
+  | { kind: "loading" }
+  | { kind: "ok"; health: EngineHealth }
+  | { kind: "error"; copy: ApiLoadErrorCopy };
 
 export function StatusPage() {
   const [state, setState] = useState<LoadState>({ kind: "loading" });
@@ -17,8 +21,7 @@ export function StatusPage() {
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          const message = error instanceof Error ? error.message : "Unknown error";
-          setState({ kind: "error", message });
+          setState({ kind: "error", copy: describeApiLoadError(error) });
         }
       });
     return () => {
@@ -32,11 +35,7 @@ export function StatusPage() {
       <h1 className="page__title">Engine status</h1>
       <p className="page__lede">Live check against the NaijaLedger API health endpoint.</p>
       {state.kind === "loading" && <p>Checking API…</p>}
-      {state.kind === "error" && (
-        <p className="banner-error">
-          Engine unreachable: {state.message}. Run <code>make dev-engine</code>.
-        </p>
-      )}
+      {state.kind === "error" && <ApiErrorBanner copy={state.copy} />}
       {state.kind === "ok" && (
         <dl className="status-grid">
           <div>

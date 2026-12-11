@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { demoFallbackReason } from "../api/failureMessage";
 import { fetchGraphSubgraph, toGraphDocument } from "../api/graph";
 import { CitedSource } from "../components/CitedSource";
 import { DataModeBanner } from "../components/DataModeBanner";
@@ -79,8 +80,7 @@ export function GraphPage() {
         if (cancelled) {
           return;
         }
-        const reason = error instanceof Error ? error.message : "API unavailable";
-        setLoad({ kind: "demo", doc: DEMO_DOC, reason });
+        setLoad({ kind: "demo", doc: DEMO_DOC, reason: demoFallbackReason(error) });
       });
     return () => {
       cancelled = true;
@@ -106,7 +106,7 @@ export function GraphPage() {
         ? "Live network of agencies, companies, and contracts"
         : load.kind === "empty"
           ? "No graph has been built for this view yet — try Explore after ingest"
-          : `Guided sample while the live network is offline (${load.reason})`;
+          : `Guided sample (${load.reason})`;
 
   const patchParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);

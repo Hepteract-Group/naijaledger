@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { demoFallbackReason } from "../api/failureMessage";
 import { fetchStories } from "../api/stories";
 import { DataModeBanner } from "../components/DataModeBanner";
 import { listStories } from "../stories/fixtures";
@@ -45,8 +46,7 @@ export function StoriesIndexPage() {
         if (cancelled) {
           return;
         }
-        const reason = error instanceof Error ? error.message : "API unavailable";
-        setLoad({ kind: "demo", stories: listStories(), reason });
+        setLoad({ kind: "demo", stories: listStories(), reason: demoFallbackReason(error) });
       });
     return () => {
       cancelled = true;

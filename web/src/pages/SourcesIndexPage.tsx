@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { describeApiLoadError, type ApiLoadErrorCopy } from "../api/failureMessage";
 import { fetchFacets, type PublicFacets } from "../api/facets";
 import { fetchSources, type PublicSource } from "../api/sources";
+import { ApiErrorBanner } from "../components/ApiErrorBanner";
 import { FacetBar } from "../components/FacetBar";
 import { geoYearFacetPatch, parseGeoYearFacets } from "../explore/facets";
 
 type LoadState =
   | { kind: "loading" }
   | { kind: "ok"; sources: PublicSource[] }
-  | { kind: "error"; message: string };
+  | { kind: "error"; copy: ApiLoadErrorCopy };
 
 export function SourcesIndexPage() {
   const [params, setParams] = useSearchParams();
@@ -41,8 +43,7 @@ export function SourcesIndexPage() {
       })
       .catch((error: unknown) => {
         if (!cancelled) {
-          const message = error instanceof Error ? error.message : "Unknown error";
-          setState({ kind: "error", message });
+          setState({ kind: "error", copy: describeApiLoadError(error) });
         }
       });
     return () => {
@@ -85,12 +86,7 @@ export function SourcesIndexPage() {
       </div>
 
       {state.kind === "loading" && <p>Loading sources…</p>}
-      {state.kind === "error" && (
-        <p className="banner-error">
-          Could not reach the API ({state.message}). Start the engine with{" "}
-          <code>make dev-engine</code>.
-        </p>
-      )}
+      {state.kind === "error" && <ApiErrorBanner copy={state.copy} />}
       {state.kind === "ok" && state.sources.length === 0 && (
         <p className="placeholder">
           No approved sources match. Widen the state filter or register sources, then refresh.

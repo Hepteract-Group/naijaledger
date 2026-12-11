@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { demoFallbackReason } from "../api/failureMessage";
 import { fetchFacets } from "../api/facets";
 import { fetchMapStates } from "../api/map";
 import { CitedSource } from "../components/CitedSource";
@@ -85,8 +86,7 @@ export function MapPage() {
         if (cancelled) {
           return;
         }
-        const reason = error instanceof Error ? error.message : "API unavailable";
-        setLoad({ kind: "demo", rows: DEMO_ROWS, reason });
+        setLoad({ kind: "demo", rows: DEMO_ROWS, reason: demoFallbackReason(error) });
       });
     return () => {
       cancelled = true;

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { describeApiLoadError, type ApiLoadErrorCopy } from "../api/failureMessage";
 import { fetchFacets, type PublicFacets } from "../api/facets";
 import { fetchFlags, type PublicFlag } from "../api/flags";
 import { fetchParties, type PublicParty } from "../api/parties";
 import { fetchTenders, type PublicTender } from "../api/tenders";
+import { ApiErrorBanner } from "../components/ApiErrorBanner";
 import { CitedSource } from "../components/CitedSource";
 import { DistributionChart } from "../components/DistributionChart";
 import { FacetBar } from "../components/FacetBar";
@@ -20,7 +22,7 @@ import {
 
 type LoadState =
   | { kind: "loading" }
-  | { kind: "error"; message: string }
+  | { kind: "error"; copy: ApiLoadErrorCopy }
   | { kind: "ok"; parties: PublicParty[]; tenders: PublicTender[]; flags: PublicFlag[] };
 
 type Detail =
@@ -122,8 +124,7 @@ export function ExplorePage() {
         }
       } catch (error: unknown) {
         if (!cancelled) {
-          const message = error instanceof Error ? error.message : "Unknown error";
-          setState({ kind: "error", message });
+          setState({ kind: "error", copy: describeApiLoadError(error) });
         }
       }
     };
@@ -340,12 +341,7 @@ export function ExplorePage() {
       </div>
 
       {state.kind === "loading" && <p>Loading {resource}…</p>}
-      {state.kind === "error" && (
-        <p className="banner-error">
-          Could not reach the API ({state.message}). Start the engine with{" "}
-          <code>make dev-engine</code>.
-        </p>
-      )}
+      {state.kind === "error" && <ApiErrorBanner copy={state.copy} />}
 
       {state.kind === "ok" && (
         <div className="explore-grid" id="explore-tabpanel" role="tabpanel">
