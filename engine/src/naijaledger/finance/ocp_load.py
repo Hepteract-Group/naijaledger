@@ -89,12 +89,19 @@ def find_source_for_publication(
     connection: Connection,
     publication: OcpPublication,
 ) -> SourceRecord | None:
-    download = publication_download_url(publication.publication_id)
-    page = publication_page_url(publication.publication_id)
-    for source in list_sources(connection):
-        if source.url.rstrip("/") in {download.rstrip("/"), page.rstrip("/")}:
-            return source
-    return None
+    download = publication_download_url(publication.publication_id).rstrip("/")
+    page = publication_page_url(publication.publication_id).rstrip("/")
+    matches = [
+        source for source in list_sources(connection) if source.url.rstrip("/") in {download, page}
+    ]
+    if not matches:
+        return None
+    # Prefer approved download-URL rows when both page and download seeds exist.
+    approved = [source for source in matches if source.status == "approved"]
+    if approved:
+        download_hits = [source for source in approved if source.url.rstrip("/") == download]
+        return download_hits[0] if download_hits else approved[0]
+    return matches[0]
 
 
 def _get(
