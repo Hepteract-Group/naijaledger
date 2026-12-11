@@ -12,6 +12,7 @@ from naijaledger.finance.award_registers import (
 )
 from naijaledger.finance.html_portal import (
     anambra_html_to_ocds_package,
+    benue_html_to_ocds_package,
     ekiti_html_to_ocds_package,
     kogi_html_to_ocds_package,
     osun_html_to_ocds_package,
@@ -29,6 +30,7 @@ ANAMBRA_URL = "https://eprocure.bpp.an.gov.ng/awarded_contracts.php"
 OSUN_URL = "https://egp.osunstate.gov.ng/awarded_contracts.php"
 KOGI_URL = "https://eproc.bpp.kg.gov.ng/award_contract_.php"
 SOKOTO_URL = "https://eprocure.bppppp.sk.gov.ng/"
+BENUE_URL = "https://procurement.benuestate.gov.ng/all-awards/"
 LAGOS_URL = "https://www.lagosppa.gov.ng/registered-awards/"
 JIGAWA_URL = "https://dueprocess.jigawastate.gov.ng/contracts"
 BUDGET_OFFICE_URL = (
@@ -82,6 +84,10 @@ def _sokoto_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str,
     return sokoto_html_to_ocds_package(data, max_rows=max_rows)
 
 
+def _benue_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str, Any]:
+    return benue_html_to_ocds_package(data, max_rows=max_rows)
+
+
 def _lagos_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str, Any]:
     return lagos_pdf_to_ocds_package(data, max_rows=max_rows)
 
@@ -130,6 +136,14 @@ ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
         load_kind="ocds",
         identity="legacy",
         to_package=_sokoto_to_package,
+    ),
+    BENUE_URL.rstrip("/"): AdapterSpec(
+        adapter_id="benue-data-page-awards",
+        method_version="benue-data-page-awards-1",
+        formats=frozenset({"html"}),
+        load_kind="ocds",
+        identity="legacy",
+        to_package=_benue_to_package,
     ),
     LAGOS_URL.rstrip("/"): AdapterSpec(
         adapter_id="lagos-award-register",

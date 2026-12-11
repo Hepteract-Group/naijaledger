@@ -4,6 +4,7 @@ from sqlalchemy import text
 
 from naijaledger.finance.adapters import (
     ANAMBRA_URL,
+    BENUE_URL,
     EKITI_URL,
     KOGI_URL,
     OSUN_URL,
@@ -12,6 +13,7 @@ from naijaledger.finance.adapters import (
 )
 from naijaledger.finance.html_portal import (
     anambra_html_to_ocds_package,
+    benue_html_to_ocds_package,
     ekiti_html_to_ocds_package,
     kogi_html_to_ocds_package,
     osun_html_to_ocds_package,
@@ -850,4 +852,102 @@ def test_load_sokoto_html_idempotent(db_connection) -> None:
         data_override=html,
     )
     assert second["release_count"] == 2
+    assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count
+
+
+def test_benue_html_to_ocds_package_fixture() -> None:
+    html = (_FIXTURES / "benue_all_awards.html").read_bytes()
+    package = benue_html_to_ocds_package(html, max_rows=10)
+    assert package["meta"]["release_count"] == 3
+    assert package["meta"]["method_version"] == "benue-data-page-awards-1"
+    ocids = {r["ocid"] for r in package["releases"]}
+    assert "ocds-nl-be-6313" in ocids
+    assert "ocds-nl-be-999001" in ocids
+
+    transformers = next(r for r in package["releases"] if r["ocid"] == "ocds-nl-be-6313")
+    assert transformers["tender"]["value"]["amount"] == 1_196_898_671.97
+    assert transformers["tender"]["nlStateCode"] == "BE"
+    assert transformers["tender"]["nlFiscalYear"] == 2026
+    assert "JATIMA" in transformers["awards"][0]["suppliers"][0]["name"]
+
+    null_amt = next(r for r in package["releases"] if r["ocid"] == "ocds-nl-be-999001")
+    assert "value" not in null_amt["tender"]
+    assert "value" not in null_amt["awards"][0]
+
+    releases = normalize_ocds_document(package)
+    assert len(releases) == 3
+    first = next(r for r in releases if r.ocid == "ocds-nl-be-6313")
+    assert first.tender is not None
+    assert first.tender.state_code == "BE"
+
+
+def test_adapter_for_benue_html() -> None:
+    adapter = adapter_for_source(source_url=BENUE_URL, document_format="html")
+    assert adapter is not None
+    assert adapter.adapter_id == "benue-data-page-awards"
+    assert adapter.identity == "legacy"
+
+
+def test_load_benue_html_idempotent(db_connection) -> None:
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Benue fixture source",
+            jurisdiction="state",
+            region="Benue",
+            category="procurement",
+            url=BENUE_URL,
+            fetch_method="scrapling",
+            format="html",
+            added_by=SEED_ADDED_BY,
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true, 'benue-html-hash', 'sha256/benue-html-hash'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key, title
+            ) VALUES (
+                :source_id, :fetch_id, 'benue-html-hash', 'html',
+                'sha256/benue-html-hash', 'Benue fixture'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+    html = (_FIXTURES / "benue_all_awards.html").read_bytes()
+    first = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        max_rows=10,
+        data_override=html,
+    )
+    assert first["release_count"] == 3
+    tender_count = db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one()
+    assert tender_count == 3
+    second = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        max_rows=10,
+        data_override=html,
+    )
+    assert second["release_count"] == 3
     assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count

@@ -1,4 +1,4 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun portal-load-kogi portal-load-sokoto amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun catalog-load-lagos catalog-load-jigawa catalog-load-budget ocp-load govspend-load graph-rebuild demo-load-guard demo-load demo-load-list bootstrap-demo bootstrap local-up
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun portal-load-kogi portal-load-sokoto portal-load-benue amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun catalog-load-lagos catalog-load-jigawa catalog-load-budget ocp-load govspend-load graph-rebuild demo-load-guard demo-load demo-load-list bootstrap-demo bootstrap local-up
 
 # Default when neither the caller nor .env provides DATABASE_URL.
 DATABASE_URL_DEFAULT := postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
@@ -121,6 +121,9 @@ portal-load-kogi: seed-sources archive-init
 
 portal-load-sokoto: seed-sources archive-init
 	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-portal-load --source sokoto $(if $(MAX_ROWS),--max-rows $(MAX_ROWS),)
+
+portal-load-benue: seed-sources archive-init
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-portal-load --source benue $(if $(MAX_ROWS),--max-rows $(MAX_ROWS),)
 
 # Deterministic portal HTML ↔ DB amount integrity (kobo vs naira). Uses latest archive unless HTML_PATH=.
 # Works for any HTML portal leaf (Ekiti / Anambra / Osun) — not source-specific display logic.

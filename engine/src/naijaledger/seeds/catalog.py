@@ -175,6 +175,7 @@ _STATE_PROCUREMENT_SOURCES: list[SourceCreate] = [
         ingest_role="leaf",
     ),
     SourceCreate(
+        # Spec 0049 / #191 — Inertia data-page-data awards (amounts present 2026-12-11).
         name="Benue State Procurement Portal",
         jurisdiction="state",
         region="Benue",
@@ -185,6 +186,7 @@ _STATE_PROCUREMENT_SOURCES: list[SourceCreate] = [
         expected_cadence=timedelta(days=7),
         added_by=SEED_ADDED_BY,
         ingest_role="leaf",
+        approved_by="human:issue-191",
     ),
     SourceCreate(
         # Spec 0047 / #296 — static HTML awards table (Status header cell omitted in body).

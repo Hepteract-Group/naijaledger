@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from datetime import UTC, datetime
+from html import unescape
 from html.parser import HTMLParser
 from typing import Any
 
@@ -114,6 +116,16 @@ _SOKOTO_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "duration": ("contract duration", "duration"),
 }
 _SOKOTO_REQUIRED = ("title", "entity", "contractor", "amount")
+
+# Benue all-awards Inertia page (probed 2026-12-11). Awards live in
+# data-page-data JSON (amounts present — Oct bake-off HTML table note is stale).
+_BENUE_METHOD_VERSION = "benue-data-page-awards-1"
+_BENUE_STATE_CODE = "BE"
+_BENUE_OCID_PREFIX = "ocds-nl-be-"
+_DATA_PAGE_ATTR = re.compile(
+    r"""data-page-data\s*=\s*["'](.*?)["']""",
+    re.IGNORECASE | re.DOTALL,
+)
 
 
 class _TableExtractor(HTMLParser):
@@ -914,5 +926,126 @@ def sokoto_html_to_ocds_package(
             "method_version": _SOKOTO_METHOD_VERSION,
             "release_count": len(releases),
             "coverage": "homepage-award-table-only",
+        },
+    }
+
+
+def extract_benue_awards(html: bytes) -> list[dict[str, Any]]:
+    """Parse ``data-page-data`` awards array from Benue all-awards HTML."""
+    text = html.decode("utf-8", errors="replace")
+    match = _DATA_PAGE_ATTR.search(text)
+    if match is None:
+        return []
+    raw = unescape(match.group(1))
+    try:
+        payload: Any = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+
+    def _find(node: Any) -> list[dict[str, Any]] | None:
+        if isinstance(node, dict):
+            awards = node.get("awards")
+            if isinstance(awards, list):
+                return [row for row in awards if isinstance(row, dict)]
+            for value in node.values():
+                found = _find(value)
+                if found is not None:
+                    return found
+        elif isinstance(node, list):
+            for item in node:
+                found = _find(item)
+                if found is not None:
+                    return found
+        return None
+
+    found = _find(payload)
+    return found or []
+
+
+def benue_award_to_ocds_release(row: dict[str, Any]) -> dict[str, Any] | None:
+    """Map one Benue data-page-data award. Publisher id → synthetic OCID."""
+    raw_id = row.get("id")
+    title = str(row.get("title") or "").strip()
+    entity = str(row.get("ministry") or "").strip()
+    contractor = str(row.get("contractor") or "").strip()
+    if raw_id is None or not title or not entity or not contractor:
+        return None
+    ocid = f"{_BENUE_OCID_PREFIX}{raw_id}"
+    amount = parse_naira_amount(str(row.get("amount") or ""))
+    year_raw = str(row.get("year") or "").strip()
+    fiscal_year = parse_fiscal_year(year_raw) or _year_from_text(year_raw)
+    status_raw = str(row.get("award_status") or row.get("project_status") or "").strip()
+    location_raw = str(row.get("project_location") or "").strip()
+    lga = normalize_lga(location_raw) if location_raw else None
+
+    buyer_id = _party_id("buyer", entity)
+    supplier_id = _party_id("supplier", contractor)
+    parties: list[dict[str, Any]] = [
+        {"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]},
+        {"id": supplier_id, "name": contractor, "roles": ["supplier"]},
+    ]
+
+    tender: dict[str, Any] = {
+        "id": ocid,
+        "title": title,
+        "procuringEntity": {"id": buyer_id, "name": entity},
+        "nlStateCode": _BENUE_STATE_CODE,
+        "nlFiscalYear": fiscal_year,
+        "nlLga": lga,
+    }
+    _apply_portal_listing_fields(tender, status_raw=status_raw, publication_raw="")
+    if amount is not None:
+        tender["value"] = {"amount": amount, "currency": "NGN"}
+
+    award: dict[str, Any] = {
+        "id": f"{ocid}:award:0",
+        "suppliers": [{"id": supplier_id, "name": contractor}],
+    }
+    if amount is not None:
+        award["value"] = {"amount": amount, "currency": "NGN"}
+
+    return {
+        "ocid": ocid,
+        "parties": parties,
+        "buyer": {"id": buyer_id, "name": entity},
+        "tender": {k: v for k, v in tender.items() if v is not None},
+        "awards": [award],
+        "meta": {
+            "portal": "benue-data-page-awards",
+            "method_version": _BENUE_METHOD_VERSION,
+            "publisher_award_id": raw_id,
+            "ocid_synthetic": True,
+        },
+    }
+
+
+def benue_html_to_ocds_package(
+    html: bytes,
+    *,
+    max_rows: int | None = None,
+) -> dict[str, Any]:
+    """Convert Benue all-awards ``data-page-data`` HTML into an OCDS package."""
+    releases: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in extract_benue_awards(html):
+        release = benue_award_to_ocds_release(row)
+        if release is None:
+            continue
+        ocid = str(release["ocid"])
+        if ocid in seen:
+            continue
+        seen.add(ocid)
+        releases.append(release)
+        if max_rows is not None and len(releases) >= max_rows:
+            break
+    return {
+        "uri": "naijaledger:benue-data-page-awards",
+        "version": "1.1",
+        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": releases,
+        "meta": {
+            "converter": "benue_html_to_ocds_package",
+            "method_version": _BENUE_METHOD_VERSION,
+            "release_count": len(releases),
         },
     }
