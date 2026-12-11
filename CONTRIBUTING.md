@@ -76,13 +76,14 @@ git clone https://github.com/Hepteract-Group/naijaledger.git
 cd naijaledger
 cp .env.example .env          # local overrides; never commit .env
 make install                  # uv sync in /engine, pnpm install at the root
-make docker-up                # Postgres, MinIO and Memgraph from docker-compose.yml
-make bootstrap                # migrate + seed catalogue + MinIO archive bucket
-# Optional demo data for Explore/Map/Graph (bounded Ekiti sample ≠ national coverage):
-make demo-load                # or: DEMO_LOAD=1 make bootstrap
+make local-up                 # docker-up + bootstrap (includes multi-state demo-load)
+# Or: make docker-up && make bootstrap
+# Empty-stack escape hatch: SKIP_DEMO_LOAD=1 make bootstrap
 ```
 
-Then run the two apps in separate terminals (`dev-web` does not fetch demo data):
+`bootstrap` / `local-up` load capped **Ekiti + Anambra + Osun** portal rows into the local DB (idempotent; ≠ national coverage), then rebuild the graph. Re-run with `make demo-load` anytime.
+
+Then run the two apps in separate terminals:
 
 ```bash
 make dev-engine               # API: http://localhost:8000/health
