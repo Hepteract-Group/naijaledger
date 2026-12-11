@@ -87,6 +87,8 @@ export function formatNairaSymbolFromKobo(
       style: "symbol",
       maximumFractionDigits: options?.maximumFractionDigits ?? 0,
       empty: options?.empty ?? "—",
-    }) ?? (options?.empty ?? "—")
+    }) ??
+    options?.empty ??
+    "—"
   );
 }
