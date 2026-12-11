@@ -425,6 +425,13 @@ def test_tender_geo_year_filters_and_facets(
     assert "EK" in {row["code"] for row in body["states"]}
     assert 2026 in body["years"]
     assert "ADO-EKITI" in body["lgas"]
+    state_names = [row["name"] for row in body["states"]]
+    assert state_names == sorted(state_names, key=str.casefold)
+    assert state_names.index("Bayelsa") < state_names.index("Borno")
+    # Used tender states (Ekiti, Lagos) must not jump ahead of Abia.
+    assert state_names[0] == "Abia"
+    assert state_names.index("Abia") < state_names.index("Ekiti")
+    assert body["lgas"] == sorted(body["lgas"], key=str.casefold)
 
     ekiti_facets = api_client.get("/v1/facets", params={"state": "EK"})
     assert ekiti_facets.status_code == 200

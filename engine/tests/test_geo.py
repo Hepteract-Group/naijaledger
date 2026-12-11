@@ -3,6 +3,7 @@
 from naijaledger.finance.centroids import STATE_CENTROIDS
 from naijaledger.finance.geo import (
     STATE_CODE_TO_NAME,
+    list_known_states_by_display_name,
     normalize_lga,
     normalize_state_code,
     parse_fiscal_year,
@@ -34,3 +35,15 @@ def test_parse_fiscal_year() -> None:
     assert parse_fiscal_year("2026") == 2026
     assert parse_fiscal_year("26") is None
     assert parse_fiscal_year("") is None
+
+
+def test_known_states_sorted_by_display_name() -> None:
+    ordered = list_known_states_by_display_name()
+    names = [name for _code, name in ordered]
+    assert names == sorted(names, key=str.casefold)
+    assert names.index("Bayelsa") < names.index("Borno")
+    assert names[0] == "Abia"
+    assert "Ekiti" in names
+    # Code order would place Bayelsa (BY) after Borno (BO); name order must not.
+    codes_by_name = [code for code, _name in ordered]
+    assert codes_by_name.index("BY") < codes_by_name.index("BO")
