@@ -7,6 +7,7 @@ from uuid import UUID
 from sqlalchemy import String, bindparam, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.engine import Connection
+from sqlalchemy.exc import IntegrityError
 
 from naijaledger.extractions.models import ProvenanceEdgeCreate
 from naijaledger.extractions.service import create_provenance_edge, find_provenance_edge
@@ -151,28 +152,69 @@ def _upsert_party(connection: Connection, party: NormalizedParty) -> UUID:
         )
         return existing.id  # type: ignore[no-any-return]
 
-    row = connection.execute(
-        text(
-            """
-            INSERT INTO parties (
-                party_type, canonical_name, aliases, identifiers, address, meta
-            ) VALUES (
-                :party_type, :canonical_name, :aliases,
-                CAST(:identifiers AS jsonb), CAST(:address AS jsonb), CAST(:meta AS jsonb)
-            )
-            RETURNING id
-            """
-        ).bindparams(bindparam("aliases", type_=ARRAY(String()))),
-        {
-            "party_type": party.party_type,
-            "canonical_name": party.canonical_name,
-            "aliases": party.aliases,
-            "identifiers": json.dumps(party.identifiers),
-            "address": json.dumps(party.address) if party.address is not None else None,
-            "meta": json.dumps(party.meta) if party.meta is not None else None,
-        },
-    ).one()
-    return row.id  # type: ignore[no-any-return]
+    insert_params = {
+        "party_type": party.party_type,
+        "canonical_name": party.canonical_name,
+        "aliases": party.aliases,
+        "identifiers": json.dumps(party.identifiers),
+        "address": json.dumps(party.address) if party.address is not None else None,
+        "meta": json.dumps(party.meta) if party.meta is not None else None,
+    }
+    try:
+        with connection.begin_nested():
+            row = connection.execute(
+                text(
+                    """
+                    INSERT INTO parties (
+                        party_type, canonical_name, aliases, identifiers, address, meta
+                    ) VALUES (
+                        :party_type, :canonical_name, :aliases,
+                        CAST(:identifiers AS jsonb), CAST(:address AS jsonb), CAST(:meta AS jsonb)
+                    )
+                    RETURNING id
+                    """
+                ).bindparams(bindparam("aliases", type_=ARRAY(String()))),
+                insert_params,
+            ).one()
+            return row.id  # type: ignore[no-any-return]
+    except IntegrityError:
+        raced = connection.execute(
+            text(
+                """
+                SELECT id, aliases, identifiers, meta
+                FROM parties
+                WHERE party_type = :party_type
+                  AND lower(canonical_name) = lower(:canonical_name)
+                """
+            ),
+            {"party_type": party.party_type, "canonical_name": party.canonical_name},
+        ).first()
+        if raced is None:
+            raise
+        aliases = list(dict.fromkeys([*(raced.aliases or []), *party.aliases]))
+        identifiers = _merge_identifiers(raced.identifiers, party.identifiers)
+        merged_meta = _shallow_merge_meta(_as_meta_dict(raced.meta), party.meta)
+        connection.execute(
+            text(
+                """
+                UPDATE parties
+                SET aliases = :aliases,
+                    identifiers = CAST(:identifiers AS jsonb),
+                    address = COALESCE(CAST(:address AS jsonb), address),
+                    meta = COALESCE(CAST(:meta AS jsonb), meta),
+                    updated_at = now()
+                WHERE id = :id
+                """
+            ).bindparams(bindparam("aliases", type_=ARRAY(String()))),
+            {
+                "id": raced.id,
+                "aliases": aliases,
+                "identifiers": json.dumps(identifiers),
+                "address": json.dumps(party.address) if party.address is not None else None,
+                "meta": json.dumps(merged_meta) if merged_meta is not None else None,
+            },
+        )
+        return raced.id  # type: ignore[no-any-return]
 
 
 def _upsert_tender(

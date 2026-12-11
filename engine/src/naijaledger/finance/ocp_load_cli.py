@@ -34,6 +34,11 @@ def build_parser() -> argparse.ArgumentParser:
             "Omit for full uncapped load (default). Pacing via LOADER_* settings."
         ),
     )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Re-download publications even when already archived (upsert again).",
+    )
     return parser
 
 
@@ -50,6 +55,7 @@ def run(argv: list[str] | None = None) -> None:
         bucket=settings.minio_bucket,
         licences_dir=licences_dir,
         max_releases=args.max_releases,
+        refresh=args.refresh,
     )
     print(
         "state\tpublication_id\tretrieved_on\treleases\t"

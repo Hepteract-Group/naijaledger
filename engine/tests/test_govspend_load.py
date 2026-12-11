@@ -64,6 +64,27 @@ def test_normalize_govspend_next_url_rejects_foreign_hosts() -> None:
         )
         is None
     )
+    assert (
+        normalize_govspend_next_url(
+            "https://user:pass@app.govspend.ng/api/payments/?page=2",
+            current_url=current,
+        )
+        is None
+    )
+    assert (
+        normalize_govspend_next_url(
+            "https://app.govspend.ng/api/payments/%252e%252e/secret",
+            current_url=current,
+        )
+        is None
+    )
+    assert (
+        normalize_govspend_next_url(
+            "https://app.govspend.ng/api/payments/%5csecret",
+            current_url=current,
+        )
+        is None
+    )
 
 
 def test_amount_to_kobo_from_govspend_float() -> None:

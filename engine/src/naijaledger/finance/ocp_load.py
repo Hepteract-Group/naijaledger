@@ -6,9 +6,11 @@ import gzip
 import io
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -24,6 +26,7 @@ from naijaledger.extractions.service import create_extraction
 from naijaledger.fetch.capture import now_utc, persist_fetch_capture
 from naijaledger.finance.loader_pacing import (
     LoaderPacing,
+    RateGate,
     pace_between_publications,
     pacing_from_settings,
     retry_after_seconds,
@@ -516,7 +519,39 @@ def load_publication_body(
         },
     )
 
+    # Only mark complete when the full gzip was consumed without caps or failures.
+    if max_releases is None and failed_releases == 0 and summary.skip_reason is None:
+        connection.execute(
+            text(
+                """
+                UPDATE documents
+                SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object(
+                    'ocp_load_complete', true
+                )
+                WHERE id = :document_id
+                """
+            ),
+            {"document_id": document_id},
+        )
+
     return summary
+
+
+def publication_already_loaded(connection: Connection, publication_id: str) -> bool:
+    """True when a prior *complete* OCP load exists for this publication."""
+    row = connection.execute(
+        text(
+            """
+            SELECT 1
+            FROM documents
+            WHERE meta->>'ocp_publication_id' = :publication_id
+              AND meta->>'ocp_load_complete' = 'true'
+            LIMIT 1
+            """
+        ),
+        {"publication_id": publication_id},
+    ).first()
+    return row is not None
 
 
 def load_one_publication(
@@ -529,12 +564,21 @@ def load_one_publication(
     hooks: LoadHooks,
     client: httpx.Client | None,
     max_releases: int | None = None,
+    refresh: bool = False,
 ) -> PublicationSummary:
     summary = PublicationSummary(
         state=publication.state_name,
         publication_id=publication.publication_id,
         retrieved_on="",
     )
+    if not refresh and publication_already_loaded(connection, publication.publication_id):
+        summary.skip_reason = "already_loaded"
+        logger.info(
+            "OCP skip already_loaded publication_id=%s state=%s",
+            publication.publication_id,
+            publication.state_name,
+        )
+        return summary
     licence_record, retrieved, reason = _gate_publication(
         publication,
         licences_dir=licences_dir,
@@ -614,37 +658,87 @@ def _run_publications(
     hooks: LoadHooks,
     max_releases: int | None,
     publications: tuple[OcpPublication, ...],
+    refresh: bool = False,
 ) -> list[PublicationSummary]:
     summaries: list[PublicationSummary] = []
     client: httpx.Client | None = None
     if hooks.http_get is None:
         client = httpx.Client(headers={"User-Agent": USER_AGENT})
     pacing = _hooks_pacing(hooks)
-    if pacing.concurrency > 1:
-        logger.info(
-            "OCP loader concurrency=%s requested; using serial publication loads "
-            "(safer against registry rate limits; raise only with care)",
-            pacing.concurrency,
-        )
+    use_parallel = pacing.concurrency > 1 and hooks.http_get is None
+
+    def _load_pub(publication: OcpPublication) -> PublicationSummary:
+        with open_connection() as connection:
+            return load_one_publication(
+                connection,
+                publication,
+                minio_client=minio_client,
+                bucket=bucket,
+                licences_dir=licences_dir,
+                hooks=hooks,
+                client=client,
+                max_releases=max_releases,
+                refresh=refresh,
+            )
 
     try:
-        for index, publication in enumerate(publications):
-            if index > 0:
-                pace_between_publications(pacing, sleep=hooks.sleep)
-            with open_connection() as connection:
-                loaded = load_one_publication(
-                    connection,
-                    publication,
-                    minio_client=minio_client,
-                    bucket=bucket,
-                    licences_dir=licences_dir,
-                    hooks=hooks,
-                    client=client,
-                    max_releases=max_releases,
-                )
+        if not use_parallel:
+            for index, publication in enumerate(publications):
+                if index > 0:
+                    pace_between_publications(pacing, sleep=hooks.sleep)
+                loaded = _load_pub(publication)
                 summaries.append(loaded)
+                if loaded.auth_stop:
+                    break
+            return summaries
+
+        gate = RateGate(
+            pacing.publication_delay_s,
+            sleep=hooks.sleep,
+            jitter_ratio=pacing.jitter_ratio,
+        )
+        stop_auth = threading.Event()
+        logger.info(
+            "OCP parallel publications concurrency=%s publication_delay=%.2fs refresh=%s",
+            pacing.concurrency,
+            pacing.publication_delay_s,
+            refresh,
+        )
+
+        def _one(publication: OcpPublication) -> PublicationSummary:
+            gate.wait()
+            if stop_auth.is_set():
+                return PublicationSummary(
+                    state=publication.state_name,
+                    publication_id=publication.publication_id,
+                    retrieved_on="",
+                    skip_reason="stopped_auth",
+                )
+            loaded = _load_pub(publication)
             if loaded.auth_stop:
-                break
+                stop_auth.set()
+            return loaded
+
+        with ThreadPoolExecutor(max_workers=pacing.concurrency) as pool:
+            future_map = {pool.submit(_one, pub): pub for pub in publications}
+            by_id: dict[str, PublicationSummary] = {}
+            for future in as_completed(future_map):
+                if future.cancelled():
+                    continue
+                pub = future_map[future]
+                loaded = future.result()
+                by_id[pub.publication_id] = loaded
+                if loaded.auth_stop or stop_auth.is_set():
+                    for pending in future_map:
+                        pending.cancel()
+            # Preserve registry order in the summary table; stop after auth_stop.
+            for publication in publications:
+                ordered = by_id.get(publication.publication_id)
+                if ordered is None:
+                    break
+                summaries.append(ordered)
+                if ordered.auth_stop:
+                    break
     finally:
         if client is not None:
             client.close()
@@ -674,9 +768,15 @@ def load_all_publications(
     hooks: LoadHooks | None = None,
     max_releases: int | None = None,
     publications: tuple[OcpPublication, ...] | None = None,
+    refresh: bool = False,
 ) -> list[PublicationSummary]:
     """Load publications sharing one connection (unit tests)."""
     hooks = hooks or LoadHooks()
+    # Shared connection is not thread-safe — force serial regardless of defaults.
+    if hooks.pacing is None:
+        hooks.pacing = LoaderPacing(concurrency=1)
+    else:
+        hooks.pacing = replace(hooks.pacing, concurrency=1)
     return _run_publications(
         open_connection=lambda: _SharedConnection(connection),
         minio_client=minio_client,
@@ -685,6 +785,7 @@ def load_all_publications(
         hooks=hooks,
         max_releases=max_releases,
         publications=publications or PUBLICATIONS,
+        refresh=refresh,
     )
 
 
@@ -697,9 +798,16 @@ def run_load_job(
     hooks: LoadHooks | None = None,
     max_releases: int | None = None,
     publications: tuple[OcpPublication, ...] | None = None,
+    refresh: bool = False,
 ) -> list[PublicationSummary]:
-    """One transaction per publication so a late failure does not roll back earlier states."""
+    """One transaction per publication so a late failure does not roll back earlier states.
+
+    Default skips publications already archived (``already_loaded``). Pass
+    ``refresh=True`` to re-download and upsert again.
+    """
     hooks = hooks or LoadHooks()
+    if hooks.pacing is None:
+        hooks.pacing = pacing_from_settings(load_settings())
     return _run_publications(
         open_connection=engine.begin,
         minio_client=minio_client,
@@ -708,6 +816,7 @@ def run_load_job(
         hooks=hooks,
         max_releases=max_releases,
         publications=publications or PUBLICATIONS,
+        refresh=refresh,
     )
 
 

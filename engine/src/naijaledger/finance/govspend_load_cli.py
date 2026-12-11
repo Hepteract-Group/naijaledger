@@ -19,7 +19,7 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             "Load BudgIT GovSpend payments via public GET /api/payments/ "
             "(download page offered; bulk POST currently 500). Accredited 2026-12-11. "
-            "Default is full uncapped pagination; pacing via LOADER_* settings."
+            "Default: uncapped + resume after last archived page; LOADER_* pacing/concurrency."
         ),
     )
     parser.add_argument(
@@ -28,10 +28,20 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="Optional smoke-test page cap (~100 rows each). Omit for full load.",
     )
+    parser.add_argument(
+        "--refresh",
+        action="store_true",
+        help="Re-walk from page 1 (upserts still dedupe on source_ref).",
+    )
+    parser.add_argument(
+        "--no-resume",
+        action="store_true",
+        help="Ignore checkpoint; start at page 1 without refresh semantics.",
+    )
     return parser
 
 
-def run(argv: list[str] | None = None) -> None:
+def run(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO)
     args = build_parser().parse_args(argv)
     settings = load_settings()
@@ -44,15 +54,20 @@ def run(argv: list[str] | None = None) -> None:
         bucket=settings.minio_bucket,
         max_pages=args.max_pages,
         pacing=pacing,
+        resume=not args.no_resume and not args.refresh,
+        refresh=args.refresh,
     )
     line = (
-        f"pages={summary.pages_fetched}\tinserted={summary.inserted}\t"
-        f"updated={summary.updated}\tskipped={summary.skipped}"
+        f"mode={summary.mode}\tpages={summary.pages_fetched}\t"
+        f"from={summary.resumed_from_page}\tlast={summary.last_page}\t"
+        f"inserted={summary.inserted}\tupdated={summary.updated}\tskipped={summary.skipped}\t"
+        f"failed_pages={summary.failed_pages}"
     )
     print(line)
     print(f"attribution={ATTRIBUTION}")
     logger.info("%s", line)
+    return 1 if summary.failed_pages > 0 else 0
 
 
 if __name__ == "__main__":
-    run()
+    raise SystemExit(run())
