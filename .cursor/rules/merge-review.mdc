@@ -1,13 +1,17 @@
 ---
-description: Pre-merge review by a stronger model than the implementer; fix or escalate
+description: Pre-merge review by a stronger model, or the best Grok model when Opus/GPT cannot run
 alwaysApply: true
 ---
 
 # Merge review (cross-model)
 
-Before any agent self-merge, a **merge review** MUST run on a model that is **stronger than**,
-or (for top-tier implementers) a **peer-tier different family from**, the model that wrote the
-code. Same-model or weaker-model “review” does not satisfy this gate.
+Before any agent self-merge, a **merge review** MUST run. The preferred reviewer is a model
+**stronger than**, or (for top-tier implementers) a **peer-tier different family from**, the
+model that wrote the code. Same-model or weaker-model review does not satisfy this gate
+unless the Grok fallback below applies.
+
+Quota or tooling failure is not a reason to skip the review, and it is not a reason to
+self-merge without a posted report and attestation.
 
 ## When
 
@@ -22,7 +26,7 @@ Spec-only / docs PRs still get a merge review (lighter checklist), unless **all*
 Then note `merge-review: skipped (trivial)` in the PR and proceed. Process-rule changes like
 this file never qualify for the skip.
 
-## Reviewer model (stronger, or peer cross-family)
+## Reviewer model (preferred: stronger, or peer cross-family)
 
 Prefer, in order, the strongest available that is **not** the implementer’s model family:
 
@@ -30,21 +34,54 @@ Prefer, in order, the strongest available that is **not** the implementer’s mo
 2. `claude-opus-4-7-thinking-medium`
 3. `gpt-5.6-terra-medium` / `gpt-5.6-sol-medium` / `gpt-5.5-medium`
 
-| Implementer (approx.) | Reviewer MUST be |
+| Implementer (approx.) | Preferred reviewer |
 |---|---|
 | Composer / Auto / `composer-*` | Opus (preferred) or GPT-5.6 tier |
 | Sonnet / `claude-sonnet-*` / `claude-4.6-sonnet-*` | Opus |
 | GPT-5.x medium | Opus (preferred) or a different GPT high-tier if Opus unavailable |
-| Opus (Opus wrote the code) | GPT-5.6 tier — **peer cross-family** (satisfies the gate) |
+| Opus (Opus wrote the code) | GPT-5.6 tier — **peer cross-family** |
 | Gemini / Grok / any other family | Opus (preferred), else GPT-5.6 tier |
 | Unknown / unlisted | Opus (preferred), else GPT-5.6 tier |
 
-If no eligible reviewer model can be launched (tooling failure), **do not self-merge**: label
-`needs-human`, comment that merge-review could not run, and wait.
+Try that preferred reviewer first. Do not start on the fallback because it is easier to launch.
+
+## Fallback when Opus and GPT-5.6 cannot run
+
+Use this only when the preferred Opus or GPT-5.6 reviewer cannot be launched because of
+**quota or tooling failure**. Founder Wale authorized this on 11 December 2026 so shipping
+is not stuck on that quota.
+
+The fallback is the **best Grok model available**: the highest `grok-4.7-*` tier that works,
+then the highest `cursor-grok-4.6-*` tier that works. Try in this order and use the first
+slug that actually launches:
+
+1. `grok-4.7-xhigh`
+2. `grok-4.7-high`
+3. `grok-4.7-medium`
+4. `grok-4.7-low`
+5. `cursor-grok-4.6-xhigh`
+6. `cursor-grok-4.6-high`
+7. `cursor-grok-4.6-medium`
+8. `cursor-grok-4.6-low`
+
+Grok is the only fallback. Do not swap in a different model family in its place.
+
+If the implementer is already a Grok model, the fallback is still a **separate** review pass
+on the best Grok slug that launches. Reviewing the diff in the same turn does not count.
+
+That Grok review satisfies the gate only when all of these hold:
+
+- The PR comment states that Opus and GPT-5.6 could not be launched (quota or tooling), not that they were skipped by preference.
+- The full structured Verdict/Findings report is posted as a PR comment.
+- The Merge review attestation names the Grok slug that actually ran.
+
+If no Grok slug can be launched either, **do not self-merge**: label `needs-human`, comment
+that merge-review could not run, and wait. Never skip the review.
 
 Launch via the Task tool (`subagent_type: generalPurpose`, `readonly: true` for the review pass)
-with an explicit `model:` slug from the list above. Do not “review yourself” in the same turn and
-call it a merge review.
+with an explicit `model:` slug from the preferred list, or from the Grok list above when that
+preferred list cannot be launched. Do not “review yourself” in the same turn and call it a
+merge review.
 
 ## Reviewer brief (give the subagent all of this)
 
@@ -83,8 +120,9 @@ rewrites unless they hide a bug.
    `needs-human`, and **stop** (no self-merge).
 4. If the reviewer **blocks** or leaves unresolved must-fix items → no self-merge until fixed
    or human clears them.
-5. After non-trivial fixes, run **one** follow-up merge review (same stronger model). Cap at
-   two review rounds; if still contested → `needs-human`.
+5. After non-trivial fixes, run **one** follow-up merge review on the same reviewer class
+   that ran the first pass (the preferred Opus or GPT slug, or the Grok slug if the fallback
+   applied). Cap at two review rounds; if still contested → `needs-human`.
 
 ## Durable trail + PR attestation
 
@@ -102,6 +140,9 @@ rewrites unless they hide a bug.
 
 `Review comment` MUST be a GitHub comment URL on this PR. A pasted summary alone is **not**
 enough. Self-merge is forbidden without this attestation (except the trivial skip note above).
+
+When the Grok fallback is used, `Reviewer model` is the Grok slug that ran, and the review
+comment states why Opus and GPT-5.6 could not be launched.
 
 ## Relationship to self-review
 

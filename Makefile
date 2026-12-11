@@ -1,4 +1,4 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-osun ocp-load graph-rebuild
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-osun ocp-load graph-rebuild demo-load-guard demo-load bootstrap-demo bootstrap
 
 DATABASE_URL ?= postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
 export DATABASE_URL
@@ -102,3 +102,38 @@ ocp-load: seed-sources archive-init
 # Rebuild Memgraph finance projection from Postgres (idempotent). Run after portal/ocp load.
 graph-rebuild:
 	cd engine && uv run naijaledger-graph-rebuild
+
+# Refuse demo-load against non-local DATABASE_URL unless DEMO_LOAD_ALLOW_REMOTE=1.
+# Heuristic: host must be localhost, 127.0.0.1, or ::1 (compose-oriented local DX only).
+demo-load-guard:
+	@case "$(DATABASE_URL)" in \
+	  *://*@localhost[:/]*|*://*@127.0.0.1[:/]*|*://localhost[:/]*|*://127.0.0.1[:/]*|*@\[::1\][:/]*|*://\[::1\][:/]*) ;; \
+	  *) \
+	    if [ "$(DEMO_LOAD_ALLOW_REMOTE)" != "1" ]; then \
+	      echo "demo-load refused: DATABASE_URL host is not localhost/127.0.0.1/::1."; \
+	      echo "  DATABASE_URL=$(DATABASE_URL)"; \
+	      echo "This target is for local compose demos only (bounded Ekiti sample ≠ national coverage)."; \
+	      echo "Override only intentionally: DEMO_LOAD_ALLOW_REMOTE=1 make demo-load"; \
+	      exit 1; \
+	    fi; \
+	    echo "demo-load: DEMO_LOAD_ALLOW_REMOTE=1 set; proceeding despite non-local DATABASE_URL." ;; \
+	esac
+
+# One-shot local demo readiness (idempotent; safe to re-run). Opt-in only — not wired to docker-up/dev-*.
+# After seed-sources + archive-init: bounded Ekiti portal-load (MAX_ROWS default 100) + graph-rebuild.
+# Demo seed ≠ national coverage (see multi-state loaders #189/#198).
+demo-load: demo-load-guard portal-load-ekiti graph-rebuild
+	@echo "demo-load complete (bounded Ekiti portal + graph)."
+	@echo "Note: demo seed ≠ national coverage — Explore/Map/Graph show an Ekiti sample, not all states."
+
+bootstrap-demo: demo-load
+
+# After docker-up: schema + source catalog + archive bucket (no portal fetch by default).
+# Opt-in demo: DEMO_LOAD=1 make bootstrap  (DEMO=1 accepted as synonym)
+bootstrap: seed-sources archive-init
+ifneq (,$(filter 1,$(DEMO_LOAD) $(DEMO)))
+	$(MAKE) demo-load
+else
+	@echo "bootstrap: migrate/seed/archive done. For Explore/Map/Graph demo data: make demo-load (or DEMO_LOAD=1 make bootstrap)"
+	@echo "Note: demo seed ≠ national coverage."
+endif
