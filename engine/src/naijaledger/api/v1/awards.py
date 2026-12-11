@@ -1,14 +1,39 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
-from naijaledger.api.queries import AwardNotFoundError, get_public_award
-from naijaledger.api.schemas import PublicAward
+from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
+from naijaledger.api.queries import AwardNotFoundError, get_public_award, list_public_awards
+from naijaledger.api.schemas import Page, PublicAward
 
 router = APIRouter(tags=["awards"])
+
+
+@router.get("/awards", response_model=Page[PublicAward])
+def list_awards_endpoint(
+    connection: Annotated[Connection, Depends(get_connection)],
+    limit: LimitQuery = DEFAULT_LIMIT,
+    offset: OffsetQuery = 0,
+    tender_id: Annotated[
+        UUID | None,
+        Query(description="Filter awards for this tender"),
+    ] = None,
+    supplier_id: Annotated[
+        UUID | None,
+        Query(description="Filter awards for this supplier party"),
+    ] = None,
+) -> Page[PublicAward]:
+    items = list_public_awards(
+        connection,
+        limit=limit,
+        offset=offset,
+        tender_id=tender_id,
+        supplier_id=supplier_id,
+    )
+    return Page(items=items, limit=limit, offset=offset, count=len(items))
 
 
 @router.get("/awards/{award_id}", response_model=PublicAward)

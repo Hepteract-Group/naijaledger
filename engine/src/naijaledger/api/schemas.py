@@ -148,6 +148,67 @@ class PublicContract(BaseModel):
     updated_at: datetime
 
 
+class PublicPayment(BaseModel):
+    """Public payment row for journey embeds (no meta / source_ref)."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    contract_id: UUID | None
+    agency_id: UUID
+    beneficiary_id: UUID | None
+    amount: int
+    currency: str
+    paid_at: datetime | None
+    purpose: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+class PublicPartySummary(BaseModel):
+    """Minimal party identity for journey embeds (spec 0023 PII: no identifiers/address)."""
+
+    id: UUID
+    canonical_name: str
+    party_type: str
+
+
+class PublicJourneyAward(BaseModel):
+    """Award step on a tender journey, with supplier name resolved."""
+
+    id: UUID
+    awarded_at: datetime | None
+    value_amount: int | None
+    currency: str
+    supplier: PublicPartySummary
+
+
+class PublicJourneyDocument(BaseModel):
+    """Document stub linked via provenance_edges (no archive bytes)."""
+
+    id: UUID
+    sha256: str
+    format: str
+    source_id: UUID
+    archive_available: bool
+
+
+class PublicJourneyProvenance(BaseModel):
+    edge_count: int
+    documents: list[PublicJourneyDocument]
+
+
+class PublicTenderJourney(BaseModel):
+    """Allocation-journey aggregate for one tender (issue #227 / DD2)."""
+
+    tender: PublicTender
+    agency: PublicPartySummary
+    awards: list[PublicJourneyAward]
+    contracts: list[PublicContract]
+    payments: list[PublicPayment]
+    provenance: PublicJourneyProvenance
+
+
 class PublicFlag(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
