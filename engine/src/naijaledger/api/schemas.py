@@ -353,7 +353,7 @@ class PublicStoryNext(BaseModel):
 
 
 class PublicStory(BaseModel):
-    """Published scrollytelling narrative (spec 0038). Always demo=false."""
+    """Published scrollytelling narrative (spec 0038 / 0051). Always demo=false."""
 
     id: UUID
     slug: str
@@ -363,3 +363,4 @@ class PublicStory(BaseModel):
     steps: list[PublicStoryStep]
     next: PublicStoryNext
     published_at: datetime
+    category: Literal["budget", "loan", "procurement", "oversight"] | None = None

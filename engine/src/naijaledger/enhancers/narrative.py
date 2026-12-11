@@ -1,0 +1,127 @@
+"""Build enhancer narrative drafts and enqueue for human review (spec 0051)."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any
+from uuid import UUID, uuid4
+
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+
+from naijaledger.enhancers.models import EnhancerDocument
+from naijaledger.enhancers.service import EnhancerValidationError, get_enhancer_document
+from naijaledger.review.models import ReviewDecision
+from naijaledger.review.service import get_review_decision
+from naijaledger.stories.models import (
+    NarrativeStoryDocument,
+    StoryCitation,
+    StoryNext,
+    StoryStep,
+    StoryVisualPlaceholder,
+)
+from naijaledger.stories.service import enqueue_narrative_for_review
+
+_SLUG_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _slugify(title: str) -> str:
+    base = _SLUG_RE.sub("-", title.lower()).strip("-")
+    return (base or "enhancer-story")[:80]
+
+
+def _published_lede(enhancer: EnhancerDocument, *, summary_override: str | None) -> str:
+    if enhancer.lede and enhancer.lede.strip():
+        return enhancer.lede.strip()
+    if summary_override and summary_override.strip():
+        return summary_override.strip()
+    if enhancer.summary and enhancer.summary.strip():
+        return enhancer.summary.strip()
+    if enhancer.excerpt and enhancer.excerpt.strip():
+        return enhancer.excerpt.strip()
+    return f"Cited context from {enhancer.title}."
+
+
+def build_enhancer_narrative_draft(
+    enhancer: EnhancerDocument,
+    *,
+    summary_override: str | None = None,
+) -> dict[str, Any]:
+    """Return meta.narrative + meta.enhancer; citations use document_id."""
+    lede = _published_lede(enhancer, summary_override=summary_override)
+    body = summary_override or enhancer.summary or enhancer.excerpt or lede
+    citation = StoryCitation(
+        id=str(enhancer.document_id),
+        label=enhancer.title,
+        href=enhancer.outbound_url,
+    )
+    document = NarrativeStoryDocument(
+        slug=_slugify(enhancer.title),
+        title=enhancer.title,
+        lede=lede,
+        steps=[
+            StoryStep(
+                id="source",
+                headline=enhancer.title,
+                body=body,
+                visual=StoryVisualPlaceholder(
+                    kind="placeholder",
+                    title="Source enhancer",
+                    detail=enhancer.category,
+                ),
+                citations=[citation],
+            )
+        ],
+        next=StoryNext(label="Explore the ledger", to="/explore"),
+    )
+    enhancer_meta = {
+        "enhancer_document_ids": [str(enhancer.id)],
+        "fetch_record_ids": [str(enhancer.fetch_record_id)],
+        "document_ids": [str(enhancer.document_id)],
+        "category": enhancer.category,
+        "outbound_links": [{"label": enhancer.title, "url": enhancer.outbound_url}],
+    }
+    return {
+        "narrative": document.model_dump(mode="json"),
+        "enhancer": enhancer_meta,
+    }
+
+
+def enqueue_enhancer_for_review(
+    connection: Connection,
+    enhancer_id: UUID,
+    reviewer_prep_meta: dict[str, Any] | None = None,
+) -> ReviewDecision:
+    """Wrap enqueue_narrative_for_review and merge meta.enhancer."""
+    enhancer = get_enhancer_document(connection, enhancer_id)
+    if not enhancer.outbound_url:
+        raise EnhancerValidationError("outbound_url is required before enqueue")
+    if not (enhancer.summary or enhancer.excerpt or enhancer.lede):
+        raise EnhancerValidationError(
+            "summary, excerpt, or lede is required before enqueue"
+        )
+
+    draft = build_enhancer_narrative_draft(enhancer)
+    document = NarrativeStoryDocument.model_validate(draft["narrative"])
+    subject_id = uuid4()
+    pending = enqueue_narrative_for_review(
+        connection,
+        document,
+        subject_id=subject_id,
+    )
+    meta = dict(pending.meta or {})
+    meta["enhancer"] = draft["enhancer"]
+    if reviewer_prep_meta:
+        meta.update(reviewer_prep_meta)
+    connection.execute(
+        text(
+            """
+            UPDATE review_decisions
+            SET meta = CAST(:meta AS jsonb), updated_at = now()
+            WHERE id = :id
+            """
+        ),
+        {"id": pending.id, "meta": json.dumps(meta)},
+    )
+    return get_review_decision(connection, pending.id)

@@ -73,6 +73,7 @@ class PublishedStory(BaseModel):
     next: StoryNext
     published_at: datetime
     review_decision_id: UUID | None = None
+    category: Literal["budget", "loan", "procurement", "oversight"] | None = None
 
 
 _narrative_adapter = TypeAdapter(NarrativeStoryDocument)
