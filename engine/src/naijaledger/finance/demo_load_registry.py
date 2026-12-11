@@ -174,6 +174,14 @@ def _bulk_cli_sources() -> tuple[StartupSource, ...]:
             console_script="naijaledger-govspend-load",
             cli_args=_govspend_cli_args,
         ),
+        StartupSource(
+            id="site-evidence-fixture",
+            kind="cli",
+            summary="Fixture community sightings on one award (spec 0054 / #278)",
+            ready=_console_script_ready("naijaledger-site-evidence-demo"),
+            console_script="naijaledger-site-evidence-demo",
+            cli_args=lambda _caps: [],
+        ),
     )
 
 

@@ -46,6 +46,7 @@ naijaledger-catalog-load = "naijaledger.finance.catalog_load_cli:run"
 naijaledger-ocp-load = "naijaledger.finance.ocp_load_cli:run"
 naijaledger-govspend-load = "naijaledger.finance.govspend_load_cli:run"
 naijaledger-demo-load = "naijaledger.finance.demo_load_cli:run"
+naijaledger-site-evidence-demo = "naijaledger.finance.site_evidence_demo_cli:run"
 naijaledger-graph-rebuild = "naijaledger.graph.rebuild_cli:run"
 
 [build-system]

@@ -1,9 +1,10 @@
-# Spec 0047 — Crowdsourced site evidence MVP (place pin + photos + agent mod + K=3)
+# Spec 0054 — Crowdsourced site evidence MVP (place pin + photos + agent mod + K=3)
 
 - **Epic / Issues**: #274 / #275 #276 #277 #278 #279
 - **Status**: Approved
 - **Author**: product-manager agent
 - **Needs human decision?**: no — product Qs locked 2026-12-11; Tracka email optional (WhatsApp already sent)
+- **Numbering**: Was briefly 0045 (Lagos) then 0047 (Kogi collision on main). Canonical id is **0054**.
 
 ## 1. Problem
 

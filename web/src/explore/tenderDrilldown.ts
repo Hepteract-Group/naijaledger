@@ -21,6 +21,9 @@ export type AwardStripItem = {
   supplierName: string;
   supplierRoles: string[];
   valueLabel: string | null;
+  placeAddress: string | null;
+  communitySightingsLabel: string;
+  corroboratedSightings: boolean;
 };
 
 export type TenderDrilldownView = {
@@ -131,6 +134,9 @@ export function mapJourneyAwards(
     supplierRoles: award.supplier.roles ?? [],
     // Journey DTO has no per-award retrieval date; reuse tender archive date when present.
     valueLabel: formatAwardValue(award.value_amount, award.currency, tenderRetrievedOn),
+    placeAddress: award.place_address?.trim() || null,
+    communitySightingsLabel: "No community sightings yet",
+    corroboratedSightings: false,
   }));
 }
 
@@ -155,6 +161,10 @@ async function mapListedAwards(awards: PublicAward[]): Promise<AwardStripItem[]>
         supplierName,
         supplierRoles,
         valueLabel: formatAwardValue(award.value_amount, award.currency, award.ocp_retrieved_on),
+        placeAddress: award.place_address?.trim() || null,
+        communitySightingsLabel:
+          award.community_sightings_label ?? "No community sightings yet",
+        corroboratedSightings: Boolean(award.corroborated_sightings),
       };
     }),
   );
@@ -175,14 +185,34 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
     const portalStatus = journey.tender.portal_status ?? tender.portal_status;
     const publicationDate = journey.tender.publication_date ?? tender.publication_date;
     const portalClass = journey.tender.portal_class ?? tender.portal_class;
+    let awards = mapJourneyAwards(
+      journey.awards,
+      journey.tender.ocp_retrieved_on ?? tender.ocp_retrieved_on,
+    );
+    try {
+      const listed = await fetchAwards({ tender_id: tender.id, limit: 50 });
+      const byId = new Map(listed.items.map((award) => [award.id, award]));
+      awards = awards.map((item) => {
+        const award = byId.get(item.id);
+        if (!award) {
+          return item;
+        }
+        return {
+          ...item,
+          placeAddress: award.place_address?.trim() || item.placeAddress,
+          communitySightingsLabel:
+            award.community_sightings_label ?? item.communitySightingsLabel,
+          corroboratedSightings: Boolean(award.corroborated_sightings),
+        };
+      });
+    } catch {
+      /* keep journey awards without sightings enrichment */
+    }
     return {
       agencyName: journey.agency.canonical_name.trim() || null,
       agencyRoles: journey.agency.roles ?? [],
       ocid: journey.tender.ocid ?? tender.ocid,
-      awards: mapJourneyAwards(
-        journey.awards,
-        journey.tender.ocp_retrieved_on ?? tender.ocp_retrieved_on,
-      ),
+      awards,
       awardsApiReady: true,
       contractLabel: formatContractSlot(journey.contracts),
       statusLabel: formatStatusSlot(journey.contracts),

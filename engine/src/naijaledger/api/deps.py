@@ -19,4 +19,5 @@ def get_engine() -> Engine:
 
 def get_connection() -> Generator[Connection, None, None]:
     with get_engine().connect() as connection:
-        yield connection
+        with connection.begin():
+            yield connection
