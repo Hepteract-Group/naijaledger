@@ -20,7 +20,6 @@ from naijaledger.finance.ocds_models import (
     NormalizedRelease,
     NormalizedTender,
 )
-from naijaledger.finance.loader_pacing import LoaderPacing
 from naijaledger.finance.ocp_load import (
     LoadHooks,
     _gate_publication,
