@@ -13,12 +13,16 @@ Opt-in for a new loader
 1. **HTML portal leaf** — add the source key + URL to
    ``portal_load_cli.PORTAL_SOURCES`` / ``_PORTAL_URLS`` (and adapter). Portal
    keys are auto-included in startup; no Makefile edit.
-2. **Bulk / CLI loader** (OCP, GovSpend, …) — append a ``StartupSource`` with
+2. **Catalog → child artifacts** (Lagos PDF, Jigawa XLSX, Budget Office PDF) —
+   add adapter + allowlist in ``catalog_load_cli`` / ``award_registers``, then a
+   ``StartupSource`` with ``naijaledger-catalog-load --source …``.
+3. **Bulk / CLI loader** (OCP, GovSpend, …) — append a ``StartupSource`` with
    ``kind="cli"``, the console script name, ``cli_args``, and a ``ready``
    predicate (typically “console script installed”). Loader-side licence/seed
    unlocks are owned separately; startup does not gate on sample licence sets.
-3. Keep per-source ``make portal-load-*`` / ``make ocp-load`` targets for ops;
-   startup orchestration stays in this registry + ``naijaledger-demo-load``.
+4. Keep per-source ``make portal-load-*`` / ``make catalog-load-*`` /
+   ``make ocp-load`` targets for ops; startup orchestration stays in this
+   registry + ``naijaledger-demo-load``.
 """
 
 from __future__ import annotations
@@ -105,6 +109,16 @@ def _govspend_cli_args(caps: DemoCaps) -> list[str]:
     return [f"--max-pages={caps.max_pages}"]
 
 
+def _catalog_cli_args(source: str) -> CliArgsFn:
+    def args(caps: DemoCaps) -> list[str]:
+        out = [f"--source={source}"]
+        if caps.max_rows is not None:
+            out.append(f"--max-rows={caps.max_rows}")
+        return out
+
+    return args
+
+
 def _portal_sources() -> tuple[StartupSource, ...]:
     return tuple(
         StartupSource(
@@ -120,6 +134,30 @@ def _portal_sources() -> tuple[StartupSource, ...]:
 
 def _bulk_cli_sources() -> tuple[StartupSource, ...]:
     return (
+        StartupSource(
+            id="catalog-lagos",
+            kind="cli",
+            summary="Lagos award-register PDFs via naijaledger-catalog-load",
+            ready=_console_script_ready("naijaledger-catalog-load"),
+            console_script="naijaledger-catalog-load",
+            cli_args=_catalog_cli_args("lagos"),
+        ),
+        StartupSource(
+            id="catalog-jigawa",
+            kind="cli",
+            summary="Jigawa contract-report XLSX via naijaledger-catalog-load",
+            ready=_console_script_ready("naijaledger-catalog-load"),
+            console_script="naijaledger-catalog-load",
+            cli_args=_catalog_cli_args("jigawa"),
+        ),
+        StartupSource(
+            id="catalog-budget",
+            kind="cli",
+            summary="Budget Office appropriation PDFs via naijaledger-catalog-load",
+            ready=_console_script_ready("naijaledger-catalog-load"),
+            console_script="naijaledger-catalog-load",
+            cli_args=_catalog_cli_args("budget"),
+        ),
         StartupSource(
             id="ocp-registry",
             kind="cli",
