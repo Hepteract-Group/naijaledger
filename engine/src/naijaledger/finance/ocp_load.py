@@ -731,11 +731,11 @@ def _run_publications(
                         pending.cancel()
             # Preserve registry order in the summary table; stop after auth_stop.
             for publication in publications:
-                loaded = by_id.get(publication.publication_id)
-                if loaded is None:
+                ordered = by_id.get(publication.publication_id)
+                if ordered is None:
                     break
-                summaries.append(loaded)
-                if loaded.auth_stop:
+                summaries.append(ordered)
+                if ordered.auth_stop:
                     break
     finally:
         if client is not None:
