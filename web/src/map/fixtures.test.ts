@@ -5,6 +5,7 @@ import {
   coverageStats,
   elevationForMetric,
   formatArchiveAsOf,
+  hasAnyArchiveSignal,
   hasPositiveMetric,
   listStateMetrics,
   maxMetric,
@@ -62,11 +63,20 @@ describe("map fixtures", () => {
       contract_volume: 0,
       anomaly_density: 0,
       tender_count: 0,
+      open_flag_count: 0,
+      ocp_archive_tender_count: 0,
       source: "live" as const,
     }));
     expect(hasPositiveMetric(zeros, "contract_volume")).toBe(false);
+    expect(hasAnyArchiveSignal(zeros)).toBe(false);
+    expect(hasAnyArchiveSignal([{ ...zeros[0]!, contract_volume: 100 }])).toBe(true);
     expect(coverageStats(zeros, new Set(["LA", "FC"]))).toEqual({
       statesWithSources: 2,
+      statesWithTenders: 0,
+      nationalValue: 0,
+    });
+    expect(coverageStats(zeros, new Set())).toEqual({
+      statesWithSources: 0,
       statesWithTenders: 0,
       nationalValue: 0,
     });

@@ -12,8 +12,10 @@ import { NigeriaMap } from "../components/NigeriaMap";
 import { geoYearFacetPatch, parseFacetYear, parseGeoYearFacets } from "../explore/facets";
 import {
   coverageStats,
+  emptyCoverageRows,
   formatArchiveAsOf,
   formatMetricValue,
+  hasAnyArchiveSignal,
   hasPositiveMetric,
   listStateMetrics,
   maxMetric,
@@ -117,20 +119,23 @@ export function MapPage() {
         if (cancelled) {
           return;
         }
-        const rows: StateMetric[] = page.items.map((item) => ({
-          id: item.id,
-          name: item.name,
-          lat: item.lat,
-          lng: item.lng,
-          contract_volume: item.contract_volume,
-          anomaly_density: item.anomaly_density,
-          tender_count: item.tender_count,
-          open_flag_count: item.open_flag_count,
-          ocp_archive_tender_count: item.ocp_archive_tender_count,
-          ocp_retrieved_on_min: item.ocp_retrieved_on_min,
-          ocp_retrieved_on_max: item.ocp_retrieved_on_max,
-          source: "live",
-        }));
+        const rows: StateMetric[] =
+          page.items.length === 0
+            ? emptyCoverageRows()
+            : page.items.map((item) => ({
+                id: item.id,
+                name: item.name,
+                lat: item.lat,
+                lng: item.lng,
+                contract_volume: item.contract_volume,
+                anomaly_density: item.anomaly_density,
+                tender_count: item.tender_count,
+                open_flag_count: item.open_flag_count,
+                ocp_archive_tender_count: item.ocp_archive_tender_count,
+                ocp_retrieved_on_min: item.ocp_retrieved_on_min,
+                ocp_retrieved_on_max: item.ocp_retrieved_on_max,
+                source: "live",
+              }));
         setLoad({ kind: "live", rows });
       })
       .catch((error: unknown) => {
@@ -151,12 +156,14 @@ export function MapPage() {
     }
     return allRows.filter((row) => row.id === focusId);
   }, [allRows, focusId]);
-  const liveHasValues =
-    load.kind === "live" ? hasPositiveMetric(load.rows, metric) : load.kind === "demo";
-  const coverageMode = load.kind === "live" && !liveHasValues;
+  const archiveHasSignal = load.kind === "live" ? hasAnyArchiveSignal(load.rows) : true;
+  const activeMetricHasValues = hasPositiveMetric(allRows, metric);
+  // Coverage / Waiting on ingest only when the whole archive is empty — not per toggle.
+  const coverageMode = load.kind === "live" && !archiveHasSignal;
+  const showRanking = !coverageMode && load.kind !== "loading" && activeMetricHasValues;
   const leaders = useMemo(
-    () => (coverageMode || load.kind === "loading" ? [] : topStates(rows, metric, 5)),
-    [rows, metric, coverageMode, load.kind],
+    () => (showRanking ? topStates(rows, metric, 5) : []),
+    [rows, metric, showRanking],
   );
   const ceiling = useMemo(() => maxMetric(allRows, metric), [allRows, metric]);
   const coverage = useMemo(() => coverageStats(allRows, sourceStateIds), [allRows, sourceStateIds]);
@@ -168,7 +175,7 @@ export function MapPage() {
     return peak ? formatArchiveAsOf(peak) : null;
   }, [allRows, metric, coverageMode]);
   const rank =
-    selected && !coverageMode && rows.some((row) => row.id === selected.id)
+    selected && showRanking && rows.some((row) => row.id === selected.id)
       ? rankForMetric(rows, metric, selected.id)
       : null;
   const selectedArchiveNote = selected ? formatArchiveAsOf(selected) : null;
@@ -208,9 +215,13 @@ export function MapPage() {
     load.kind === "live"
       ? coverageMode
         ? sourceCount > 0
-          ? `Sources are registered. No tenders archived for these states yet. Map stays readable${yearLabel}.`
+          ? `Sources are registered. No tenders archived for these states yet${yearLabel}.`
           : `States are on the map, but no archive value yet${yearLabel}.`
-        : `Live map · ${rows.length} ${rows.length === 1 ? "state" : "states"}${yearLabel}`
+        : !activeMetricHasValues
+          ? metric === "anomaly_density"
+            ? `Live map · no open questions recorded yet${yearLabel}.`
+            : `Live map · no contract value recorded yet for this view${yearLabel}.`
+          : `Live map · ${rows.length} ${rows.length === 1 ? "state" : "states"}${yearLabel}`
       : load.kind === "demo"
         ? `Guided sample map (${load.reason}). Year filters need live totals.`
         : "Loading the map…";
@@ -221,11 +232,11 @@ export function MapPage() {
         <div className="map-hero__copy">
           <h1 className="page__title">Where the money lands</h1>
           <p className="page__lede">
-            Geography first. When the ledger has no spend yet, show Nigeria and the gap — never a
-            black void labelled Live
+            See where contracting activity concentrates across Nigeria. When the archive is still
+            empty, the country stays on screen so you can follow coverage as it fills
             <InfoTip label="Reading the map">
               {coverageMode
-                ? "Markers show states. Gold or green dots highlight regions with registered sources while tenders catch up."
+                ? "Markers show states. Stronger dots highlight regions with registered sources while tenders catch up."
                 : "Taller columns mean higher contract volume or denser open questions, depending on the toggle."}
             </InfoTip>
             .
@@ -417,30 +428,38 @@ export function MapPage() {
             )}
           </section>
 
-          {coverageMode || load.kind === "loading" ? (
+          {coverageMode || load.kind === "loading" || !showRanking ? (
             <section className="map-panel">
-              <h2 className="map-side__title">Coverage, not ranking</h2>
-              <dl className="map-coverage">
-                <div>
-                  <dt>States with sources</dt>
-                  <dd>{coverage.statesWithSources}</dd>
-                </div>
-                <div>
-                  <dt>States with tenders</dt>
-                  <dd>{coverage.statesWithTenders}</dd>
-                </div>
-                <div>
-                  <dt>National archive value</dt>
-                  <dd>
-                    {load.kind === "live"
-                      ? `₦${(coverage.nationalValue / 100).toLocaleString(undefined, {
-                          maximumFractionDigits: 0,
-                        })}`
-                      : "—"}
-                  </dd>
-                </div>
-              </dl>
-              <p className="map-side__hint">Hide Top ranking until at least one state has value.</p>
+              <h2 className="map-side__title">Coverage</h2>
+              {load.kind === "loading" ? (
+                <p className="map-side__hint">Loading coverage…</p>
+              ) : (
+                <>
+                  <dl className="map-coverage">
+                    <div>
+                      <dt>States with sources</dt>
+                      <dd>{coverage.statesWithSources}</dd>
+                    </div>
+                    <div>
+                      <dt>States with tenders</dt>
+                      <dd>{coverage.statesWithTenders}</dd>
+                    </div>
+                    <div>
+                      <dt>National archive value</dt>
+                      <dd>
+                        {load.kind === "live"
+                          ? `₦${(coverage.nationalValue / 100).toLocaleString(undefined, {
+                              maximumFractionDigits: 0,
+                            })}`
+                          : "—"}
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="map-side__hint">
+                    Rankings appear once states have recorded spend or open questions.
+                  </p>
+                </>
+              )}
             </section>
           ) : (
             <section className="map-panel">

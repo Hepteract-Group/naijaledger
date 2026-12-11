@@ -168,6 +168,33 @@ export function hasPositiveMetric(rows: readonly StateMetric[], metric: MapMetri
   return maxMetric(rows, metric) > 0;
 }
 
+/** True when the national series has any archived value / tenders / flags. */
+export function hasAnyArchiveSignal(rows: readonly StateMetric[]): boolean {
+  return rows.some(
+    (row) =>
+      row.contract_volume > 0 ||
+      row.anomaly_density > 0 ||
+      (row.tender_count ?? 0) > 0 ||
+      (row.open_flag_count ?? 0) > 0 ||
+      (row.ocp_archive_tender_count ?? 0) > 0,
+  );
+}
+
+/** Known state centroids with metrics zeroed — coverage fallback when live items are empty. */
+export function emptyCoverageRows(): StateMetric[] {
+  return listStateMetrics().map((row) => ({
+    ...row,
+    contract_volume: 0,
+    anomaly_density: 0,
+    tender_count: 0,
+    open_flag_count: 0,
+    ocp_archive_tender_count: 0,
+    ocp_retrieved_on_min: null,
+    ocp_retrieved_on_max: null,
+    source: "live" as const,
+  }));
+}
+
 export type MapCoverageStats = {
   statesWithSources: number;
   statesWithTenders: number;
@@ -187,11 +214,8 @@ export function coverageStats(
       statesWithTenders += 1;
     }
   }
-  const fromRows = rows.filter(
-    (row) => (row.tender_count ?? 0) > 0 || (row.ocp_archive_tender_count ?? 0) > 0,
-  ).length;
   const statesWithSources =
-    sourceStateIds.size > 0 ? rows.filter((row) => sourceStateIds.has(row.id)).length : fromRows;
+    sourceStateIds.size > 0 ? rows.filter((row) => sourceStateIds.has(row.id)).length : 0;
   return { statesWithSources, statesWithTenders, nationalValue };
 }
 

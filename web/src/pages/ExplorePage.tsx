@@ -433,7 +433,8 @@ export function ExplorePage() {
               finance records.
             </p>
             <p>
-              <strong>Contracts</strong> — tenders, awards, signed contracts (was “Tenders”).
+              <strong>Contracts</strong> — tenders, awards, and signed contracts from the public
+              archive.
             </p>
             <p>
               <strong>Open questions</strong> — automated flags awaiting human review (not
@@ -448,8 +449,9 @@ export function ExplorePage() {
           <div className="explore-main">
             {showFilteredEmpty ? (
               <p className="placeholder">
-                No {TAB_LABELS[resource].toLowerCase()} match these filters. Widen the search or
-                clear filters.
+                {hasActiveFilters
+                  ? `No ${TAB_LABELS[resource].toLowerCase()} match these filters. Widen the search or clear filters.`
+                  : `No ${TAB_LABELS[resource].toLowerCase()} recorded yet.`}
               </p>
             ) : (
               <div className="explore-table-wrap">

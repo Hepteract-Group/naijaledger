@@ -4,9 +4,10 @@ import { demoFallbackReason } from "../api/failureMessage";
 import { fetchGraphSubgraph, toGraphDocument } from "../api/graph";
 import { CitedSource } from "../components/CitedSource";
 import { DataModeBanner } from "../components/DataModeBanner";
+import { FacetBar } from "../components/FacetBar";
 import { GraphCanvas } from "../components/GraphCanvas";
 import { InfoTip } from "../components/InfoTip";
-import { parseGeoYearFacets } from "../explore/facets";
+import { geoYearFacetPatch, parseGeoYearFacets } from "../explore/facets";
 import { getDemoGraph } from "../graph/fixtures";
 import {
   toForceGraphData,
@@ -14,7 +15,9 @@ import {
   type GraphDocument,
   type GraphNodeKind,
 } from "../graph/types";
+import { listStateMetrics } from "../map/fixtures";
 
+const KNOWN_STATES = listStateMetrics().map((row) => ({ code: row.id, name: row.name }));
 const DEMO_DOC = getDemoGraph();
 
 const KIND_OPTIONS: { kind: GraphNodeKind; label: string }[] = [
@@ -39,7 +42,7 @@ type LoadState =
 type StarterMode = "sample" | "live";
 
 export function GraphPage() {
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const { state: facetState } = parseGeoYearFacets(params);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [selected, setSelected] = useState<ForceGraphNode | null>(null);
@@ -64,7 +67,7 @@ export function GraphPage() {
           setLoad({
             kind: "demo",
             doc: DEMO_DOC,
-            reason: "Memgraph unavailable",
+            reason: "graph service unavailable",
           });
           setStarter("sample");
           return;
@@ -75,7 +78,7 @@ export function GraphPage() {
           setLoad({
             kind: "demo",
             doc: DEMO_DOC,
-            reason: "live network has 0 nodes",
+            reason: "live network empty",
           });
           setStarter("sample");
           return;
@@ -109,15 +112,26 @@ export function GraphPage() {
   const data = useMemo(() => toForceGraphData(doc), [doc]);
   const focusKinds = useMemo(() => new Set(enabledKinds), [enabledKinds]);
   const liveAvailable = load.kind === "live";
+  const stateName = KNOWN_STATES.find((row) => row.code === facetState.toUpperCase())?.name ?? "";
 
   const banner =
     load.kind === "loading"
       ? "Loading connections…"
       : showingSample
-        ? load.kind === "demo"
-          ? `Live network is empty or offline (${load.reason}). Showing a labelled sample so the tool teaches itself. Not published claims.`
-          : "Showing the guided sample. Switch to live seed when the network has nodes."
+        ? "The live network has no connections yet, so here is a labelled sample. These are not published claims."
         : "Live network of agencies, companies, and contracts";
+
+  const patchParams = (patch: Record<string, string | null>) => {
+    const next = new URLSearchParams(params);
+    for (const [key, value] of Object.entries(patch)) {
+      if (value == null || value === "") {
+        next.delete(key);
+      } else {
+        next.set(key, value);
+      }
+    }
+    setParams(next, { replace: true });
+  };
 
   const matches = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -175,23 +189,58 @@ export function GraphPage() {
         <div className="graph-hero__copy">
           <h1 className="page__title">Who connects to whom</h1>
           <p className="page__lede">
-            Never strand people on a blank canvas. Touch a node to meet an agency, company, or
-            contract — then walk the neighbours
+            Touch a node to meet an agency, company, or contract. Pull on the web — patterns of
+            winning and spending become easier to follow
             <InfoTip label="How to use the graph">
               Filter by type, search a name, then click a node for a short briefing and an Explore
-              link.
+              link. Sample nodes are teaching aids, not archive rows.
             </InfoTip>
             .
           </p>
         </div>
         {load.kind === "live" || load.kind === "demo" ? (
-          <DataModeBanner mode={showingSample ? "demo" : "live"} message={banner} />
+          <DataModeBanner
+            mode={showingSample ? "demo" : "live"}
+            message={banner}
+            pill={showingSample ? "Guided sample" : undefined}
+          />
         ) : (
           <p className="page__lede" role="status">
             {banner}
           </p>
         )}
       </header>
+
+      <div className="explore-controls">
+        <FacetBar
+          state={facetState}
+          lga=""
+          year=""
+          states={KNOWN_STATES}
+          years={[]}
+          lgas={[]}
+          showLga={false}
+          showYear={false}
+          onChange={(patch) => {
+            patchParams(geoYearFacetPatch(patch));
+            if (patch.state) {
+              const name =
+                KNOWN_STATES.find((row) => row.code === patch.state?.toUpperCase())?.name ?? "";
+              if (name) {
+                setQuery(name);
+              }
+            }
+          }}
+        />
+      </div>
+
+      {facetState ? (
+        <p className="explore-hint">
+          State filter seeds search
+          {stateName ? ` (${stateName})` : ""}.{" "}
+          <Link to={`/explore?resource=tenders&state=${facetState}`}>Open Explore</Link>
+        </p>
+      ) : null}
 
       <div className="graph-toolbar">
         <label className="graph-search graph-starter">
@@ -209,7 +258,7 @@ export function GraphPage() {
           >
             <option value="sample">Sample story</option>
             <option value="live" disabled={!liveAvailable}>
-              Live seed{liveAvailable ? "" : " (unavailable)"}
+              Live network{liveAvailable ? "" : " (unavailable)"}
             </option>
           </select>
         </label>
@@ -301,9 +350,15 @@ export function GraphPage() {
                 ) : (
                   <p className="graph-side__hint">No neighbours in this view yet.</p>
                 )}
-                <Link className="btn btn--primary" to={exploreHref}>
-                  Open in Explore
-                </Link>
+                {!showingSample ? (
+                  <Link className="btn btn--primary" to={exploreHref}>
+                    Open in Explore
+                  </Link>
+                ) : (
+                  <Link className="btn btn--ghost" to="/explore">
+                    Open Explore
+                  </Link>
+                )}
               </div>
             ) : (
               <p className="graph-side__hint">
@@ -325,7 +380,7 @@ export function GraphPage() {
               citation={{
                 id: "graph-sources",
                 label: "Source registry",
-                href: "/sources",
+                href: facetState ? `/sources?state=${facetState}` : "/sources",
                 kind: "registry",
               }}
             />

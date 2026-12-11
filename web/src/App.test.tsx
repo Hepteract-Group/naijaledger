@@ -121,7 +121,10 @@ describe("App routes", () => {
 
     clickNav("Explore");
     expect(await screen.findByRole("heading", { name: "Follow a trail" })).toBeTruthy();
-    expect(await screen.findByText(/meet the sources/i)).toBeTruthy();
+    expect(await screen.findByText(/ledger empty/i)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /meet the sources/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /read a cited story/i })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /watch the map fill/i })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "People & orgs" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Contracts" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Open questions" })).toBeTruthy();
@@ -391,7 +394,7 @@ describe("App routes", () => {
     render(<App />);
     clickNav("Graph");
     expect(await screen.findByRole("heading", { name: "Who connects to whom" })).toBeTruthy();
-    expect(await screen.findByText(/showing a labelled sample/i)).toBeTruthy();
+    expect(await screen.findByText(/labelled sample/i)).toBeTruthy();
     expect(screen.getByText("Guided sample")).toBeTruthy();
     expect(screen.getByTestId("graph-canvas")).toBeTruthy();
     expect(screen.getByPlaceholderText(/search people, orgs, contracts/i)).toBeTruthy();
@@ -424,9 +427,10 @@ describe("App routes", () => {
     render(<App />);
     clickNav("Graph");
     expect(await screen.findByRole("heading", { name: "Who connects to whom" })).toBeTruthy();
-    expect(await screen.findByText(/live network is empty or offline/i)).toBeTruthy();
+    expect(await screen.findByText(/live network has no connections yet/i)).toBeTruthy();
     expect(screen.getByText("Guided sample")).toBeTruthy();
     expect(screen.queryByText(/projection has no geo props/i)).toBeNull();
+    expect(screen.queryByText(/memgraph/i)).toBeNull();
     expect(screen.getByTestId("graph-canvas")).toBeTruthy();
   });
 
@@ -495,6 +499,52 @@ describe("App routes", () => {
     expect(canvas.getAttribute("data-focus-id")).toBe("BY");
     expect(canvas.getAttribute("data-selected-id")).toBe("BY");
     expect(screen.getByDisplayValue("Bayelsa")).toBeTruthy();
+  });
+
+  it("keeps LIVE when only the active metric is zero", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/v1/map/states")) {
+          return {
+            ok: true,
+            json: async () => ({
+              items: [
+                {
+                  id: "LA",
+                  name: "Lagos",
+                  lat: 6.5,
+                  lng: 3.3,
+                  contract_volume: 100000,
+                  tender_count: 2,
+                  open_flag_count: 0,
+                  anomaly_density: 0,
+                  ocp_archive_tender_count: 0,
+                  ocp_retrieved_on_min: null,
+                  ocp_retrieved_on_max: null,
+                },
+              ],
+              limit: 1,
+              offset: 0,
+              count: 1,
+            }),
+          };
+        }
+        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+      }),
+    );
+    render(<App />);
+    clickNav("Map");
+    expect(await screen.findByText(/live map/i)).toBeTruthy();
+    expect(screen.getByText("Live")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open questions" }));
+    expect(await screen.findByText(/no open questions recorded yet/i)).toBeTruthy();
+    expect(screen.getByText("Live")).toBeTruthy();
+    expect(screen.queryByText(/waiting on ingest/i)).toBeNull();
+    expect(screen.getByTestId("nigeria-map").getAttribute("data-coverage-mode")).toBe("false");
   });
 
   it("does not show LIVE for all-zero map metrics", async () => {
@@ -583,7 +633,7 @@ describe("App routes", () => {
     expect(await screen.findByRole("heading", { name: "Where the money lands" })).toBeTruthy();
     expect(await screen.findByText(/waiting on ingest/i)).toBeTruthy();
     expect(screen.queryByText(/^Live$/)).toBeNull();
-    expect(screen.getByRole("heading", { name: /coverage, not ranking/i })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^coverage$/i })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /top /i })).toBeNull();
     expect(screen.getByTestId("nigeria-map").getAttribute("data-coverage-mode")).toBe("true");
   });
