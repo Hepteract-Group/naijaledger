@@ -1,4 +1,4 @@
-# Spec 0047 — Stories source-enhancer ingest + provenance
+# Spec 0051 — Stories source-enhancer ingest + provenance
 
 - **Epic / Issue**: E8 / E10.2 / [#251](https://github.com/Hepteract-Group/naijaledger/issues/251)
 - **Status**: Draft
@@ -8,8 +8,8 @@
   paraphrase remains `needs-info` on [#255](https://github.com/Hepteract-Group/naijaledger/issues/255)
   only; human-written summary is OK until then.
 - **Related**: [#252](https://github.com/Hepteract-Group/naijaledger/issues/252) news leaves
-  (`0048`), [#253](https://github.com/Hepteract-Group/naijaledger/issues/253) NASS
-  (`0049`), [#254](https://github.com/Hepteract-Group/naijaledger/issues/254) categories +
+  (`0052`), [#253](https://github.com/Hepteract-Group/naijaledger/issues/253) NASS
+  (`0053`), [#254](https://github.com/Hepteract-Group/naijaledger/issues/254) categories +
   publish wiring, [#255](https://github.com/Hepteract-Group/naijaledger/issues/255)
   paraphrase job, [`0038`](0038-stories-read-api.md), [`0022`](0022-review-decisions.md),
   [`0021`](0021-narrative-verification-agents.md), [`0003`](0003-fetch-records-static-fetch.md)
@@ -46,7 +46,7 @@ humans dispose for published claims).
     `stories` (0038 / 0022). Reuse narrative/verification agents (0021); do not
     rebuild E8.
   - Testable ACs for **one news article path** and **one NASS artifact path**
-    (concrete leaves live in 0048 / 0049).
+    (concrete leaves live in 0052 / 0053).
 - **Out of scope**
   - Auto-publish without human gate.
   - Treating news/NASS amounts as canonical OCDS / finance facts.
@@ -157,10 +157,10 @@ labels in seed metadata / name):
 
 | Logical source | Host allowlist (examples) | Detail spec |
 | --- | --- | --- |
-| Punch | `punchng.com`, `rss.punchng.com` | 0048 |
-| Vanguard | `vanguardngr.com` | 0048 |
-| NASS Senate | `nass.gov.ng` | 0049 |
-| NASS House | `nass.gov.ng` (separate `source_id`) | 0049 |
+| Punch | `punchng.com`, `rss.punchng.com` | 0052 |
+| Vanguard | `vanguardngr.com` | 0052 |
+| NASS Senate | `nass.gov.ng` | 0053 |
+| NASS House | `nass.gov.ng` (separate `source_id`) | 0053 |
 
 Do **not** invent `source_category` enum values in v0 migration unless a follow-up
 extends 0001; use `other` + clear `name` / seed tags.
@@ -216,7 +216,7 @@ def enqueue_enhancer_for_review(connection, enhancer_id, reviewer_prep_meta) -> 
 - [ ] `approve_publish` with enhancer meta upserts `stories` with `category` set;
       without human reviewer prefix rules still enforced (0022).
 - [ ] Spec non-goals documented: no inventing; news ≠ OCDS SoT; no paywall bypass.
-- [ ] Concrete leaf URLs live in 0048 (news) and 0049 (NASS); this spec does not
+- [ ] Concrete leaf URLs live in 0052 (news) and 0053 (NASS); this spec does not
       invent article URLs beyond host allowlists.
 
 ## 6. Risks & mitigations

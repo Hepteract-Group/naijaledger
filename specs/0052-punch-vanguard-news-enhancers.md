@@ -1,4 +1,4 @@
-# Spec 0048 — Punch + Vanguard public leaf seed + archive extract
+# Spec 0052 — Punch + Vanguard public leaf seed + archive extract
 
 - **Epic / Issue**: E8 / E10.2 / [#252](https://github.com/Hepteract-Group/naijaledger/issues/252)
 - **Status**: Draft
@@ -6,14 +6,14 @@
 - **Needs human decision?**: no — outlet order closed (Punch + Vanguard). Exact ToS
   wording is documented at implement; escalate `needs-human` only if a legal block
   appears (not for routine probe).
-- **Parent contract**: [`0047`](0047-stories-source-enhancer-ingest.md)
+- **Parent contract**: [`0051`](0051-stories-source-enhancer-ingest.md)
 - **Brief**: Project `docs/stories-sources-brief.md` (NAI-20)
 
 ## 1. Problem
 
 Stories enhancers need real news provenance. No Punch/Vanguard rows exist in the
 seed catalog today. Without allowlisted RSS/section leaves and an archive→extract
-path, the parent enhancer contract (0047) cannot produce a cited news story.
+path, the parent enhancer contract (0051) cannot produce a cited news story.
 
 ## 2. Scope & non-scope
 
@@ -61,7 +61,7 @@ seed source (punch|vanguard) approved
   → archive + fetch_records
   → pick item link → fetch article HTML → archive
   → extract {title, published_at?, authors?, lede}
-  → enhancer_documents (0047) with category hint + outbound_url=article link
+  → enhancer_documents (0051) with category hint + outbound_url=article link
   → text_policy=metadata_only|paraphrase (excerpt only after ToS note lands)
 ```
 
@@ -74,7 +74,7 @@ seed source (punch|vanguard) approved
 | authors | Byline if present; else null |
 | lede | First paragraph or meta description; else null |
 | outbound_url | Canonical article URL (required) |
-| excerpt | Only if ToS note allows; ≤ `EXCERPT_MAX_CHARS` from 0047 |
+| excerpt | Only if ToS note allows; ≤ `EXCERPT_MAX_CHARS` from 0051 |
 | summary | Human or #255 paraphrase when excerpt disallowed |
 
 **Never invent** quotes, amounts, or dates. If the page is soft-404/paywall HTML,
@@ -92,12 +92,12 @@ explicitly supports it. Prefer cite/link over republication.
 
 ### 3.5 Cross-outlet
 
-When both outlets cover the same event (±3 day + fingerprint per 0047), set
+When both outlets cover the same event (±3 day + fingerprint per 0051), set
 `also_reported_by` — never claim verification.
 
 ## 4. Data contracts / schemas
 
-Reuse `enhancer_documents` + ingest functions from 0047.
+Reuse `enhancer_documents` + ingest functions from 0051.
 
 Seed sketch (illustrative; ids allocated at implement):
 
@@ -117,7 +117,7 @@ Host allowlist helpers must include `rss.punchng.com`, `punchng.com`,
 
 ```python
 def extract_news_article_html(html: bytes, *, outbound_url: str) -> NewsArticleExtract: ...
-def ingest_punch_or_vanguard_article(...) -> EnhancerIngestResult: ...  # thin wrapper on 0047
+def ingest_punch_or_vanguard_article(...) -> EnhancerIngestResult: ...  # thin wrapper on 0051
 ```
 
 ## 5. Acceptance criteria (testable)

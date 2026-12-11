@@ -1,4 +1,4 @@
-# Spec 0049 — NASS Senate/House public loan & budget enhancers
+# Spec 0053 — NASS Senate/House public loan & budget enhancers
 
 - **Epic / Issue**: E8 / E10.2 / NAI-19 /
   [#253](https://github.com/Hepteract-Group/naijaledger/issues/253)
@@ -6,7 +6,7 @@
 - **Author**: agent (NAI-29)
 - **Needs human decision?**: no — public HTML/PDF only; FOI if leaves close.
   Official host drift is recorded at probe time (implement), not a product fork.
-- **Parent contract**: [`0047`](0047-stories-source-enhancer-ingest.md)
+- **Parent contract**: [`0051`](0051-stories-source-enhancer-ingest.md)
 - **Brief**: Project `docs/stories-sources-brief.md` (NAI-20 / NAI-19 lane)
 
 ## 1. Problem
@@ -26,7 +26,7 @@ Senate/House approval records next to finance trails.
     existing PeaDF/Docling path with page/region provenance (0009).
   - `chamber` = `senate` | `house`; `category` = `loan` | `budget` (or
     `oversight` when clearly a hearing without an approval figure).
-  - Path into 0047 enhancer → review → stories.
+  - Path into 0051 enhancer → review → stories.
 - **Out of scope**
   - Member portals behind login; email scrape; paywalled hansard dumps.
   - Treating NASS-reported amounts as canonical finance rows (cite only).
@@ -64,8 +64,8 @@ seed source (nass-senate | nass-house) approved
   → fetch allowlisted nass.gov.ng URL
   → archive + fetch_records (+ documents dedup)
   → if PDF: Pass-1 extract (0009) with page/region provenance_edges
-     if HTML news: title/date/lede extract (same shape as 0048 news extract)
-  → enhancer_documents (0047) chamber + category + outbound_url
+     if HTML news: title/date/lede extract (same shape as 0052 news extract)
+  → enhancer_documents (0051) chamber + category + outbound_url
   → text_policy:
         official public record → prefer excerpt of non-copyright-risk headings
           / resolution lines when short; else paraphrase|metadata_only + link
@@ -95,7 +95,7 @@ citation** (“Senate record states …”) but must not insert that figure into
 
 ## 4. Data contracts / schemas
 
-Reuse 0047 `enhancer_documents`. Seed sketch:
+Reuse 0051 `enhancer_documents`. Seed sketch:
 
 ```python
 SourceSeed(name="NASS Senate (Stories enhancer — loans/budgets)",
@@ -129,7 +129,7 @@ def ingest_nass_enhancer_leaf(...) -> EnhancerIngestResult: ...
 - [ ] Enhancer path does not call `load_normalized_release` / budget-line loaders
       for these artifacts in v0.
 - [ ] Documented hook from enhancer → `enqueue_narrative_for_review` /
-      `approve_publish` / `stories` per 0047.
+      `approve_publish` / `stories` per 0051.
 
 ## 6. Risks & mitigations
 
