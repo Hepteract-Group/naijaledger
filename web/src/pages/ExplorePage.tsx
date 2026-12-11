@@ -20,6 +20,7 @@ import {
   countBy,
   filterByText,
   sortBy,
+  tenderMethodDistribution,
   toggleCompareSelection,
   type ExploreResource,
   type SortDir,
@@ -224,15 +225,20 @@ export function ExplorePage() {
     });
   }, [state, q, sortDir, sortKey]);
 
+  const methodDistribution = useMemo(
+    () => tenderMethodDistribution(tenders.map((row) => row.method)),
+    [tenders],
+  );
+
   const buckets = useMemo(() => {
     if (resource === "parties") {
       return countBy(parties.map((row) => row.party_type));
     }
     if (resource === "tenders") {
-      return countBy(tenders.map((row) => row.method ?? "unknown"));
+      return methodDistribution.buckets;
     }
     return countBy(flags.map((row) => row.severity));
-  }, [resource, parties, tenders, flags]);
+  }, [resource, parties, flags, methodDistribution.buckets]);
 
   const compareRows = useMemo(() => {
     if (resource === "parties") {
@@ -272,6 +278,14 @@ export function ExplorePage() {
   const showEmptyPaths = state.kind === "ok" && rowCount === 0 && !hasActiveFilters && ledgerEmpty;
   const showFilteredEmpty = state.kind === "ok" && rowCount === 0 && !showEmptyPaths;
   const showDistribution = rowCount >= 3;
+  const showMethodHonesty =
+    resource === "tenders" && showDistribution && methodDistribution.statedCount === 0;
+  const showMethodChart =
+    resource === "tenders" && showDistribution && methodDistribution.statedCount > 0;
+  const methodCaption =
+    showMethodChart && methodDistribution.statedCount < methodDistribution.totalCount
+      ? `${methodDistribution.statedCount} of ${methodDistribution.totalCount} contracts state a method.`
+      : undefined;
 
   return (
     <div className="page page--explore">
@@ -655,15 +669,28 @@ export function ExplorePage() {
           </div>
 
           <aside className="explore-side">
-            {showDistribution ? (
+            {showMethodHonesty ? (
+              <section
+                className="dist-chart dist-chart--honesty"
+                aria-label="How these were bought"
+              >
+                <h2 className="dist-chart__title">How these were bought</h2>
+                <p className="dist-chart__honesty">
+                  This source does not publish procurement method yet. We leave it blank rather than
+                  guess.
+                </p>
+              </section>
+            ) : null}
+            {showMethodChart ? (
               <DistributionChart
-                title={
-                  resource === "parties"
-                    ? "Org types"
-                    : resource === "tenders"
-                      ? "Contract methods"
-                      : "Question severity"
-                }
+                title="How these were bought"
+                buckets={buckets}
+                caption={methodCaption}
+              />
+            ) : null}
+            {showDistribution && resource !== "tenders" ? (
+              <DistributionChart
+                title={resource === "parties" ? "Org types" : "Question severity"}
                 buckets={buckets}
               />
             ) : null}

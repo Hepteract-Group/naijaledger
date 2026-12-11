@@ -27,6 +27,35 @@ export function countBy(values: readonly string[]): CountBucket[] {
     .sort((a, b) => b.count - a.count || a.key.localeCompare(b.key));
 }
 
+/** Tender method mix for Explore — omit null/empty; never invent an "unknown" bucket. */
+export type TenderMethodDistribution = {
+  buckets: CountBucket[];
+  statedCount: number;
+  totalCount: number;
+};
+
+export function tenderMethodDistribution(
+  methods: readonly (string | null | undefined)[],
+): TenderMethodDistribution {
+  const totalCount = methods.length;
+  const stated: string[] = [];
+  for (const method of methods) {
+    if (typeof method !== "string") {
+      continue;
+    }
+    const trimmed = method.trim();
+    if (!trimmed) {
+      continue;
+    }
+    stated.push(trimmed);
+  }
+  return {
+    buckets: countBy(stated),
+    statedCount: stated.length,
+    totalCount,
+  };
+}
+
 export function filterByText<T>(
   rows: readonly T[],
   query: string,
