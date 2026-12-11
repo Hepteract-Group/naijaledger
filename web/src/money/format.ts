@@ -1,6 +1,7 @@
 /**
  * Public API money fields are integer minor units (kobo for NGN).
  * Display always converts to major currency units — never label raw kobo as NGN.
+ * Source-agnostic: Ekiti / Anambra / Osun / OCP / any future loader.
  */
 
 export function koboToMajor(amountKobo: number): number {
@@ -16,14 +17,34 @@ export type FormatMoneyFromKoboOptions = {
    * - string → return that placeholder (e.g. "—")
    */
   empty?: string;
+  /**
+   * `code` → "375,000,000 NGN" (Explore default).
+   * `symbol` → "₦375,000,000" (Map / civic surfaces).
+   */
+  style?: "code" | "symbol";
+  /** Override maximumFractionDigits (default 2). Map volumes often use 0. */
+  maximumFractionDigits?: number;
 };
 
-function formatMajor(major: number): string {
-  return major.toLocaleString(undefined, { maximumFractionDigits: 2 });
+function formatMajor(major: number, maximumFractionDigits: number): string {
+  return major.toLocaleString(undefined, { maximumFractionDigits });
+}
+
+function formatBase(
+  amountKobo: number,
+  currency: string,
+  style: "code" | "symbol",
+  maximumFractionDigits: number,
+): string {
+  const major = formatMajor(koboToMajor(amountKobo), maximumFractionDigits);
+  if (style === "symbol" && currency.toUpperCase() === "NGN") {
+    return `₦${major}`;
+  }
+  return `${major} ${currency}`;
 }
 
 /**
- * Format API `value_amount` (kobo) for civic UI.
+ * Format API `value_amount` (kobo) for civic UI across Explore / Map / journey.
  * Returns null when amount is missing unless `empty` is set.
  */
 export function formatMoneyFromKobo(
@@ -34,7 +55,9 @@ export function formatMoneyFromKobo(
   if (amountKobo == null) {
     return options?.empty ?? null;
   }
-  const base = `${formatMajor(koboToMajor(amountKobo))} ${currency}`;
+  const style = options?.style ?? "code";
+  const maximumFractionDigits = options?.maximumFractionDigits ?? 2;
+  const base = formatBase(amountKobo, currency, style, maximumFractionDigits);
   const retrievedOn = options?.retrievedOn?.trim();
   if (retrievedOn) {
     return `${base} · as of ${retrievedOn}`;
@@ -52,4 +75,18 @@ export function formatAmountFromKobo(
     retrievedOn,
     empty: "—",
   }) as string;
+}
+
+/** Map / legend style: ₦… from live kobo sums (whole naira). */
+export function formatNairaSymbolFromKobo(
+  amountKobo: number | null | undefined,
+  options?: { empty?: string; maximumFractionDigits?: number },
+): string {
+  return (
+    formatMoneyFromKobo(amountKobo, "NGN", {
+      style: "symbol",
+      maximumFractionDigits: options?.maximumFractionDigits ?? 0,
+      empty: options?.empty ?? "—",
+    }) ?? (options?.empty ?? "—")
+  );
 }

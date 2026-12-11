@@ -6,6 +6,7 @@ from pathlib import Path
 
 from naijaledger.finance.amount_crosscheck import (
     DbAwardAmount,
+    PortalKind,
     classify_row,
     compare_amounts,
     find_supplier,
@@ -60,11 +61,14 @@ def test_classify_missing_and_nulls() -> None:
     assert classify_row(portal_naira=1.0, db_kobo=None, portal_present=True)[0] == "db_null"
 
 
-def test_ekiti_fixture_portal_amounts_and_onalar_style() -> None:
-    html = (_FIXTURES / "ekiti_procurements.html").read_bytes()
-    amounts = portal_naira_by_ocid(html, "ekiti")
-    assert len(amounts) >= 2
-    # Build DB rows as correct kobo for every portal amount.
+def _assert_fixture_exact_kobo(
+    filename: str,
+    portal: PortalKind,
+    state_code: str,
+) -> None:
+    html = (_FIXTURES / filename).read_bytes()
+    amounts = portal_naira_by_ocid(html, portal)
+    assert len(amounts) >= 1
     db_rows = [
         DbAwardAmount(
             ocid=ocid,
@@ -72,16 +76,30 @@ def test_ekiti_fixture_portal_amounts_and_onalar_style() -> None:
             tender_kobo=amount_to_kobo(naira) if naira is not None else None,
             supplier_name="fixture-supplier",
             title="fixture",
-            state_code="EK",
+            state_code=state_code,
         )
         for ocid, naira in amounts.items()
+        if naira is not None
     ]
-    comparisons, summary = compare_amounts(db_rows, amounts, portal="ekiti")
+    # Rows with null portal amounts are omitted from db_rows (portal_null).
+    comparisons, summary = compare_amounts(db_rows, amounts, portal=portal)
     assert summary.exact_kobo == len(db_rows)
     assert summary.other_ratio == 0
     assert summary.naive_100x == 0
     assert summary.display_raw_kobo_as_ngn_would_be_100x == summary.exact_kobo
     assert all(row.bucket == "exact_kobo" for row in comparisons)
+
+
+def test_ekiti_fixture_portal_amounts_and_onalar_style() -> None:
+    _assert_fixture_exact_kobo("ekiti_procurements.html", "ekiti", "EK")
+
+
+def test_anambra_fixture_portal_amounts_exact_kobo() -> None:
+    _assert_fixture_exact_kobo("anambra_awarded_contracts.html", "anambra", "AN")
+
+
+def test_osun_fixture_portal_amounts_exact_kobo() -> None:
+    _assert_fixture_exact_kobo("osun_awarded_contracts.html", "osun", "OS")
 
 
 def test_find_supplier() -> None:

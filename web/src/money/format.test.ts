@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { formatAmountFromKobo, formatMoneyFromKobo, koboToMajor } from "./format";
+import {
+  formatAmountFromKobo,
+  formatMoneyFromKobo,
+  formatNairaSymbolFromKobo,
+  koboToMajor,
+} from "./format";
 
 /** Founder bug sample: portal ₦375,000,000.00 → DB 37_500_000_000 kobo. */
 const ONALAR_KOBO = 37_500_000_000;
@@ -47,5 +52,15 @@ describe("formatAmountFromKobo", () => {
 
   it("formats whole naira without trailing zeros", () => {
     expect(formatAmountFromKobo(25_000_000_00, "NGN")).toBe("25,000,000 NGN");
+  });
+});
+
+describe("formatNairaSymbolFromKobo", () => {
+  it("formats Map-style ₦ for ONALAR kobo", () => {
+    expect(formatNairaSymbolFromKobo(ONALAR_KOBO)).toBe("₦375,000,000");
+  });
+
+  it("is source-agnostic (same math for any loader)", () => {
+    expect(formatNairaSymbolFromKobo(100_00)).toBe("₦100");
   });
 });

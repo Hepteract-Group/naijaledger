@@ -5,6 +5,7 @@ export type PublicAward = {
   id: string;
   tender_id: string;
   supplier_id: string;
+  /** Integer minor units (kobo for NGN). Format with money/format.ts — never label raw. */
   value_amount: number | null;
   currency: string;
   awarded_at: string | null;
