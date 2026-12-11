@@ -57,7 +57,7 @@ make lint typecheck test
 
 `make demo-load` (alias `bootstrap-demo`) is idempotent and safe to re-run: capped portal loads for **Ekiti + Anambra + Osun** (`MAX_ROWS` default 100 each), then graph-rebuild. Partial portal failure warns and continues if at least one source loads.
 
-**Demo sample ≠ national coverage.** Only states with shipped HTML portal loaders appear. Other states still need fetchers (see open loader issues).
+**Demo sample ≠ national coverage.** Only states with shipped HTML portal loaders appear. Lagos (#192) and Jigawa (#193) still need loaders; other open loader specs cover further states.
 
 ```bash
 make local-up                         # founder / local-run one-command data plane + load
