@@ -46,6 +46,7 @@ def get_memgraph_client() -> Generator[MemgraphClient | None, None, None]:
 @router.get(
     "/graph/subgraph",
     response_model=PublicGraphDocument,
+    response_model_exclude_none=True,
     summary="Bounded live finance subgraph",
     description=_GRAPH_DESCRIPTION,
 )

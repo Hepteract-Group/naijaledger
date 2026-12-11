@@ -20,9 +20,10 @@ Memgraph projection, the page cannot leave demo mode.
   - Soft degrade when Memgraph is unreachable (`available: false`).
   - Web: prefer live API; demo fixture fallback when unavailable / fetch error.
   - Allowlisted labels only; no client-supplied Cypher.
+  - Additive tender/award finance props on public nodes when present (#262).
 - **Out of scope**
-  - Geo/year filtering in Memgraph (no geo props on projection; facet still
-    seeds search text only).
+  - Geo/year filtering in Memgraph (facet still seeds search text; state/year
+    appear on node props for the selected panel).
   - Write routes, full-graph dump, Sigma.js scale-up.
   - Separate `/neighbors` HTTP (UI uses subgraph links).
   - Browser → Bolt.
@@ -49,6 +50,15 @@ type PublicGraphNode = {
   labels: string[];
   name: string;   // name | title | status | kind+short id
   kind: "party" | "tender" | "award" | "contract";
+  // Additive finance props when present on the Memgraph node (#262):
+  ocid?: string | null;
+  value_amount?: number | null;  // kobo
+  currency?: string | null;
+  awarded_at?: string | null;    // ISO date
+  state_code?: string | null;
+  state_name?: string | null;    // resolved when code is known (e.g. Ekiti)
+  lga?: string | null;
+  fiscal_year?: number | null;
 };
 
 type PublicGraphLink = {

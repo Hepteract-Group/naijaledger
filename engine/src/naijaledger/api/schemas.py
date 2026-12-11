@@ -104,10 +104,20 @@ class PublicMapState(BaseModel):
 
 
 class PublicGraphNode(BaseModel):
+    """Live graph node. Additive finance fields are null/omitted when unknown."""
+
     id: str
     labels: list[str]
     name: str
     kind: Literal["party", "tender", "award", "contract"]
+    ocid: str | None = None
+    value_amount: int | None = None
+    currency: str | None = None
+    awarded_at: str | None = None
+    state_code: str | None = None
+    state_name: str | None = None
+    lga: str | None = None
+    fiscal_year: int | None = None
 
 
 class PublicGraphLink(BaseModel):

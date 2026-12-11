@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from datetime import date, datetime
 from typing import Any, Literal, Protocol
+
+from naijaledger.finance.geo import state_name_for_code
 
 GraphNodeKind = Literal["party", "tender", "award", "contract"]
 
@@ -14,6 +17,18 @@ _SEED_LABEL_FILTER = (
 )
 _NODE_LABEL_FILTER = "n:Agency OR n:Company OR n:Person OR n:Tender OR n:Award OR n:Contract"
 _NEIGHBOR_LABEL_FILTER = "m:Agency OR m:Company OR m:Person OR m:Tender OR m:Award OR m:Contract"
+
+# Additive public fields already on /v1/tenders and /v1/awards — no PII.
+_PUBLIC_NODE_PROP_KEYS = (
+    "ocid",
+    "value_amount",
+    "currency",
+    "awarded_at",
+    "state_code",
+    "state_name",
+    "lga",
+    "fiscal_year",
+)
 
 
 class BoltDriver(Protocol):
@@ -74,6 +89,45 @@ def _node_labels(node: Any) -> list[str]:
     return list(labels)
 
 
+def _normalize_public_prop(key: str, value: Any) -> Any:
+    if value is None:
+        return None
+    if key == "awarded_at":
+        if isinstance(value, datetime):
+            return value.date().isoformat()
+        if isinstance(value, date):
+            return value.isoformat()
+        text = str(value).strip()
+        return text[:10] if text else None
+    if key in {"value_amount", "fiscal_year"}:
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            return None
+    if key in {"ocid", "currency", "state_code", "state_name", "lga"}:
+        text = str(value).strip()
+        return text or None
+    return value
+
+
+def public_extra_props(props: dict[str, Any]) -> dict[str, Any]:
+    """Project allowlisted finance fields; omit blanks; resolve state_name when possible."""
+    extra: dict[str, Any] = {}
+    for key in _PUBLIC_NODE_PROP_KEYS:
+        if key not in props:
+            continue
+        normalized = _normalize_public_prop(key, props.get(key))
+        if normalized is not None:
+            extra[key] = normalized
+    if "state_name" not in extra:
+        code = extra.get("state_code")
+        if isinstance(code, str):
+            resolved = state_name_for_code(code)
+            if resolved:
+                extra["state_name"] = resolved
+    return extra
+
+
 def public_node_from_bolt(node: Any) -> dict[str, Any] | None:
     props = _node_props(node)
     node_id = props.get("id")
@@ -83,12 +137,14 @@ def public_node_from_bolt(node: Any) -> dict[str, Any] | None:
     kind = kind_for_labels(labels)
     if kind is None:
         return None
-    return {
+    public: dict[str, Any] = {
         "id": str(node_id),
         "labels": labels,
         "name": display_name_for_node(labels, props),
         "kind": kind,
     }
+    public.update(public_extra_props(props))
+    return public
 
 
 def fetch_subgraph(

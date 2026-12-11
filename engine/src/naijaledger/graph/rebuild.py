@@ -46,12 +46,27 @@ def _load_parties(connection: Connection) -> list[Party]:
 
 
 def _load_tenders(connection: Connection) -> list[dict[str, Any]]:
-    rows = connection.execute(text("SELECT id, ocid, agency_id, title FROM tenders")).mappings()
+    rows = connection.execute(
+        text(
+            """
+            SELECT id, ocid, agency_id, title, value_amount, currency,
+                   state_code, lga, fiscal_year
+            FROM tenders
+            """
+        )
+    ).mappings()
     return [dict(row) for row in rows]
 
 
 def _load_awards(connection: Connection) -> list[dict[str, Any]]:
-    rows = connection.execute(text("SELECT id, tender_id, supplier_id FROM awards")).mappings()
+    rows = connection.execute(
+        text(
+            """
+            SELECT id, tender_id, supplier_id, value_amount, currency, awarded_at
+            FROM awards
+            """
+        )
+    ).mappings()
     return [dict(row) for row in rows]
 
 
