@@ -6,8 +6,13 @@ from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
 from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
-from naijaledger.api.queries import TenderNotFoundError, get_public_tender, list_public_tenders
-from naijaledger.api.schemas import Page, PublicTender
+from naijaledger.api.queries import (
+    TenderNotFoundError,
+    get_public_tender,
+    get_public_tender_journey,
+    list_public_tenders,
+)
+from naijaledger.api.schemas import Page, PublicTender, PublicTenderJourney
 
 router = APIRouter(tags=["tenders"])
 
@@ -30,6 +35,26 @@ def list_tenders_endpoint(
         year=year,
     )
     return Page(items=items, limit=limit, offset=offset, count=len(items))
+
+
+@router.get(
+    "/tenders/{tender_id}/journey",
+    response_model=PublicTenderJourney,
+    summary="Allocation journey for one tender",
+    description=(
+        "Agency summary, awards with supplier names, contracts/payments "
+        "(empty arrays when none), and provenance document stubs. "
+        "Does not expose party identifiers or address (spec 0023 PII)."
+    ),
+)
+def get_tender_journey_endpoint(
+    tender_id: UUID,
+    connection: Annotated[Connection, Depends(get_connection)],
+) -> PublicTenderJourney:
+    try:
+        return get_public_tender_journey(connection, tender_id)
+    except TenderNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="tender not found") from exc
 
 
 @router.get("/tenders/{tender_id}", response_model=PublicTender)

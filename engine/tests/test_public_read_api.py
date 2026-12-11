@@ -13,6 +13,8 @@ from naijaledger.anomaly.models import FlagDraft
 from naijaledger.anomaly.service import dismiss_flag, upsert_open_flag
 from naijaledger.api.app import app
 from naijaledger.api.deps import get_connection
+from naijaledger.extractions.models import ExtractionCreate, ProvenanceEdgeCreate
+from naijaledger.extractions.service import create_extraction, create_provenance_edge
 from naijaledger.finance.models import PartyCreate
 from naijaledger.finance.service import create_party
 from naijaledger.sources.models import SourceCreate
@@ -556,3 +558,427 @@ def test_party_query_filters(
     assert len(items) == 1
     assert items[0]["party_type"] == "company"
     assert "Builders" in items[0]["canonical_name"]
+
+
+def test_awards_list_filters_and_empty_page(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    empty = api_client.get("/v1/awards")
+    assert empty.status_code == 200
+    assert empty.json() == {"items": [], "limit": 50, "offset": 0, "count": 0}
+
+    agency = create_party(
+        db_connection,
+        PartyCreate(party_type="agency", canonical_name="Awards List Agency"),
+    )
+    supplier_a = create_party(
+        db_connection,
+        PartyCreate(party_type="company", canonical_name="Supplier A"),
+    )
+    supplier_b = create_party(
+        db_connection,
+        PartyCreate(party_type="company", canonical_name="Supplier B"),
+    )
+    tender_a = db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (ocid, agency_id, title, value_amount)
+            VALUES ('ocds-awards-a', :agency_id, 'Tender A', 100)
+            RETURNING id
+            """
+        ),
+        {"agency_id": agency.id},
+    ).scalar_one()
+    tender_b = db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (ocid, agency_id, title, value_amount)
+            VALUES ('ocds-awards-b', :agency_id, 'Tender B', 200)
+            RETURNING id
+            """
+        ),
+        {"agency_id": agency.id},
+    ).scalar_one()
+    award_a = db_connection.execute(
+        text(
+            """
+            INSERT INTO awards (tender_id, supplier_id, value_amount, awarded_at)
+            VALUES (:tender_id, :supplier_id, 90, TIMESTAMPTZ '2026-08-01T00:00:00Z')
+            RETURNING id
+            """
+        ),
+        {"tender_id": tender_a, "supplier_id": supplier_a.id},
+    ).scalar_one()
+    db_connection.execute(
+        text(
+            """
+            INSERT INTO awards (tender_id, supplier_id, value_amount, awarded_at)
+            VALUES (:tender_id, :supplier_id, 180, TIMESTAMPTZ '2026-09-01T00:00:00Z')
+            """
+        ),
+        {"tender_id": tender_b, "supplier_id": supplier_b.id},
+    )
+
+    by_tender = api_client.get("/v1/awards", params={"tender_id": str(tender_a)})
+    assert by_tender.status_code == 200
+    body = by_tender.json()
+    assert body["count"] == 1
+    item = body["items"][0]
+    assert item["id"] == str(award_a)
+    assert item["tender_id"] == str(tender_a)
+    assert item["supplier_id"] == str(supplier_a.id)
+    assert item["awarded_at"] is not None
+    assert "meta" not in item
+
+    by_supplier = api_client.get("/v1/awards", params={"supplier_id": str(supplier_b.id)})
+    assert by_supplier.status_code == 200
+    assert by_supplier.json()["count"] == 1
+    assert by_supplier.json()["items"][0]["supplier_id"] == str(supplier_b.id)
+
+    none = api_client.get("/v1/awards", params={"tender_id": str(uuid4())})
+    assert none.status_code == 200
+    assert none.json()["count"] == 0
+
+
+def test_tender_journey_shape_pii_and_empty_steps(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    agency = create_party(
+        db_connection,
+        PartyCreate(
+            party_type="agency",
+            canonical_name="Journey Agency",
+            identifiers={"rc": "SECRET-RC"},
+            address={"city": "Ado"},
+        ),
+    )
+    supplier = create_party(
+        db_connection,
+        PartyCreate(
+            party_type="company",
+            canonical_name="Journey Supplier Ltd",
+            identifiers={"tin": "SECRET-TIN"},
+            address={"city": "Ibadan"},
+        ),
+    )
+    tender_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (
+                ocid, agency_id, title, value_amount, state_code, lga, fiscal_year
+            ) VALUES (
+                'ocds-journey-1', :agency_id, 'Journey road', 1000000,
+                'EK', 'Ado-Ekiti', 2026
+            )
+            RETURNING id
+            """
+        ),
+        {"agency_id": agency.id},
+    ).scalar_one()
+    award_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO awards (tender_id, supplier_id, value_amount, awarded_at)
+            VALUES (
+                :tender_id, :supplier_id, 950000,
+                TIMESTAMPTZ '2026-11-15T12:00:00Z'
+            )
+            RETURNING id
+            """
+        ),
+        {"tender_id": tender_id, "supplier_id": supplier.id},
+    ).scalar_one()
+
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Journey Portal",
+            jurisdiction="state",
+            region="Ekiti",
+            category="procurement",
+            url=f"https://example.test/journey/{uuid4().hex}",
+            fetch_method="http",
+            format="html",
+            added_by="test",
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true,
+                'journey-doc-sha', 'sha256/journey-doc-sha'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key, title
+            ) VALUES (
+                :source_id, :fetch_id, 'journey-doc-sha', 'html',
+                'sha256/journey-doc-sha', 'Ekiti portal page'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+    extraction = create_extraction(
+        db_connection,
+        ExtractionCreate(
+            document_id=document_id,
+            method="json",
+            method_version="test-1",
+            derivation="extracted",
+            confidence=1.0,
+            ok=True,
+            payload={"rows": 1},
+            status="parsed",
+        ),
+    )
+    create_provenance_edge(
+        db_connection,
+        ProvenanceEdgeCreate(
+            subject_type="tender",
+            subject_id=tender_id,
+            document_id=document_id,
+            extraction_id=extraction.id,
+            method="json",
+            derivation="extracted",
+            confidence=1.0,
+        ),
+    )
+    create_provenance_edge(
+        db_connection,
+        ProvenanceEdgeCreate(
+            subject_type="award",
+            subject_id=award_id,
+            document_id=document_id,
+            extraction_id=extraction.id,
+            method="json",
+            derivation="extracted",
+            confidence=1.0,
+        ),
+    )
+
+    missing = api_client.get(f"/v1/tenders/{uuid4()}/journey")
+    assert missing.status_code == 404
+
+    response = api_client.get(f"/v1/tenders/{tender_id}/journey")
+    assert response.status_code == 200
+    body = response.json()
+
+    assert body["tender"]["id"] == str(tender_id)
+    assert body["tender"]["ocid"] == "ocds-journey-1"
+    assert "meta" not in body["tender"]
+
+    assert body["agency"] == {
+        "id": str(agency.id),
+        "canonical_name": "Journey Agency",
+        "party_type": "agency",
+    }
+    assert "identifiers" not in body["agency"]
+    assert "address" not in body["agency"]
+
+    assert len(body["awards"]) == 1
+    journey_award = body["awards"][0]
+    assert journey_award["id"] == str(award_id)
+    assert journey_award["value_amount"] == 950000
+    assert journey_award["awarded_at"].startswith("2026-11-15")
+    assert journey_award["supplier"] == {
+        "id": str(supplier.id),
+        "canonical_name": "Journey Supplier Ltd",
+        "party_type": "company",
+    }
+    assert "identifiers" not in journey_award["supplier"]
+    assert "address" not in journey_award["supplier"]
+
+    assert body["contracts"] == []
+    assert body["payments"] == []
+
+    assert body["provenance"]["edge_count"] == 2
+    assert len(body["provenance"]["documents"]) == 1
+    doc = body["provenance"]["documents"][0]
+    assert doc["id"] == str(document_id)
+    assert doc["sha256"] == "journey-doc-sha"
+    assert doc["format"] == "html"
+    assert doc["source_id"] == str(source.id)
+    assert doc["archive_available"] is True
+    assert "archive_key" not in doc
+
+    openapi = api_client.get("/openapi.json")
+    assert openapi.status_code == 200
+    paths = openapi.json()["paths"]
+    assert "/v1/awards" in paths
+    assert "/v1/tenders/{tender_id}/journey" in paths
+
+
+def test_tender_journey_includes_contracts_payments_and_contract_provenance(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    agency = create_party(
+        db_connection,
+        PartyCreate(party_type="agency", canonical_name="Contracted Agency"),
+    )
+    supplier = create_party(
+        db_connection,
+        PartyCreate(party_type="company", canonical_name="Contracted Supplier"),
+    )
+    tender_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (ocid, agency_id, title, value_amount)
+            VALUES ('ocds-journey-contracted', :agency_id, 'With contract', 500)
+            RETURNING id
+            """
+        ),
+        {"agency_id": agency.id},
+    ).scalar_one()
+    award_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO awards (tender_id, supplier_id, value_amount, awarded_at)
+            VALUES (
+                :tender_id, :supplier_id, 500,
+                TIMESTAMPTZ '2026-10-01T00:00:00Z'
+            )
+            RETURNING id
+            """
+        ),
+        {"tender_id": tender_id, "supplier_id": supplier.id},
+    ).scalar_one()
+    contract_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO contracts (
+                award_id, supplier_id, agency_id, value_amount, status, signed_at
+            ) VALUES (
+                :award_id, :supplier_id, :agency_id, 500, 'active',
+                TIMESTAMPTZ '2026-10-02T00:00:00Z'
+            )
+            RETURNING id
+            """
+        ),
+        {
+            "award_id": award_id,
+            "supplier_id": supplier.id,
+            "agency_id": agency.id,
+        },
+    ).scalar_one()
+    payment_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO payments (
+                contract_id, agency_id, beneficiary_id, amount, paid_at, purpose,
+                source_ref, meta
+            ) VALUES (
+                :contract_id, :agency_id, :beneficiary_id, 250,
+                TIMESTAMPTZ '2026-10-15T00:00:00Z', 'First tranche',
+                'pay-ref-secret', CAST(:meta AS jsonb)
+            )
+            RETURNING id
+            """
+        ),
+        {
+            "contract_id": contract_id,
+            "agency_id": agency.id,
+            "beneficiary_id": supplier.id,
+            "meta": '{"internal": true}',
+        },
+    ).scalar_one()
+
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Contract Provenance Source",
+            jurisdiction="federal",
+            category="procurement",
+            url=f"https://example.test/contract-prov/{uuid4().hex}",
+            fetch_method="http",
+            format="json",
+            added_by="test",
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true,
+                'contract-prov-sha', 'sha256/contract-prov-sha'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key
+            ) VALUES (
+                :source_id, :fetch_id, 'contract-prov-sha', 'json',
+                'sha256/contract-prov-sha'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+    extraction = create_extraction(
+        db_connection,
+        ExtractionCreate(
+            document_id=document_id,
+            method="json",
+            method_version="test-1",
+            derivation="extracted",
+            confidence=1.0,
+            ok=True,
+            payload={"contract": True},
+            status="parsed",
+        ),
+    )
+    create_provenance_edge(
+        db_connection,
+        ProvenanceEdgeCreate(
+            subject_type="contract",
+            subject_id=contract_id,
+            document_id=document_id,
+            extraction_id=extraction.id,
+            method="json",
+            derivation="extracted",
+            confidence=1.0,
+        ),
+    )
+
+    response = api_client.get(f"/v1/tenders/{tender_id}/journey")
+    assert response.status_code == 200
+    body = response.json()
+    assert len(body["contracts"]) == 1
+    assert body["contracts"][0]["id"] == str(contract_id)
+    assert body["contracts"][0]["status"] == "active"
+    assert "meta" not in body["contracts"][0]
+
+    assert len(body["payments"]) == 1
+    payment = body["payments"][0]
+    assert payment["id"] == str(payment_id)
+    assert payment["amount"] == 250
+    assert payment["purpose"] == "First tranche"
+    assert "meta" not in payment
+    assert "source_ref" not in payment
+
+    assert body["provenance"]["edge_count"] == 1
+    assert len(body["provenance"]["documents"]) == 1
+    assert body["provenance"]["documents"][0]["id"] == str(document_id)

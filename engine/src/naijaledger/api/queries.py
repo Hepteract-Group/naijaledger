@@ -16,10 +16,16 @@ from naijaledger.api.schemas import (
     PublicAward,
     PublicContract,
     PublicFlag,
+    PublicJourneyAward,
+    PublicJourneyDocument,
+    PublicJourneyProvenance,
     PublicMapState,
     PublicParty,
+    PublicPartySummary,
+    PublicPayment,
     PublicSource,
     PublicTender,
+    PublicTenderJourney,
 )
 from naijaledger.finance.models import Party
 from naijaledger.finance.service import get_party
@@ -506,6 +512,207 @@ def get_public_award(connection: Connection, award_id: UUID) -> PublicAward:
     except NoResultFound as exc:
         raise AwardNotFoundError(str(award_id)) from exc
     return _row_to_award(row)
+
+
+def list_public_awards(
+    connection: Connection,
+    *,
+    limit: int,
+    offset: int,
+    tender_id: UUID | None = None,
+    supplier_id: UUID | None = None,
+) -> list[PublicAward]:
+    clauses = ["1 = 1"]
+    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    if tender_id is not None:
+        clauses.append("a.tender_id = :tender_id")
+        params["tender_id"] = tender_id
+    if supplier_id is not None:
+        clauses.append("a.supplier_id = :supplier_id")
+        params["supplier_id"] = supplier_id
+    where_sql = " AND ".join(clauses)
+    rows = connection.execute(
+        text(
+            f"""
+            SELECT {_AWARD_COLUMNS}
+            FROM {_AWARD_FROM}
+            WHERE {where_sql}
+            ORDER BY a.awarded_at ASC NULLS LAST, a.created_at ASC, a.id ASC
+            LIMIT :limit OFFSET :offset
+            """
+        ),
+        params,
+    ).all()
+    return [_row_to_award(row) for row in rows]
+
+
+def _row_to_payment(row: Row[Any]) -> PublicPayment:
+    m = row._mapping
+    return PublicPayment(
+        id=m["id"],
+        contract_id=m["contract_id"],
+        agency_id=m["agency_id"],
+        beneficiary_id=m["beneficiary_id"],
+        amount=m["amount"],
+        currency=m["currency"],
+        paid_at=m["paid_at"],
+        purpose=m["purpose"],
+        created_at=m["created_at"],
+        updated_at=m["updated_at"],
+    )
+
+
+def _list_contracts_for_tender(connection: Connection, tender_id: UUID) -> list[PublicContract]:
+    rows = connection.execute(
+        text(
+            f"""
+            SELECT {_CONTRACT_COLUMNS}
+            FROM {_CONTRACT_FROM}
+            WHERE a.tender_id = :tender_id
+            ORDER BY c.signed_at ASC NULLS LAST, c.created_at ASC, c.id ASC
+            """
+        ),
+        {"tender_id": tender_id},
+    ).all()
+    return [_row_to_contract(row) for row in rows]
+
+
+def _list_payments_for_tender(connection: Connection, tender_id: UUID) -> list[PublicPayment]:
+    rows = connection.execute(
+        text(
+            """
+            SELECT
+                p.id, p.contract_id, p.agency_id, p.beneficiary_id, p.amount, p.currency,
+                p.paid_at, p.purpose, p.created_at, p.updated_at
+            FROM payments p
+            JOIN contracts c ON c.id = p.contract_id
+            JOIN awards a ON a.id = c.award_id
+            WHERE a.tender_id = :tender_id
+            ORDER BY p.paid_at ASC NULLS LAST, p.created_at ASC, p.id ASC
+            """
+        ),
+        {"tender_id": tender_id},
+    ).all()
+    return [_row_to_payment(row) for row in rows]
+
+
+def _list_journey_awards(connection: Connection, tender_id: UUID) -> list[PublicJourneyAward]:
+    rows = connection.execute(
+        text(
+            """
+            SELECT
+                a.id, a.awarded_at, a.value_amount, a.currency,
+                p.id AS supplier_id, p.canonical_name AS supplier_name,
+                p.party_type AS supplier_type
+            FROM awards a
+            JOIN parties p ON p.id = a.supplier_id
+            WHERE a.tender_id = :tender_id
+            ORDER BY a.awarded_at ASC NULLS LAST, a.created_at ASC, a.id ASC
+            """
+        ),
+        {"tender_id": tender_id},
+    ).all()
+    return [
+        PublicJourneyAward(
+            id=row.id,
+            awarded_at=row.awarded_at,
+            value_amount=row.value_amount,
+            currency=row.currency,
+            supplier=PublicPartySummary(
+                id=row.supplier_id,
+                canonical_name=row.supplier_name,
+                party_type=row.supplier_type,
+            ),
+        )
+        for row in rows
+    ]
+
+
+_JOURNEY_PROVENANCE_SUBJECT_SQL = """
+    (pe.subject_type = 'tender' AND pe.subject_id = :tender_id)
+    OR (
+        pe.subject_type = 'award'
+        AND pe.subject_id IN (
+            SELECT id FROM awards WHERE tender_id = :tender_id
+        )
+    )
+    OR (
+        pe.subject_type = 'contract'
+        AND pe.subject_id IN (
+            SELECT c.id
+            FROM contracts c
+            JOIN awards a ON a.id = c.award_id
+            WHERE a.tender_id = :tender_id
+        )
+    )
+    OR (
+        pe.subject_type = 'payment'
+        AND pe.subject_id IN (
+            SELECT p.id
+            FROM payments p
+            JOIN contracts c ON c.id = p.contract_id
+            JOIN awards a ON a.id = c.award_id
+            WHERE a.tender_id = :tender_id
+        )
+    )
+"""
+
+
+def _journey_provenance(connection: Connection, tender_id: UUID) -> PublicJourneyProvenance:
+    """Edges for tender + its awards/contracts/payments; documents deduped (no archive bytes)."""
+    edge_count = connection.execute(
+        text(
+            f"""
+            SELECT COUNT(*)::int
+            FROM provenance_edges pe
+            WHERE {_JOURNEY_PROVENANCE_SUBJECT_SQL}
+            """
+        ),
+        {"tender_id": tender_id},
+    ).scalar_one()
+    doc_rows = connection.execute(
+        text(
+            f"""
+            SELECT DISTINCT ON (d.id)
+                d.id, d.sha256, d.format, d.source_id,
+                (d.archive_key IS NOT NULL AND btrim(d.archive_key) <> '') AS archive_available
+            FROM provenance_edges pe
+            JOIN documents d ON d.id = pe.document_id
+            WHERE {_JOURNEY_PROVENANCE_SUBJECT_SQL}
+            ORDER BY d.id
+            """
+        ),
+        {"tender_id": tender_id},
+    ).all()
+    documents = [
+        PublicJourneyDocument(
+            id=row.id,
+            sha256=row.sha256,
+            format=row.format,
+            source_id=row.source_id,
+            archive_available=bool(row.archive_available),
+        )
+        for row in doc_rows
+    ]
+    return PublicJourneyProvenance(edge_count=int(edge_count), documents=documents)
+
+
+def get_public_tender_journey(connection: Connection, tender_id: UUID) -> PublicTenderJourney:
+    tender = get_public_tender(connection, tender_id)
+    agency_party = get_public_party(connection, tender.agency_id)
+    agency = PublicPartySummary(
+        id=agency_party.id,
+        canonical_name=agency_party.canonical_name,
+        party_type=agency_party.party_type,
+    )
+    return PublicTenderJourney(
+        tender=tender,
+        agency=agency,
+        awards=_list_journey_awards(connection, tender_id),
+        contracts=_list_contracts_for_tender(connection, tender_id),
+        payments=_list_payments_for_tender(connection, tender_id),
+        provenance=_journey_provenance(connection, tender_id),
+    )
 
 
 def get_public_contract(connection: Connection, contract_id: UUID) -> PublicContract:
