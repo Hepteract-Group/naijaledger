@@ -355,7 +355,10 @@ describe("App routes", () => {
     expect(within(detail).getByText("ocds-ekiti-road-1")).toBeTruthy();
     expect(within(detail).getByText("Agency")).toBeTruthy();
     expect(within(detail).getByText("OCID")).toBeTruthy();
-    expect(within(detail).getAllByText("Not in this archive yet").length).toBeGreaterThanOrEqual(3);
+    expect(within(detail).getByText("Bidding window")).toBeTruthy();
+    // Awards/contract/status APIs absent → unavailable, not a false empty-archive claim.
+    expect(within(detail).getAllByText("Not available yet").length).toBeGreaterThanOrEqual(3);
+    expect(within(detail).getByText("Not in this archive yet")).toBeTruthy();
   });
 
   it("lists sources and drills into detail", async () => {

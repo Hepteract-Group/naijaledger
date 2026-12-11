@@ -93,7 +93,7 @@ export type PublicTenderJourney = {
   };
 };
 
-/** Sibling #227 — 404 until awards/journey API lands. */
+/** Allocation journey (#227) — agency, awards+suppliers, empty contracts/payments. */
 export function fetchTenderJourney(id: string): Promise<PublicTenderJourney> {
   return apiGet<PublicTenderJourney>(`/v1/tenders/${id}/journey`);
 }

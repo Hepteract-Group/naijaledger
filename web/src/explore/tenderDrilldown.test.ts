@@ -3,9 +3,11 @@ import { apiFailure } from "../api/client";
 import type { PublicTender } from "../api/tenders";
 import {
   EMPTY_ARCHIVE_LABEL,
+  UNAVAILABLE_LABEL,
   formatAwardDateLabel,
+  formatAwardValue,
+  formatBiddingWindowSlot,
   formatContractSlot,
-  formatDurationSlot,
   formatStatusSlot,
   mapJourneyAwards,
   resolveTenderDrilldown,
@@ -24,7 +26,7 @@ const tender: PublicTender = {
   state_code: "EK",
   lga: "Ado",
   fiscal_year: 2024,
-  ocp_retrieved_on: null,
+  ocp_retrieved_on: "2024-05-01",
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
 };
@@ -35,41 +37,86 @@ afterEach(() => {
 });
 
 describe("tender drill-down formatters", () => {
-  it("labels missing duration/contract/status without inventing", () => {
-    expect(formatDurationSlot(null, null)).toBe(EMPTY_ARCHIVE_LABEL);
+  it("labels missing bidding window/contract/status without inventing", () => {
+    expect(formatBiddingWindowSlot(null, null)).toBe(EMPTY_ARCHIVE_LABEL);
     expect(formatContractSlot([])).toBe(EMPTY_ARCHIVE_LABEL);
     expect(formatStatusSlot([])).toBe(EMPTY_ARCHIVE_LABEL);
   });
 
-  it("formats bidding window when present", () => {
-    expect(formatDurationSlot("2024-01-01T00:00:00Z", "2024-02-01T00:00:00Z")).toBe(
-      "2024-01-01 → 2024-02-01",
+  it("prefixes bidding window when present", () => {
+    expect(formatBiddingWindowSlot("2024-01-01T00:00:00Z", "2024-02-01T00:00:00Z")).toBe(
+      "Bidding window 2024-01-01 → 2024-02-01",
     );
   });
 
-  it("maps journey awards with supplier names", () => {
-    const items = mapJourneyAwards([
-      {
-        id: "award-1",
-        awarded_at: "2024-06-15T12:00:00Z",
-        value_amount: 50,
-        currency: "NGN",
-        supplier: {
-          id: "supp-1",
-          canonical_name: "Acme Builders",
-          party_type: "company",
+  it("keeps retrieval-date honesty on award amounts", () => {
+    expect(formatAwardValue(50, "NGN", "2024-06-01")).toBe("50 NGN · as of 2024-06-01");
+    expect(formatAwardValue(50, "NGN", null)).toBe("50 NGN");
+  });
+
+  it("maps journey awards with supplier names and tender retrieval date", () => {
+    const items = mapJourneyAwards(
+      [
+        {
+          id: "award-1",
+          awarded_at: "2024-06-15T12:00:00Z",
+          value_amount: 50,
+          currency: "NGN",
+          supplier: {
+            id: "supp-1",
+            canonical_name: "Acme Builders",
+            party_type: "company",
+          },
         },
-      },
-    ]);
+      ],
+      "2024-05-01",
+    );
     expect(items).toEqual([
       {
         id: "award-1",
         awardedAtLabel: "2024-06-15",
         supplierName: "Acme Builders",
-        valueLabel: "50 NGN",
+        valueLabel: "50 NGN · as of 2024-05-01",
       },
     ]);
     expect(formatAwardDateLabel(null)).toBe(EMPTY_ARCHIVE_LABEL);
+  });
+
+  it("formats contract signed date without duplicating status", () => {
+    expect(
+      formatContractSlot([
+        {
+          id: "c1",
+          award_id: null,
+          supplier_id: "s1",
+          agency_id: "a1",
+          value_amount: 1,
+          currency: "NGN",
+          signed_at: "2024-08-01T00:00:00Z",
+          status: "active",
+          ocp_retrieved_on: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ]),
+    ).toBe("Signed 2024-08-01");
+    expect(
+      formatStatusSlot([
+        {
+          id: "c1",
+          award_id: null,
+          supplier_id: "s1",
+          agency_id: "a1",
+          value_amount: 1,
+          currency: "NGN",
+          signed_at: "2024-08-01T00:00:00Z",
+          status: "active",
+          ocp_retrieved_on: null,
+          created_at: "2026-01-01T00:00:00Z",
+          updated_at: "2026-01-01T00:00:00Z",
+        },
+      ]),
+    ).toBe("active");
   });
 });
 
@@ -156,6 +203,17 @@ describe("resolveTenderDrilldown", () => {
                   value_amount: 75,
                   currency: "NGN",
                   awarded_at: "2024-07-01T00:00:00Z",
+                  ocp_retrieved_on: "2024-07-02",
+                  created_at: "2026-01-01T00:00:00Z",
+                  updated_at: "2026-01-01T00:00:00Z",
+                },
+                {
+                  id: "award-other",
+                  tender_id: "dddddddd-dddd-dddd-dddd-dddddddddddd",
+                  supplier_id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
+                  value_amount: 1,
+                  currency: "NGN",
+                  awarded_at: "2024-01-01T00:00:00Z",
                   ocp_retrieved_on: null,
                   created_at: "2026-01-01T00:00:00Z",
                   updated_at: "2026-01-01T00:00:00Z",
@@ -163,7 +221,7 @@ describe("resolveTenderDrilldown", () => {
               ],
               limit: 50,
               offset: 0,
-              count: 1,
+              count: 2,
             }),
           };
         }
@@ -194,13 +252,14 @@ describe("resolveTenderDrilldown", () => {
         id: "award-2",
         awardedAtLabel: "2024-07-01",
         supplierName: "Listed Supplier",
-        valueLabel: "75 NGN",
+        valueLabel: "75 NGN · as of 2024-07-02",
       },
     ]);
-    expect(view.contractLabel).toBe(EMPTY_ARCHIVE_LABEL);
+    expect(view.contractLabel).toBe(UNAVAILABLE_LABEL);
+    expect(view.statusLabel).toBe(UNAVAILABLE_LABEL);
   });
 
-  it("ships name + OCID when awards APIs are absent", async () => {
+  it("ships name + OCID when awards APIs are absent without claiming empty archive", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo) => {
@@ -231,7 +290,45 @@ describe("resolveTenderDrilldown", () => {
     expect(view.ocid).toBe("ocds-ekiti-1");
     expect(view.awardsApiReady).toBe(false);
     expect(view.awards).toEqual([]);
-    expect(view.statusLabel).toBe(EMPTY_ARCHIVE_LABEL);
-    expect(view.durationLabel).toBe(EMPTY_ARCHIVE_LABEL);
+    expect(view.statusLabel).toBe(UNAVAILABLE_LABEL);
+    expect(view.contractLabel).toBe(UNAVAILABLE_LABEL);
+    expect(view.biddingWindowLabel).toBe(EMPTY_ARCHIVE_LABEL);
+  });
+
+  it("uses empty-archive copy when awards API returns zero rows", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/journey")) {
+          return { ok: false, status: 404 };
+        }
+        if (url.includes(`/v1/parties/${tender.agency_id}`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              id: tender.agency_id,
+              party_type: "agency",
+              canonical_name: "Empty Awards Agency",
+              aliases: [],
+              merged_into_id: null,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            }),
+          };
+        }
+        if (url.includes("/v1/awards")) {
+          return {
+            ok: true,
+            json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }),
+          };
+        }
+        return { ok: false, status: 500 };
+      }),
+    );
+
+    const view = await resolveTenderDrilldown(tender);
+    expect(view.awardsApiReady).toBe(true);
+    expect(view.awards).toEqual([]);
   });
 });

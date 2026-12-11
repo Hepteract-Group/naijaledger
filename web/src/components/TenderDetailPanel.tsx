@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import type { PublicTender } from "../api/tenders";
 import {
   EMPTY_ARCHIVE_LABEL,
-  formatDurationSlot,
+  UNAVAILABLE_LABEL,
+  formatBiddingWindowSlot,
   resolveTenderDrilldown,
   type TenderDrilldownView,
 } from "../explore/tenderDrilldown";
@@ -18,6 +19,19 @@ type Enrichment = { kind: "loading" } | { kind: "ready"; view: TenderDrilldownVi
 function displayOrDash(value: string | null | undefined): string {
   const trimmed = value?.trim();
   return trimmed ? trimmed : "—";
+}
+
+function awardsSlotLabel(view: TenderDrilldownView | null, loading: boolean): string {
+  if (loading || !view) {
+    return "Loading…";
+  }
+  if (!view.awardsApiReady) {
+    return UNAVAILABLE_LABEL;
+  }
+  if (view.awards.length === 0) {
+    return EMPTY_ARCHIVE_LABEL;
+  }
+  return "";
 }
 
 export function TenderDetailPanel({
@@ -45,9 +59,12 @@ export function TenderDetailPanel({
               ocid: tender.ocid,
               awards: [],
               awardsApiReady: false,
-              contractLabel: EMPTY_ARCHIVE_LABEL,
-              statusLabel: EMPTY_ARCHIVE_LABEL,
-              durationLabel: formatDurationSlot(tender.bidding_opens_at, tender.bidding_closes_at),
+              contractLabel: UNAVAILABLE_LABEL,
+              statusLabel: UNAVAILABLE_LABEL,
+              biddingWindowLabel: formatBiddingWindowSlot(
+                tender.bidding_opens_at,
+                tender.bidding_closes_at,
+              ),
             },
           });
         }
@@ -58,12 +75,16 @@ export function TenderDetailPanel({
   }, [tender]);
 
   const view = enrichment.kind === "ready" ? enrichment.view : null;
-  const agencyLabel = enrichment.kind === "loading" ? "Loading…" : displayOrDash(view?.agencyName);
+  const loading = enrichment.kind === "loading";
+  const agencyLabel = loading ? "Loading…" : displayOrDash(view?.agencyName);
   const ocidLabel = displayOrDash(view?.ocid ?? tender.ocid);
-  const contractLabel = view?.contractLabel ?? EMPTY_ARCHIVE_LABEL;
-  const statusLabel = view?.statusLabel ?? EMPTY_ARCHIVE_LABEL;
-  const durationLabel =
-    view?.durationLabel ?? formatDurationSlot(tender.bidding_opens_at, tender.bidding_closes_at);
+  const contractLabel = view?.contractLabel ?? UNAVAILABLE_LABEL;
+  const statusLabel = view?.statusLabel ?? UNAVAILABLE_LABEL;
+  const biddingWindowLabel =
+    view?.biddingWindowLabel ??
+    formatBiddingWindowSlot(tender.bidding_opens_at, tender.bidding_closes_at);
+  const awardsText = awardsSlotLabel(view, loading);
+  const showAwardList = Boolean(view?.awardsApiReady && view.awards.length > 0);
 
   return (
     <dl className="detail-panel__dl">
@@ -94,9 +115,7 @@ export function TenderDetailPanel({
       <div>
         <dt>Awards</dt>
         <dd>
-          {enrichment.kind === "loading" ? (
-            "Loading…"
-          ) : view && view.awardsApiReady && view.awards.length > 0 ? (
+          {showAwardList && view ? (
             <ul className="detail-panel__awards">
               {view.awards.map((award) => (
                 <li key={award.id}>
@@ -109,21 +128,21 @@ export function TenderDetailPanel({
               ))}
             </ul>
           ) : (
-            EMPTY_ARCHIVE_LABEL
+            awardsText
           )}
         </dd>
       </div>
       <div>
         <dt>Contract</dt>
-        <dd>{contractLabel}</dd>
+        <dd>{loading ? "Loading…" : contractLabel}</dd>
       </div>
       <div>
         <dt>Status</dt>
-        <dd>{statusLabel}</dd>
+        <dd>{loading ? "Loading…" : statusLabel}</dd>
       </div>
       <div>
-        <dt>Duration</dt>
-        <dd>{durationLabel}</dd>
+        <dt>Bidding window</dt>
+        <dd>{biddingWindowLabel}</dd>
       </div>
       <div>
         <dt>Provenance</dt>
