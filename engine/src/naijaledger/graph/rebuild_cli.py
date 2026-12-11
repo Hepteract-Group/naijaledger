@@ -10,7 +10,7 @@ from naijaledger.db.connection import create_db_engine
 from naijaledger.graph.client import MemgraphClient, memgraph_reachable
 from naijaledger.graph.rebuild import rebuild_finance_graph
 
-logger = logging.getLogger("naijaledger.graph.rebuild")
+logger = logging.getLogger(__name__)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -24,19 +24,23 @@ def main(argv: list[str] | None = None) -> int:
     build_parser().parse_args(argv)
 
     if not memgraph_reachable():
-        logger.error("Memgraph not reachable (set MEMGRAPH_URI / start docker compose memgraph)")
+        logger.error(
+            "Memgraph not reachable "
+            "(set MEMGRAPH_URL or MEMGRAPH_URI / start docker compose memgraph)"
+        )
         return 1
 
     engine = create_db_engine()
     client = MemgraphClient.from_url()
     try:
-        with engine.begin() as connection:
+        with engine.connect() as connection:
             stats = rebuild_finance_graph(connection, client)
         print(f"nodes={stats.nodes} relationships={stats.relationships}")
         logger.info("rebuild complete: nodes=%s relationships=%s", stats.nodes, stats.relationships)
         return 0
     finally:
         client.close()
+        engine.dispose()
 
 
 def run() -> None:
