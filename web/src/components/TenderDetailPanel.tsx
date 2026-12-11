@@ -4,6 +4,7 @@ import {
   EMPTY_ARCHIVE_LABEL,
   UNAVAILABLE_LABEL,
   formatBiddingWindowSlot,
+  formatPortalFieldSlot,
   resolveTenderDrilldown,
   type TenderDrilldownView,
 } from "../explore/tenderDrilldown";
@@ -58,7 +59,11 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
               awards: [],
               awardsApiReady: false,
               contractLabel: UNAVAILABLE_LABEL,
-              statusLabel: UNAVAILABLE_LABEL,
+              statusLabel: tender.portal_status?.trim()
+                ? tender.portal_status.trim()
+                : UNAVAILABLE_LABEL,
+              publicationDateLabel: formatPortalFieldSlot(tender.publication_date),
+              portalClassLabel: formatPortalFieldSlot(tender.portal_class),
               biddingWindowLabel: formatBiddingWindowSlot(
                 tender.bidding_opens_at,
                 tender.bidding_closes_at,
@@ -80,6 +85,9 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
   const ocidLabel = displayOrDash(view?.ocid ?? tender.ocid);
   const contractLabel = view?.contractLabel ?? UNAVAILABLE_LABEL;
   const statusLabel = view?.statusLabel ?? UNAVAILABLE_LABEL;
+  const publicationDateLabel =
+    view?.publicationDateLabel ?? formatPortalFieldSlot(tender.publication_date);
+  const portalClassLabel = view?.portalClassLabel ?? formatPortalFieldSlot(tender.portal_class);
   const biddingWindowLabel =
     view?.biddingWindowLabel ??
     formatBiddingWindowSlot(tender.bidding_opens_at, tender.bidding_closes_at);
@@ -147,6 +155,14 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
       <div>
         <dt>Status</dt>
         <dd>{loading ? "Loading…" : statusLabel}</dd>
+      </div>
+      <div>
+        <dt>Publication date</dt>
+        <dd>{loading ? "Loading…" : publicationDateLabel}</dd>
+      </div>
+      <div>
+        <dt>Portal class</dt>
+        <dd>{loading ? "Loading…" : portalClassLabel}</dd>
       </div>
       <div>
         <dt>Bidding window</dt>

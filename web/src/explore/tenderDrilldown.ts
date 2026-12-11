@@ -32,6 +32,10 @@ export type TenderDrilldownView = {
   awardsApiReady: boolean;
   contractLabel: string;
   statusLabel: string;
+  /** Portal publication date (ISO) when known; empty-archive honesty otherwise. */
+  publicationDateLabel: string;
+  /** Portal contractor class when known; empty-archive honesty otherwise. */
+  portalClassLabel: string;
   /** Bidding window when known; empty archive label otherwise (not contract period). */
   biddingWindowLabel: string;
   /** Live edges from journey or `/provenance`; null when API unavailable. */
@@ -94,6 +98,14 @@ export function formatStatusSlot(
     if (status) {
       return status;
     }
+  }
+  return EMPTY_ARCHIVE_LABEL;
+}
+
+export function formatPortalFieldSlot(value: string | null | undefined): string {
+  const trimmed = value?.trim();
+  if (trimmed) {
+    return trimmed;
   }
   return EMPTY_ARCHIVE_LABEL;
 }
@@ -163,6 +175,9 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
 
   try {
     const journey = await fetchTenderJourney(tender.id);
+    const portalStatus = journey.tender.portal_status ?? tender.portal_status;
+    const publicationDate = journey.tender.publication_date ?? tender.publication_date;
+    const portalClass = journey.tender.portal_class ?? tender.portal_class;
     return {
       agencyName: journey.agency.canonical_name.trim() || null,
       agencyRoles: journey.agency.roles ?? [],
@@ -173,7 +188,9 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
       ),
       awardsApiReady: true,
       contractLabel: formatContractSlot(journey.contracts),
-      statusLabel: formatStatusSlot(journey.contracts),
+      statusLabel: formatStatusSlot(journey.contracts, portalStatus),
+      publicationDateLabel: formatPortalFieldSlot(publicationDate),
+      portalClassLabel: formatPortalFieldSlot(portalClass),
       biddingWindowLabel: formatBiddingWindowSlot(
         journey.tender.bidding_opens_at ?? tender.bidding_opens_at,
         journey.tender.bidding_closes_at ?? tender.bidding_closes_at,
@@ -224,7 +241,10 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
     awardsApiReady,
     // Journey not obtained — do not claim contracts/status are absent from the archive.
     contractLabel: UNAVAILABLE_LABEL,
-    statusLabel: UNAVAILABLE_LABEL,
+    // Portal listing fields are on the tender DTO; use them when present.
+    statusLabel: tender.portal_status?.trim() ? tender.portal_status.trim() : UNAVAILABLE_LABEL,
+    publicationDateLabel: formatPortalFieldSlot(tender.publication_date),
+    portalClassLabel: formatPortalFieldSlot(tender.portal_class),
     biddingWindowLabel,
     provenance,
     provenanceApiReady,

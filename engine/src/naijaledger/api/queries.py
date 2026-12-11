@@ -85,7 +85,10 @@ _TENDER_COLUMNS = """
     CASE
       WHEN meta->>'source_kind' = 'ocp_registry' THEN meta->>'ocp_retrieved_on'
       ELSE NULL
-    END AS ocp_retrieved_on
+    END AS ocp_retrieved_on,
+    COALESCE(meta->>'status_display', meta->>'status_raw') AS portal_status,
+    meta->>'publication_date' AS publication_date,
+    meta->>'portal_class' AS portal_class
 """
 
 _AWARD_COLUMNS = """
@@ -233,6 +236,9 @@ def _row_to_tender(row: Row[Any]) -> PublicTender:
         lga=m.get("lga"),
         fiscal_year=m.get("fiscal_year"),
         ocp_retrieved_on=m.get("ocp_retrieved_on"),
+        portal_status=m.get("portal_status"),
+        publication_date=m.get("publication_date"),
+        portal_class=m.get("portal_class"),
         created_at=m["created_at"],
         updated_at=m["updated_at"],
     )

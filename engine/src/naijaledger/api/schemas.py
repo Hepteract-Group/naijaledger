@@ -82,6 +82,23 @@ class PublicTender(BaseModel):
     lga: str | None = None
     fiscal_year: int | None = None
     ocp_retrieved_on: str | None = None
+    portal_status: str | None = Field(
+        default=None,
+        description=(
+            "Portal-declared procurement listing status (human-readable when known). "
+            "Not OCDS contract.status."
+        ),
+    )
+    publication_date: str | None = Field(
+        default=None,
+        description="Portal publication date (ISO YYYY-MM-DD) when present on the source table.",
+    )
+    portal_class: str | None = Field(
+        default=None,
+        description=(
+            "Portal-declared contractor class / organisation type. Not CAC registry data."
+        ),
+    )
     created_at: datetime
     updated_at: datetime
 

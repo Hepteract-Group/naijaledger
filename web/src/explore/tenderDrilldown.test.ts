@@ -27,6 +27,9 @@ const tender: PublicTender = {
   lga: "Ado",
   fiscal_year: 2024,
   ocp_retrieved_on: "2024-05-01",
+  portal_status: null,
+  publication_date: null,
+  portal_class: null,
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
 };
@@ -41,6 +44,11 @@ describe("tender drill-down formatters", () => {
     expect(formatBiddingWindowSlot(null, null)).toBe(EMPTY_ARCHIVE_LABEL);
     expect(formatContractSlot([])).toBe(EMPTY_ARCHIVE_LABEL);
     expect(formatStatusSlot([])).toBe(EMPTY_ARCHIVE_LABEL);
+  });
+
+  it("prefers portal listing status over empty contracts", () => {
+    expect(formatStatusSlot([], "Valid")).toBe("Valid");
+    expect(formatStatusSlot([], "  Ongoing  ")).toBe("Ongoing");
   });
 
   it("prefixes bidding window when present", () => {
@@ -198,9 +206,54 @@ describe("resolveTenderDrilldown", () => {
     expect(view.awards[0]?.awardedAtLabel).toBe("2024-06-15");
     expect(view.contractLabel).toBe(EMPTY_ARCHIVE_LABEL);
     expect(view.statusLabel).toBe(EMPTY_ARCHIVE_LABEL);
+    expect(view.publicationDateLabel).toBe(EMPTY_ARCHIVE_LABEL);
+    expect(view.portalClassLabel).toBe(EMPTY_ARCHIVE_LABEL);
     expect(view.provenanceApiReady).toBe(true);
     expect(view.provenance?.status).toBe("present");
     expect(view.provenance?.documents[0]?.source_name).toBe("Ekiti OCDS Portal");
+  });
+
+  it("surfaces portal status, publication date, and class from journey tender", async () => {
+    const enriched: PublicTender = {
+      ...tender,
+      portal_status: "Valid",
+      publication_date: "2026-07-06",
+      portal_class: "GOVERNMENT ORGANISATION (GO)",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/journey")) {
+          return {
+            ok: true,
+            json: async () => ({
+              tender: enriched,
+              agency: {
+                id: tender.agency_id,
+                canonical_name: "Ekiti State Ministry",
+                party_type: "agency",
+              },
+              awards: [],
+              contracts: [],
+              payments: [],
+              provenance: {
+                edge_count: 0,
+                status: "missing",
+                documents: [],
+                edges: [],
+              },
+            }),
+          };
+        }
+        throw apiFailure(500);
+      }),
+    );
+
+    const view = await resolveTenderDrilldown(enriched);
+    expect(view.statusLabel).toBe("Valid");
+    expect(view.publicationDateLabel).toBe("2026-07-06");
+    expect(view.portalClassLabel).toBe("GOVERNMENT ORGANISATION (GO)");
   });
 
   it("falls back to party GET + awards list when journey is missing", async () => {

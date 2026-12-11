@@ -142,6 +142,11 @@ def test_map_procurement_method() -> None:
     assert map_procurement_method("SELECTIVE") == "selective"
     assert map_procurement_method("limited") == "limited"
     assert map_procurement_method("direct") == "direct"
+    # JSON sourcer vocabulary (Direct/Open/Selective) — case-fold only, no invention.
+    assert map_procurement_method("Direct") == "direct"
+    assert map_procurement_method("Open") == "open"
+    assert map_procurement_method("Selective") == "selective"
+    assert map_procurement_method("Electronic") is None  # Osun medium ≠ OCDS method
     assert map_procurement_method("other") is None
     assert map_procurement_method(None) is None
 

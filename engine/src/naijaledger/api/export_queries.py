@@ -37,7 +37,10 @@ _TENDER_COLUMNS = """
     CASE
       WHEN meta->>'source_kind' = 'ocp_registry' THEN meta->>'ocp_retrieved_on'
       ELSE NULL
-    END AS ocp_retrieved_on
+    END AS ocp_retrieved_on,
+    COALESCE(meta->>'status_display', meta->>'status_raw') AS portal_status,
+    meta->>'publication_date' AS publication_date,
+    meta->>'portal_class' AS portal_class
 """
 _AWARD_COLUMNS = """
     a.id, a.tender_id, a.supplier_id, a.value_amount, a.currency, a.awarded_at,

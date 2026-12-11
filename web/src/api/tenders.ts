@@ -18,6 +18,12 @@ export type PublicTender = {
   fiscal_year: number | null;
   /** ISO date when amount is from OCP archive (source_kind=ocp_registry). */
   ocp_retrieved_on: string | null;
+  /** Portal-declared listing status (human-readable when known). Not contract.status. */
+  portal_status: string | null;
+  /** Portal publication date (ISO YYYY-MM-DD) when present. */
+  publication_date: string | null;
+  /** Portal-declared contractor class — not CAC. */
+  portal_class: string | null;
   created_at: string;
   updated_at: string;
 };

@@ -234,6 +234,21 @@ def _normalize_tender(
     else:
         fiscal_year = None
 
+    # Portal listing extensions (HTML adapters) → tenders.meta; empty cells stay absent.
+    status_raw = tender.get("nlStatusRaw")
+    if isinstance(status_raw, str) and status_raw.strip():
+        meta["status_raw"] = status_raw.strip()
+    status_display = tender.get("nlStatusDisplay")
+    if isinstance(status_display, str) and status_display.strip():
+        meta["status_display"] = status_display.strip()
+    publication_date = tender.get("nlPublicationDate")
+    if isinstance(publication_date, str) and publication_date.strip():
+        meta["publication_date"] = publication_date.strip()
+    portal_class = tender.get("nlPortalClass")
+    if isinstance(portal_class, str) and portal_class.strip():
+        # Portal-declared contractor class — not CAC / beneficial ownership.
+        meta["portal_class"] = portal_class.strip()
+
     return NormalizedTender(
         ocid=ocid,
         agency_ref=agency_ref,
