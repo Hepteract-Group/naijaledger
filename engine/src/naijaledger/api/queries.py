@@ -222,13 +222,14 @@ def _row_to_public_source(row: Row[Any]) -> PublicSource:
 
 def _row_to_public_party(row: Row[Any]) -> PublicParty:
     mapping = row._mapping
-    meta = mapping.get("meta") if isinstance(mapping.get("meta"), dict) else {}
+    raw_meta = mapping.get("meta")
+    meta: dict[str, Any] = raw_meta if isinstance(raw_meta, dict) else {}
     return PublicParty(
         id=mapping["id"],
         party_type=mapping["party_type"],
         canonical_name=mapping["canonical_name"],
         aliases=list(mapping["aliases"] or []),
-        roles=roles_from_party_meta(mapping.get("meta")),
+        roles=roles_from_party_meta(meta),
         merged_into_id=mapping["merged_into_id"],
         portal_class=(
             meta.get("portal_class") if isinstance(meta.get("portal_class"), str) else None
