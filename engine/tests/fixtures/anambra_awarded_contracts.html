@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><title>Awarded Contracts fixture | Anambra State BPP</title></head>
+<body>
+<!--
+  Fixture shaped like eprocure.bpp.an.gov.ng/awarded_contracts.php (headers probed
+  2026-12-11). Row values are real public award fields from the same portal's
+  award_publication.php leaf (OCIDs + amounts as published) — never invented.
+  Live awarded_contracts.php loads tbody via DataTables AJAX; tests use this
+  static HTML so unit runs need no network.
+-->
+<table class="table" id="contractTable">
+  <thead>
+    <tr>
+      <th>SNO</th>
+      <th>OCID ID</th>
+      <th>Procuring Entity</th>
+      <th>Project Title</th>
+      <th>Contract Amount</th>
+      <th>Release Date</th>
+      <th>Status</th>
+      <th>Contractor/Supplier</th>
+      <th>Budget Year</th>
+      <th>Award Date</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr>
+      <td>1</td>
+      <td>ocds-j74acu-109857-AN/MOL/05-NG</td>
+      <td>Ministry of Lands</td>
+      <td>TOPOGRAPHIC &amp; PERIMETER SURVEYING OF GOVERNMENT ACQUIRED LANDS EZIRA-UMUOMAKU-UMUCHU, ANAMBRA STATE</td>
+      <td>149,751,772</td>
+      <td>2026-06-08</td>
+      <td>Awarded</td>
+      <td>C'LOLOMILO GLOBAL VENTURES</td>
+      <td>2026</td>
+      <td>29-06-2026</td>
+    </tr>
+    <tr>
+      <td>2</td>
+      <td>ocds-j74acu-108889-AN/WRK/01-NG</td>
+      <td>MINISTRY OF WORKS &amp; INFRASTRUCTURE</td>
+      <td>PROPOSED REMODELLING OF PRESIDENTIAL LODGE AT GOVERNMENT HOUSE, AWKA ANAMBRA STATE</td>
+      <td>₦420,245,983.00</td>
+      <td>2026-05-26</td>
+      <td>Awarded</td>
+      <td>O.BEN DEVELOPERS lLIMITED</td>
+      <td>2026</td>
+      <td>29-06-2026</td>
+    </tr>
+    <tr>
+      <!-- Duplicate OCID — loader must keep first only -->
+      <td>3</td>
+      <td>ocds-j74acu-109857-AN/MOL/05-NG</td>
+      <td>Ministry of Lands</td>
+      <td>DUPLICATE ROW SHOULD BE SKIPPED</td>
+      <td>149,751,772</td>
+      <td>2026-06-08</td>
+      <td>Awarded</td>
+      <td>C'LOLOMILO GLOBAL VENTURES</td>
+      <td>2026</td>
+      <td>29-06-2026</td>
+    </tr>
+    <tr>
+      <td>4</td>
+      <td>ocds-j74acu-109158-AN/HLT/02-NG</td>
+      <td>Ministry of Health</td>
+      <td>SUPPLY OF ROUTINE ANC MEDICINES AND ASSOCIATED SERVICES (DRUGS AND OTHER ITEMS)</td>
+      <td>not-a-number</td>
+      <td>2026-05-29</td>
+      <td>Awarded</td>
+      <td>JESSY PHARMACEATICAL COMPANY LIMITED</td>
+      <td>2026</td>
+      <td>29-06-2026</td>
+    </tr>
+  </tbody>
+</table>
+</body>
+</html>

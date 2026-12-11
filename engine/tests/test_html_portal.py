@@ -2,8 +2,9 @@ from pathlib import Path
 
 from sqlalchemy import text
 
-from naijaledger.finance.adapters import EKITI_URL, OSUN_URL, adapter_for_source
+from naijaledger.finance.adapters import ANAMBRA_URL, EKITI_URL, OSUN_URL, adapter_for_source
 from naijaledger.finance.html_portal import (
+    anambra_html_to_ocds_package,
     ekiti_html_to_ocds_package,
     osun_html_to_ocds_package,
     parse_naira_amount,
@@ -28,10 +29,14 @@ _FIXTURES = Path(__file__).parent / "fixtures"
 def test_parse_naira_and_dates() -> None:
     assert parse_naira_amount("₦947,554.05") == 947554.05
     assert parse_naira_amount("N25,000,000.00") == 25_000_000.0
+    assert parse_naira_amount("149,751,772") == 149_751_772.0
     assert parse_naira_amount("not-a-price") is None
+    assert parse_naira_amount("not-a-number") is None
     assert parse_portal_date("Monday, July 6, 2026") == "2026-07-06"
     assert parse_portal_date("2026-08-03 13:28:05") == "2026-08-03"
     assert parse_portal_date("2026-07-13T15:27:58") == "2026-07-13"
+    assert parse_portal_date("29-06-2026") == "2026-06-29"
+    assert parse_portal_date("29-06-2026 13:29:29") == "2026-06-29"
     assert parse_portal_date("") is None
 
 
@@ -373,3 +378,148 @@ def test_osun_ocp_identity_supplier_drift_does_not_double_count(db_connection) -
         ).scalar_one()
         == 1
     )
+
+
+def test_anambra_html_to_ocds_package_fixture() -> None:
+    html = (_FIXTURES / "anambra_awarded_contracts.html").read_bytes()
+    package = anambra_html_to_ocds_package(html, max_rows=10)
+    # 3 distinct OCIDs (duplicate row skipped); unparseable amount still yields a release.
+    assert package["meta"]["release_count"] == 3
+    ocids = {release["ocid"] for release in package["releases"]}
+    assert "ocds-j74acu-109857-AN/MOL/05-NG" in ocids
+    assert "ocds-j74acu-108889-AN/WRK/01-NG" in ocids
+    assert "ocds-j74acu-109158-AN/HLT/02-NG" in ocids
+
+    lands = next(r for r in package["releases"] if "MOL" in r["ocid"])
+    assert lands["tender"]["value"]["amount"] == 149_751_772.0
+    assert lands["tender"]["nlStateCode"] == "AN"
+    assert lands["awards"][0]["date"] == "2026-06-29T00:00:00Z"
+    assert lands["awards"][0]["id"] == "ocds-j74acu-109857-AN/MOL/05-NG-award"
+
+    health = next(r for r in package["releases"] if "HLT" in r["ocid"])
+    assert "value" not in health["tender"]
+    assert "value" not in health["awards"][0]
+
+    releases = normalize_ocds_document(package)
+    assert len(releases) == 3
+    assert all(release.tender is not None for release in releases)
+    assert all(release.awards for release in releases)
+    first = next(r for r in releases if "MOL" in r.ocid)
+    assert first.tender is not None
+    assert first.tender.state_code == "AN"
+    assert first.tender.fiscal_year == 2026
+
+
+def test_adapter_for_anambra_html() -> None:
+    adapter = adapter_for_source(source_url=ANAMBRA_URL, document_format="html")
+    assert adapter is not None
+    assert adapter.adapter_id == "anambra-html-table"
+    assert adapter.method_version == "anambra-html-table-1"
+    assert adapter.identity == "legacy"
+
+
+def test_load_anambra_html_persists_idempotent_with_provenance(db_connection) -> None:
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Anambra fixture source",
+            jurisdiction="state",
+            region="Anambra",
+            category="procurement",
+            url=ANAMBRA_URL,
+            fetch_method="scrapling",
+            format="html",
+            added_by=SEED_ADDED_BY,
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true, 'anambra-html-hash', 'sha256/anambra-html-hash'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key, title
+            ) VALUES (
+                :source_id, :fetch_id, 'anambra-html-hash', 'html',
+                'sha256/anambra-html-hash', 'Anambra fixture'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+
+    html = (_FIXTURES / "anambra_awarded_contracts.html").read_bytes()
+    summary = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        max_rows=10,
+        data_override=html,
+    )
+    assert summary["skipped"] is False
+    assert summary["release_count"] == 3
+    assert summary["tenders_upserted"] == 3
+    assert summary["parties_upserted"] >= 2
+    assert summary["awards_upserted"] >= 2
+
+    tender_count = db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one()
+    assert tender_count == 3
+
+    geo = db_connection.execute(
+        text(
+            """
+            SELECT state_code, fiscal_year FROM tenders
+            WHERE ocid LIKE '%MOL%'
+            """
+        )
+    ).one()
+    assert geo.state_code == "AN"
+    assert geo.fiscal_year == 2026
+
+    health_value = db_connection.execute(
+        text(
+            """
+            SELECT a.value_amount
+            FROM awards a
+            JOIN tenders t ON t.id = a.tender_id
+            WHERE t.ocid LIKE '%HLT%'
+            """
+        )
+    ).scalar_one()
+    assert health_value is None
+
+    edge_count = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM provenance_edges
+            WHERE document_id = :document_id
+              AND subject_type IN ('tender', 'award', 'party')
+            """
+        ),
+        {"document_id": document_id},
+    ).scalar_one()
+    assert edge_count >= 3
+
+    second = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        max_rows=10,
+        data_override=html,
+    )
+    assert second["release_count"] == 3
+    assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count

@@ -17,7 +17,7 @@ from naijaledger.db.connection import create_db_engine
 from naijaledger.documents.models import Document
 from naijaledger.documents.service import get_document
 from naijaledger.fetch.scrapling_fetch import scrapling_fetch_source
-from naijaledger.finance.adapters import EKITI_URL, OSUN_URL
+from naijaledger.finance.adapters import ANAMBRA_URL, EKITI_URL, OSUN_URL
 from naijaledger.finance.normalize_load import run_normalize_load_for_document
 from naijaledger.http.client import create_http_client
 from naijaledger.sources.models import SourceRecord
@@ -25,10 +25,11 @@ from naijaledger.sources.service import list_sources
 
 logger = logging.getLogger("naijaledger.finance.portal_load")
 
-PortalSource = Literal["ekiti", "osun"]
+PortalSource = Literal["ekiti", "anambra", "osun"]
 
 _PORTAL_URLS: dict[PortalSource, str] = {
     "ekiti": EKITI_URL,
+    "anambra": ANAMBRA_URL,
     "osun": OSUN_URL,
 }
 
