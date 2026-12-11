@@ -1,4 +1,4 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun portal-amount-validate ocp-load graph-rebuild demo-load-guard demo-load bootstrap-demo bootstrap
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun ocp-load graph-rebuild demo-load-guard demo-load bootstrap-demo bootstrap
 
 DATABASE_URL ?= postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
 export DATABASE_URL
@@ -96,17 +96,6 @@ portal-load-anambra: seed-sources archive-init
 
 portal-load-osun: seed-sources archive-init
 	cd engine && uv run naijaledger-portal-load --source osun --max-rows $${MAX_ROWS:-100}
-
-# Bounded portal HTML vs Postgres kobo check (expects DB = portal_naira × 100). Exit 1 on mismatch.
-# Deterministic: HTML=engine/tests/fixtures/ekiti_procurements.html make portal-amount-validate
-# Live archive: DATABASE_URL=… make portal-amount-validate
-# Refresh then compare: FETCH=1 make portal-amount-validate
-portal-amount-validate:
-	cd engine && uv run naijaledger-portal-amount-validate \
-		--source $${SOURCE:-ekiti} \
-		--max-rows $${MAX_ROWS:-50} \
-		$(if $(HTML),--html $(HTML),) \
-		$(if $(filter 1,$(FETCH)),--fetch,)
 
 # OCP Data Registry state bulk awards (spec 0041). Requires signed docs/licences/ocp-state-*.md.
 # Optional: MAX_RELEASES=N make ocp-load
