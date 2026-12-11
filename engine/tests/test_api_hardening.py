@@ -67,6 +67,62 @@ def test_rate_limit_returns_429_with_retry_after(
     assert client.get("/health").status_code == 200
 
 
+# Primary SPA routes × StrictMode double-invoke (QA #215). Keep under default 300/min.
+_SPA_PRIMARY_NAV_PATHS: tuple[str, ...] = (
+    "/v1/parties",
+    "/v1/tenders",
+    "/v1/flags",
+    "/v1/facets",
+    "/v1/map/states",
+    "/v1/facets",
+    "/v1/graph/subgraph",
+    "/v1/stories",
+    "/v1/sources",
+    "/v1/facets",
+)
+
+# Product defaults (conftest sets API_RATE_LIMIT_ENABLED=false for unrelated tests).
+_PRODUCT_RATE_LIMIT_PER_MINUTE = 300
+
+
+def test_api_rate_limit_field_default_is_spa_friendly() -> None:
+    per_minute = Settings.model_fields["api_rate_limit_per_minute"].default
+    assert per_minute == _PRODUCT_RATE_LIMIT_PER_MINUTE
+    assert Settings.model_fields["api_rate_limit_enabled"].default is True
+
+
+def test_default_rate_limit_allows_spa_primary_nav(
+    db_connection: Connection,
+) -> None:
+    """Ordinary Explore→Map→Graph→Stories→Sources must not 429 under product defaults."""
+    application = create_app(
+        _settings(
+            api_rate_limit_enabled=True,
+            api_rate_limit_per_minute=_PRODUCT_RATE_LIMIT_PER_MINUTE,
+            api_cors_origins=["http://localhost:5173"],
+        )
+    )
+
+    def _override() -> Generator[Connection, None, None]:
+        yield db_connection
+
+    application.dependency_overrides[get_connection] = _override
+    client = TestClient(application)
+
+    # Two full primary-nav passes (StrictMode-ish + a second click-through).
+    statuses: list[int] = []
+    for _ in range(2):
+        for path in _SPA_PRIMARY_NAV_PATHS:
+            # Duplicate each fetch once to mirror StrictMode effect double-invoke.
+            for _repeat in range(2):
+                response = client.get(path)
+                statuses.append(response.status_code)
+                assert response.status_code != 429, f"{path} returned 429 under defaults"
+
+    assert len(statuses) == 2 * len(_SPA_PRIMARY_NAV_PATHS) * 2
+    assert all(status < 500 for status in statuses)
+
+
 def test_xff_does_not_bypass_when_untrusted(
     db_connection: Connection,
 ) -> None:
