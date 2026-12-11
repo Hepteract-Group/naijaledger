@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { describeApiLoadError, type ApiLoadErrorCopy } from "../api/failureMessage";
 import { fetchFacets, type PublicFacets } from "../api/facets";
@@ -25,6 +25,10 @@ import {
   type SortDir,
 } from "../explore/helpers";
 import { formatAmountFromKobo } from "../money/format";
+
+function placeLabel(row: PublicTender): string {
+  return [row.state_code, row.lga].filter(Boolean).join(" · ") || "—";
+}
 
 type LoadState =
   | { kind: "loading" }
@@ -71,6 +75,7 @@ export function ExplorePage() {
     tenders: number;
     flags: number;
   } | null>(null);
+  const compareStripRef = useRef<HTMLElement | null>(null);
 
   const hasActiveFilters = Boolean(q || partyType || facetState || facetLga || facetYear);
 
@@ -238,6 +243,18 @@ export function ExplorePage() {
     }
     return flags.filter((row) => selected.includes(row.id));
   }, [resource, parties, tenders, flags, selected]);
+
+  // Keep the compare strip in view: it used to sit under a 50-row table (~y 5800).
+  useEffect(() => {
+    const el = compareStripRef.current;
+    if (compareRows.length !== 2 || !el || typeof el.scrollIntoView !== "function") {
+      return;
+    }
+    const reduceMotion =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
+  }, [compareRows.length]);
 
   const rowCount =
     resource === "parties"
@@ -431,6 +448,71 @@ export function ExplorePage() {
       {state.kind === "ok" && !showEmptyPaths ? (
         <div className="explore-grid" id="explore-tabpanel" role="tabpanel">
           <div className="explore-main">
+            {rowCount > 0 ? (
+              <section
+                ref={compareStripRef}
+                className={`compare-panel${selected.length > 0 ? " compare-panel--active" : ""}`}
+                aria-label="Compare selection"
+              >
+                <div className="compare-panel__header">
+                  <h2 className="compare-panel__title">Compare</h2>
+                  {selected.length > 0 ? (
+                    <button
+                      type="button"
+                      className="btn btn--ghost compare-panel__clear"
+                      onClick={() => setSelected([])}
+                    >
+                      Clear selection
+                    </button>
+                  ) : null}
+                </div>
+                {compareRows.length === 2 ? (
+                  <div className="compare-panel__grid">
+                    {compareRows.map((row) => (
+                      <div key={row.id} className="compare-panel__card">
+                        {"canonical_name" in row ? (
+                          <>
+                            <p className="compare-panel__kicker">{row.party_type}</p>
+                            <p className="compare-panel__name">{row.canonical_name}</p>
+                            <p className="compare-panel__meta">
+                              Aliases: {row.aliases.length ? row.aliases.join(", ") : "—"}
+                            </p>
+                          </>
+                        ) : null}
+                        {"title" in row ? (
+                          <>
+                            <p className="compare-panel__kicker">{row.method ?? "tender"}</p>
+                            <p className="compare-panel__name">{row.title}</p>
+                            <p className="compare-panel__meta">Place: {placeLabel(row)}</p>
+                            <p className="compare-panel__meta">Year: {row.fiscal_year ?? "—"}</p>
+                            <p className="compare-panel__meta">
+                              Value:{" "}
+                              {formatAmount(row.value_amount, row.currency, row.ocp_retrieved_on)}
+                            </p>
+                          </>
+                        ) : null}
+                        {"rule" in row ? (
+                          <>
+                            <p className="compare-panel__kicker">{row.severity} · hypothesis</p>
+                            <p className="compare-panel__name">{row.rule}</p>
+                            <p className="compare-panel__meta">
+                              Subject: {row.subject_type}/{row.subject_id}
+                            </p>
+                          </>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="explore-hint">
+                    {selected.length === 1
+                      ? "One row selected — check one more to compare side by side."
+                      : "Check two rows in the Compare column to see them side by side."}
+                  </p>
+                )}
+              </section>
+            ) : null}
+
             {showFilteredEmpty ? (
               <p className="placeholder">
                 {hasActiveFilters
@@ -528,7 +610,7 @@ export function ExplorePage() {
                               {row.title}
                             </button>
                           </td>
-                          <td>{[row.state_code, row.lga].filter(Boolean).join(" · ") || "—"}</td>
+                          <td>{placeLabel(row)}</td>
                           <td>{row.fiscal_year ?? "—"}</td>
                           <td>
                             {formatAmount(row.value_amount, row.currency, row.ocp_retrieved_on)}
@@ -570,48 +652,6 @@ export function ExplorePage() {
                 </table>
               </div>
             )}
-
-            {rowCount > 0 ? (
-              compareRows.length === 2 ? (
-                <section className="compare-panel" aria-label="Compare selection">
-                  <h2 className="compare-panel__title">Compare</h2>
-                  <div className="compare-panel__grid">
-                    {compareRows.map((row) => (
-                      <div key={row.id} className="compare-panel__card">
-                        {"canonical_name" in row ? (
-                          <>
-                            <p className="compare-panel__kicker">{row.party_type}</p>
-                            <p className="compare-panel__name">{row.canonical_name}</p>
-                            <p>Aliases: {row.aliases.length ? row.aliases.join(", ") : "—"}</p>
-                          </>
-                        ) : null}
-                        {"title" in row ? (
-                          <>
-                            <p className="compare-panel__kicker">{row.method ?? "tender"}</p>
-                            <p className="compare-panel__name">{row.title}</p>
-                            <p>
-                              Value:{" "}
-                              {formatAmount(row.value_amount, row.currency, row.ocp_retrieved_on)}
-                            </p>
-                          </>
-                        ) : null}
-                        {"rule" in row ? (
-                          <>
-                            <p className="compare-panel__kicker">{row.severity} · hypothesis</p>
-                            <p className="compare-panel__name">{row.rule}</p>
-                            <p>
-                              Subject: {row.subject_type}/{row.subject_id}
-                            </p>
-                          </>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                </section>
-              ) : (
-                <p className="explore-hint">Select two rows to compare side by side.</p>
-              )
-            ) : null}
           </div>
 
           <aside className="explore-side">
