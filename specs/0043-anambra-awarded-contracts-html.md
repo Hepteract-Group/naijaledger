@@ -82,8 +82,23 @@ Reuse `parse_naira_amount`, OCID regex, and table extraction from
 Live `awarded_contracts.php` serves an empty `<tbody>` and fills rows via DataTables AJAX
 (`AwardContract.fetchAwardedContracts`). Static scrapling archives the shell; fixture HTML
 embeds the probed header row plus real public OCIDs/amounts from the same portal family.
-Ops: `make portal-load-anambra` / `naijaledger-portal-load --source anambra` (use
-`--html-path` for a saved populated table until a dynamic-fetch follow-up). Follow-up: #246.
+Ops: `make portal-load-anambra` / `naijaledger-portal-load --source anambra`.
+
+### Live fetch (#246, 2026-12-11)
+
+`portal-load-anambra` no longer depends on `--html-path` for populated rows:
+
+1. Prefer `POST https://eprocure.bpp.an.gov.ng/api/api-request.php` with
+   `act=AwardContract.fetchAwardedContracts` (the page’s relative
+   `admin/api/api-request.php` is a 404; Playwright rewrite still gets 403 without a
+   portal-issued access code — no credential stuffing).
+2. On API success, render awarded_contracts-shaped HTML for the existing
+   `anambra-html-table` adapter (no second parser).
+3. Otherwise reshape public `award_publication.php` (same host; published CONTRACT PRICE /
+   OCID / successful bidder) into that table shape and archive it.
+
+See `engine/src/naijaledger/finance/anambra_awarded_fetch.py` and
+`docs/learnings/2026-12-11-anambra-datatables-ajax-fetch.md`.
 
 ## 6. Risks & mitigations
 

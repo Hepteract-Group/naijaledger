@@ -18,6 +18,8 @@ from naijaledger.fetch.link_discovery import (
     absorb_batch_summary,
     discover_and_fetch_catalog_children,
 )
+from naijaledger.finance.adapters import ANAMBRA_URL, normalize_source_url
+from naijaledger.finance.anambra_awarded_fetch import anambra_awarded_fetch_source
 from naijaledger.http.client import create_http_client
 from naijaledger.sources.health import validate_probe_url
 from naijaledger.sources.models import SourceRecord
@@ -93,6 +95,19 @@ def scrapling_fetch_source(
         raise ValueError(msg)
 
     when = requested_at or now_utc()
+    # Anambra awards leaf: empty DataTables shell via static scrapling — use populated fetch.
+    if normalize_source_url(source.url) == normalize_source_url(ANAMBRA_URL):
+        return anambra_awarded_fetch_source(
+            connection,
+            source,
+            minio_client=minio_client,
+            bucket=bucket,
+            requested_at=when,
+            settings=settings,
+            http_client=http_client,
+            max_rows=None,
+        )
+
     page = fetch_url_with_scrapling(source.url, settings=settings)
     result = persist_fetch_capture(
         connection,

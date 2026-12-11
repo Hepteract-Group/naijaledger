@@ -74,7 +74,12 @@ make portal-load-osun MAX_ROWS=100    # Osun awarded-contracts HTML (identity=oc
 
 `make docker-up` / `dev-web` / `dev-engine` never fetch portal data. Use `demo-load` (or `DEMO_LOAD=1 make bootstrap`) when you want a demo-ready DB/graph. The target refuses non-local `DATABASE_URL` hosts unless you set `DEMO_LOAD_ALLOW_REMOTE=1`.
 
-Anambra’s live `awarded_contracts.php` fills its table via DataTables AJAX; static scrapling archives the shell. Prefer `--html-path` with a saved populated table (or follow-up #246) for live rows. Fixture tests cover the mapper without network.
+Anambra live load (`make portal-load-anambra`) tries the DataTables API
+(`POST /api/api-request.php`, `AwardContract.fetchAwardedContracts`), then falls back to
+reshaping public `award_publication.php` into the awarded_contracts table shape for the
+existing mapper — never invents amounts. Endpoint discovery:
+`docs/learnings/2026-12-11-anambra-datatables-ajax-fetch.md`. Fixture tests cover mapper +
+reshape without network.
 
 Acceptance curls (with engine up):
 
