@@ -44,35 +44,35 @@ Prerequisites: [uv](https://docs.astral.sh/uv/), [pnpm](https://pnpm.io/), Make.
 
 ```bash
 make install          # uv sync + pnpm install
-make docker-up        # Postgres, MinIO, Memgraph (see docker-compose.yml)
-make bootstrap        # migrate + seed sources + MinIO archive bucket (no portal fetch)
-# Optional — demo-ready Explore/Map/Graph (bounded network; safe to re-run):
-make demo-load        # alias: make bootstrap-demo
-# Or in one step after docker-up: DEMO_LOAD=1 make bootstrap
+make local-up         # docker-up + bootstrap (migrate/seed/archive + multi-state demo-load)
+# Equivalent pieces: make docker-up && make bootstrap
 make dev-engine       # API on http://localhost:8000/health
-make dev-web          # UI on http://localhost:5173 (or next free port); does NOT auto-load demo data
+make dev-web          # UI on http://localhost:5173 (or next free port)
 make lint typecheck test
 ```
 
 ### Demo data (Explore / Map / Graph non-empty)
 
-Seed alone leaves tenders/map/graph empty. `make demo-load` (alias `bootstrap-demo`) is the **opt-in**, idempotent one-shot after seed: archive-init, bounded Ekiti portal-load (`MAX_ROWS` default 100), then graph-rebuild.
+**Local startup triggers the load.** `make bootstrap` (and `make local-up`) runs `demo-load` after migrate/seed/archive so Explore is not empty and not Ekiti-only. Escape hatch for empty-stack work: `SKIP_DEMO_LOAD=1 make bootstrap`.
 
-**Demo seed ≠ national coverage.** This loads a capped Ekiti sample so Explore/Map/Graph are non-empty locally. It is not all-state product coverage (see multi-state loaders / #189 / #198).
+`make demo-load` (alias `bootstrap-demo`) is idempotent and safe to re-run: capped portal loads for **Ekiti + Anambra + Osun** (`MAX_ROWS` default 100 each), then graph-rebuild. Partial portal failure warns and continues if at least one source loads.
+
+**Demo sample ≠ national coverage.** Only states with shipped HTML portal loaders appear. Other states still need fetchers (see open loader issues).
 
 ```bash
-make demo-load                        # opt-in after docker-up / bootstrap
-# Equivalent pieces (still available):
-# make portal-load-ekiti MAX_ROWS=100
-# make graph-rebuild
-make portal-load-anambra MAX_ROWS=100 # Anambra awarded-contracts HTML (identity=legacy; #189)
+make local-up                         # founder / local-run one-command data plane + load
+make demo-load                        # re-run load only (idempotent)
+# Per-source pieces (still available):
+make portal-load-ekiti MAX_ROWS=100
+make portal-load-anambra MAX_ROWS=100 # Anambra awarded-contracts HTML (identity=legacy; #189/#246)
 make portal-load-osun MAX_ROWS=100    # Osun awarded-contracts HTML (identity=ocp; converges with OCP archive)
+make graph-rebuild
 # optional denser load (skips states without an open licence record):
 # make ocp-load MAX_RELEASES=20
 # make graph-rebuild
 ```
 
-`make docker-up` / `dev-web` / `dev-engine` never fetch portal data. Use `demo-load` (or `DEMO_LOAD=1 make bootstrap`) when you want a demo-ready DB/graph. The target refuses non-local `DATABASE_URL` hosts unless you set `DEMO_LOAD_ALLOW_REMOTE=1`.
+Bare `make docker-up` / `dev-web` / `dev-engine` do not fetch portal data by themselves — the load runs when you `bootstrap` / `local-up` (or call `demo-load`). The target refuses non-local `DATABASE_URL` hosts unless you set `DEMO_LOAD_ALLOW_REMOTE=1`.
 
 Anambra live load (`make portal-load-anambra`) tries the DataTables API
 (`POST /api/api-request.php`, `AwardContract.fetchAwardedContracts`), then falls back to
@@ -85,11 +85,13 @@ Acceptance curls (with engine up):
 
 ```bash
 curl -s 'http://localhost:8000/v1/tenders?limit=1'          # count/items > 0
-curl -s 'http://localhost:8000/v1/map/states'               # ≥1 state with tender_count > 0
+curl -s 'http://localhost:8000/v1/map/states'               # ≥1 state with tender_count > 0 (expect EK+AN+OS)
 curl -s 'http://localhost:8000/v1/graph/subgraph?limit=10'  # available=true, nodes non-empty
+# Place column / state mix:
+# curl -s 'http://localhost:8000/v1/tenders?limit=200' | jq '[.items[].state_code] | group_by(.) | map({state:.[0], n:length})'
 ```
 
-Re-running `demo-load` / `portal-load-ekiti` / `portal-load-anambra` / `portal-load-osun` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
+Re-running `local-up` / `bootstrap` / `demo-load` / per-source portal-load / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
 
 Copy `.env.example` to `.env` for local overrides. OpenAPI → TS types: `make generate-api` (engine must be running).
 

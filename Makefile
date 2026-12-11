@@ -1,4 +1,9 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun ocp-load graph-rebuild demo-load-guard demo-load bootstrap-demo bootstrap
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun ocp-load graph-rebuild demo-load-guard demo-load bootstrap-demo bootstrap local-up
+
+# Prefer local .env (gitignored) so make bootstrap/demo-load hit the same DB as dev-engine.
+# Do not commit .env. Missing file is fine — defaults below apply.
+-include .env
+export
 
 DATABASE_URL ?= postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
 export DATABASE_URL
@@ -135,28 +140,57 @@ demo-load-guard:
 	    if [ "$(DEMO_LOAD_ALLOW_REMOTE)" != "1" ]; then \
 	      echo "demo-load refused: DATABASE_URL host is not localhost/127.0.0.1/::1."; \
 	      echo "  DATABASE_URL=$(DATABASE_URL)"; \
-	      echo "This target is for local compose demos only (bounded Ekiti sample ≠ national coverage)."; \
+	      echo "This target is for local compose demos only (capped EK+AN+OS sample ≠ national coverage)."; \
 	      echo "Override only intentionally: DEMO_LOAD_ALLOW_REMOTE=1 make demo-load"; \
 	      exit 1; \
 	    fi; \
 	    echo "demo-load: DEMO_LOAD_ALLOW_REMOTE=1 set; proceeding despite non-local DATABASE_URL." ;; \
 	esac
 
-# One-shot local demo readiness (idempotent; safe to re-run). Opt-in only — not wired to docker-up/dev-*.
-# After seed-sources + archive-init: bounded Ekiti portal-load (MAX_ROWS default 100) + graph-rebuild.
-# Demo seed ≠ national coverage (see multi-state loaders #189/#198).
-demo-load: demo-load-guard portal-load-ekiti graph-rebuild
-	@echo "demo-load complete (bounded Ekiti portal + graph)."
-	@echo "Note: demo seed ≠ national coverage — Explore/Map/Graph show an Ekiti sample, not all states."
+# Local demo readiness (idempotent; safe to re-run). Loads every HTML portal adapter we ship:
+# Ekiti + Anambra + Osun (MAX_ROWS default 100 each), then graph-rebuild.
+# Demo sample ≠ national coverage — Lagos/Jigawa/etc. still need loaders (#190/#199/…).
+# Partial portal failure warns and continues; exits non-zero only if every portal fails.
+demo-load: demo-load-guard seed-sources archive-init
+	@failed=""; ok=0; \
+	for src in ekiti anambra osun; do \
+	  echo "demo-load: portal $$src (MAX_ROWS=$${MAX_ROWS:-100})"; \
+	  if (cd engine && uv run naijaledger-portal-load --source $$src --max-rows $${MAX_ROWS:-100}); then \
+	    ok=$$((ok + 1)); \
+	  else \
+	    echo "demo-load: WARNING — $$src portal-load failed; continuing with remaining sources"; \
+	    failed="$$failed $$src"; \
+	  fi; \
+	done; \
+	$(MAKE) graph-rebuild; \
+	if [ "$$ok" -eq 0 ]; then \
+	  echo "demo-load failed: no portal sources loaded.$$failed"; \
+	  exit 1; \
+	fi; \
+	if [ -n "$$failed" ]; then \
+	  echo "demo-load complete with partial failure:$$failed ($$ok source(s) ok + graph)."; \
+	else \
+	  echo "demo-load complete (capped EK+AN+OS portals + graph)."; \
+	fi; \
+	echo "Note: demo sample ≠ national coverage — only states with shipped loaders."
 
 bootstrap-demo: demo-load
 
-# After docker-up: schema + source catalog + archive bucket (no portal fetch by default).
-# Opt-in demo: DEMO_LOAD=1 make bootstrap  (DEMO=1 accepted as synonym)
+# After docker-up: schema + source catalog + archive + multi-state demo-load (local startup path).
+# Escape hatch for empty-stack work: SKIP_DEMO_LOAD=1 make bootstrap
+# DEMO_LOAD=1 / DEMO=1 retained as no-ops (load is now the default).
 bootstrap: seed-sources archive-init
-ifneq (,$(filter 1,$(DEMO_LOAD) $(DEMO)))
-	$(MAKE) demo-load
+ifneq (,$(filter 1,$(SKIP_DEMO_LOAD)))
+	@echo "bootstrap: SKIP_DEMO_LOAD=1 — migrate/seed/archive only (no portal fetch)."
+	@echo "Note: Explore/Map/Graph stay empty until you run make demo-load (or omit SKIP_DEMO_LOAD)."
 else
-	@echo "bootstrap: migrate/seed/archive done. For Explore/Map/Graph demo data: make demo-load (or DEMO_LOAD=1 make bootstrap)"
-	@echo "Note: demo seed ≠ national coverage."
+	$(MAKE) demo-load
 endif
+
+# One-command local data plane + multi-state demo load (founder / local-run path).
+# Does not start long-running app processes — then: make dev-engine & make dev-web.
+local-up: docker-up
+	$(MAKE) bootstrap
+	@echo "local-up complete (compose + multi-state demo-load)."
+	@echo "Next: make dev-engine   # :8000"
+	@echo "      make dev-web      # :5173"
