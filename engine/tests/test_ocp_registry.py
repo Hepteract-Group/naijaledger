@@ -125,6 +125,25 @@ def test_parse_licence_field_real_edo_page() -> None:
     assert licence_matches_record(field, record)
 
 
+def test_parse_licence_field_publisher_prefix() -> None:
+    """Live OCP HTML (2026-12) uses <dt>Publisher's license:</dt>."""
+    html = """
+    <dl>
+      <dt>Publisher's license:</dt>
+      <dd><a href="https://opendatacommons.org/licenses/pddl/">Open Data Commons Public Domain Dedication and Licence (PDDL)</a></dd>
+    </dl>
+    """
+    field = parse_licence_field(html)
+    assert field is not None
+    assert "Public Domain Dedication" in field
+    # Bare License: still works for older fixtures / pages.
+    bare = parse_licence_field(
+        "<dt>License:</dt><dd>Open Data Commons Public Domain Dedication and Licence (PDDL)</dd>"
+    )
+    assert bare is not None
+    assert "Public Domain Dedication" in bare
+
+
 def test_licence_matches_short_form() -> None:
     record = parse_licence_record(
         f"**Licence phrase as read**: {_LICENCE_PHRASE}\n"
