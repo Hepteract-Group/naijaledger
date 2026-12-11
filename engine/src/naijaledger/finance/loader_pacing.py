@@ -125,14 +125,29 @@ def backoff_delay_s(pacing: LoaderPacing, attempt: int) -> float:
     return _with_jitter(raw, pacing.jitter_ratio)
 
 
+def retry_after_seconds(headers: dict[str, str] | object, *, fallback: float) -> float:
+    """Read Retry-After (seconds) from response headers when present."""
+    get = getattr(headers, "get", None)
+    raw = get("Retry-After") if callable(get) else None
+    if raw is None or str(raw).strip() == "":
+        return fallback
+    try:
+        return max(float(raw), 0.0)
+    except ValueError:
+        return fallback
+
+
 def sleep_backoff(
     pacing: LoaderPacing,
     attempt: int,
     *,
     reason: str = "",
     sleep: Callable[[float], None] = time.sleep,
+    retry_after_s: float | None = None,
 ) -> None:
     delay = backoff_delay_s(pacing, attempt)
+    if retry_after_s is not None:
+        delay = max(delay, float(retry_after_s))
     if reason:
         logger.info("loader backoff attempt=%s delay=%.2fs reason=%s", attempt, delay, reason)
     else:

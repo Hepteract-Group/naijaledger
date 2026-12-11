@@ -5,7 +5,9 @@ from naijaledger.finance.loader_pacing import (
     backoff_delay_s,
     pace_between_requests,
     pacing_from_settings,
+    retry_after_seconds,
     should_retry_status,
+    sleep_backoff,
     validate_pacing,
 )
 
@@ -50,3 +52,16 @@ def test_pacing_from_settings_object() -> None:
     assert pacing.request_delay_s == 0.2
     assert pacing.concurrency == 2
     assert pacing.max_retries == 3
+
+
+def test_retry_after_seconds_parses_header() -> None:
+    assert retry_after_seconds({"Retry-After": "12"}, fallback=1.0) == 12.0
+    assert retry_after_seconds({}, fallback=3.0) == 3.0
+    assert retry_after_seconds({"Retry-After": "nope"}, fallback=2.5) == 2.5
+
+
+def test_sleep_backoff_honours_retry_after_floor() -> None:
+    slept: list[float] = []
+    pacing = LoaderPacing(backoff_base_s=1.0, backoff_max_s=60.0, jitter_ratio=0.0)
+    sleep_backoff(pacing, 0, sleep=slept.append, retry_after_s=8.0)
+    assert slept == [8.0]

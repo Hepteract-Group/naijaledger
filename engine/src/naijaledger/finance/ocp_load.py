@@ -26,6 +26,7 @@ from naijaledger.finance.loader_pacing import (
     LoaderPacing,
     pace_between_publications,
     pacing_from_settings,
+    retry_after_seconds,
     should_retry_status,
     sleep_backoff,
 )
@@ -144,11 +145,13 @@ def _request_with_retry(
                     "OCP request retry exhausted url=%s status=%s", url, response.status_code
                 )
                 return "fetch_failed"
+            retry_after = retry_after_seconds(response.headers, fallback=0.0)
             sleep_backoff(
                 pacing,
                 attempt,
                 reason=f"http_{response.status_code}",
                 sleep=hooks.sleep,
+                retry_after_s=retry_after,
             )
             continue
         if response.status_code >= 400:
@@ -192,11 +195,13 @@ def _download_body_capped(
                             response.status_code,
                         )
                         return "fetch_failed"
+                    retry_after = retry_after_seconds(response.headers, fallback=0.0)
                     sleep_backoff(
                         pacing,
                         attempt,
                         reason=f"http_{response.status_code}",
                         sleep=hooks.sleep,
+                        retry_after_s=retry_after,
                     )
                     continue
                 if response.status_code >= 400:
