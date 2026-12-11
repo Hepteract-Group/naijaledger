@@ -305,11 +305,101 @@ describe("App routes", () => {
     expect(await screen.findByText("Ministry A")).toBeTruthy();
     fireEvent.click(screen.getByRole("checkbox", { name: /compare ministry a/i }));
     fireEvent.click(screen.getByRole("checkbox", { name: /compare vendor b/i }));
-    expect(await screen.findByRole("heading", { name: "Compare" })).toBeTruthy();
-    expect(screen.getAllByText("Vendor B").length).toBeGreaterThanOrEqual(2);
+    const compare = await screen.findByLabelText("Compare selection");
+    expect(within(compare).getByRole("heading", { name: "Compare" })).toBeTruthy();
+    expect(within(compare).getByText("Vendor B")).toBeTruthy();
+    expect(within(compare).getByText("Ministry A")).toBeTruthy();
     // Distribution chart stays hidden until ≥3 rows.
     expect(screen.queryByLabelText("Org types")).toBeNull();
     expect(screen.queryByLabelText("Party types")).toBeNull();
+  });
+
+  it("compares two contracts above the table (not below the fold)", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    Element.prototype.scrollIntoView = vi.fn();
+    const tenders = [
+      {
+        id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        ocid: "ocds-a",
+        agency_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        title: "Road package A",
+        method: "open",
+        value_amount: 100_000_00,
+        currency: "NGN",
+        bidding_opens_at: null,
+        bidding_closes_at: null,
+        state_code: "EK",
+        lga: "Ado",
+        fiscal_year: 2024,
+        ocp_retrieved_on: null,
+        portal_status: null,
+        publication_date: null,
+        portal_class: null,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-02T00:00:00Z",
+      },
+      {
+        id: "cccccccc-cccc-cccc-cccc-cccccccccccc",
+        ocid: "ocds-b",
+        agency_id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        title: "Clinic package B",
+        method: "selective",
+        value_amount: 250_000_00,
+        currency: "NGN",
+        bidding_opens_at: null,
+        bidding_closes_at: null,
+        state_code: "OS",
+        lga: "Osogbo",
+        fiscal_year: 2025,
+        ocp_retrieved_on: null,
+        portal_status: null,
+        publication_date: null,
+        portal_class: null,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-03T00:00:00Z",
+      },
+    ];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/v1/facets")) {
+          return { ok: true, json: async () => ({ states: [], years: [], lgas: [] }) };
+        }
+        if (url.includes("/v1/tenders")) {
+          return {
+            ok: true,
+            json: async () => ({ items: tenders, limit: 50, offset: 0, count: 2 }),
+          };
+        }
+        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+      }),
+    );
+
+    render(<App />);
+    clickNav("Explore");
+    await screen.findByRole("heading", { name: "Follow a trail" });
+    fireEvent.click(screen.getByRole("tab", { name: "Contracts" }));
+    expect(await screen.findByText("Road package A")).toBeTruthy();
+
+    const compare = screen.getByLabelText("Compare selection");
+    expect(within(compare).getByText(/check two rows/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /compare road package a/i }));
+    expect(within(compare).getByText(/one row selected/i)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: /compare clinic package b/i }));
+    expect(within(compare).getByText("Road package A")).toBeTruthy();
+    expect(within(compare).getByText("Clinic package B")).toBeTruthy();
+    expect(within(compare).getByText(/Place: EK · Ado/i)).toBeTruthy();
+    expect(within(compare).getByText(/Place: OS · Osogbo/i)).toBeTruthy();
+    expect(within(compare).getByText(/Year: 2024/i)).toBeTruthy();
+    expect(within(compare).getByText(/Year: 2025/i)).toBeTruthy();
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+
+    fireEvent.click(within(compare).getByRole("button", { name: /clear selection/i }));
+    expect(within(compare).getByText(/check two rows/i)).toBeTruthy();
   });
 
   it("shows portal Class / Asset / Employees on company detail cards", async () => {
