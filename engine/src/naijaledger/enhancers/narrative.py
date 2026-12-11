@@ -98,9 +98,7 @@ def enqueue_enhancer_for_review(
     if not enhancer.outbound_url:
         raise EnhancerValidationError("outbound_url is required before enqueue")
     if not (enhancer.summary or enhancer.excerpt or enhancer.lede):
-        raise EnhancerValidationError(
-            "summary, excerpt, or lede is required before enqueue"
-        )
+        raise EnhancerValidationError("summary, excerpt, or lede is required before enqueue")
 
     draft = build_enhancer_narrative_draft(enhancer)
     document = NarrativeStoryDocument.model_validate(draft["narrative"])
