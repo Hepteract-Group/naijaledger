@@ -470,6 +470,13 @@ describe("App routes", () => {
     expect(await screen.findByText(/live network of agencies/i)).toBeTruthy();
     expect(screen.getByText("Live")).toBeTruthy();
     expect(screen.getByTestId("graph-canvas")).toBeTruthy();
+    const starter = screen.getByLabelText("Start from");
+    expect((starter as HTMLSelectElement).value).toBe("live");
+    fireEvent.change(starter, { target: { value: "sample" } });
+    expect(
+      await screen.findByText(/showing a labelled sample\. these are not published claims/i),
+    ).toBeTruthy();
+    expect(screen.queryByText(/live network has no connections yet/i)).toBeNull();
   });
 
   it("opens the demo map page from nav", async () => {

@@ -86,7 +86,7 @@ export function MapPage() {
 
   useEffect(() => {
     let cancelled = false;
-    void fetchSources({ limit: 100 })
+    void fetchSources({ status: "approved", limit: 100 })
       .then((page) => {
         if (cancelled) {
           return;

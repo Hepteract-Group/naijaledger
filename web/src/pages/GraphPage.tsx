@@ -118,7 +118,9 @@ export function GraphPage() {
     load.kind === "loading"
       ? "Loading connections…"
       : showingSample
-        ? "The live network has no connections yet, so here is a labelled sample. These are not published claims."
+        ? liveAvailable
+          ? "Showing a labelled sample. These are not published claims. Switch to Live network to see the archive."
+          : "The live network has no connections yet, so here is a labelled sample. These are not published claims."
         : "Live network of agencies, companies, and contracts";
 
   const patchParams = (patch: Record<string, string | null>) => {
@@ -370,8 +372,8 @@ export function GraphPage() {
           <section className="graph-panel">
             <h2 className="graph-side__title">How to read</h2>
             <p className="graph-side__hint">
-              Green = people/orgs · Blue = contracts · Gold = awards. Drag the web; search focuses a
-              node.
+              Green = people/orgs · Blue = tenders · Gold = awards · Grey = signed deals. Drag the
+              web; search focuses a node.
             </p>
           </section>
 

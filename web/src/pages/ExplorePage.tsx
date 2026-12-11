@@ -289,7 +289,7 @@ export function ExplorePage() {
       {ledgerEmpty && ledgerCounts ? (
         <DataModeBanner
           mode="empty"
-          message={`${sourceCount ?? 0} sources registered · ${ledgerCounts.parties} parties · ${ledgerCounts.tenders} tenders. Pick a starting path below.`}
+          message={`${sourceCount ?? 0} sources registered · ${ledgerCounts.parties} people & orgs · ${ledgerCounts.tenders} contracts. Pick a starting path below.`}
         />
       ) : null}
 
