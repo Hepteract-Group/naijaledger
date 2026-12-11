@@ -12,6 +12,7 @@ import { DataModeBanner } from "../components/DataModeBanner";
 import { DistributionChart } from "../components/DistributionChart";
 import { FacetBar } from "../components/FacetBar";
 import { InfoTip } from "../components/InfoTip";
+import { TenderDetailPanel } from "../components/TenderDetailPanel";
 import { geoYearFacetPatch, parseFacetYear, parseGeoYearFacets } from "../explore/facets";
 import {
   countBy,
@@ -672,40 +673,11 @@ export function ExplorePage() {
                   </dl>
                 ) : null}
                 {detail.resource === "tenders" ? (
-                  <dl className="detail-panel__dl">
-                    <div>
-                      <dt>Title</dt>
-                      <dd>{detail.row.title}</dd>
-                    </div>
-                    <div>
-                      <dt>Value</dt>
-                      <dd>
-                        {formatAmount(
-                          detail.row.value_amount,
-                          detail.row.currency,
-                          detail.row.ocp_retrieved_on,
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>State / LGA</dt>
-                      <dd>
-                        {[detail.row.state_code, detail.row.lga].filter(Boolean).join(" · ") || "—"}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Year</dt>
-                      <dd>{detail.row.fiscal_year ?? "—"}</dd>
-                    </div>
-                    <div>
-                      <dt>Provenance</dt>
-                      <dd>
-                        {detail.row.ocp_retrieved_on
-                          ? `From the public archive · retrieved ${formatRetrieved(detail.row.ocp_retrieved_on)}`
-                          : "From the public archive · retrieval date unknown"}
-                      </dd>
-                    </div>
-                  </dl>
+                  <TenderDetailPanel
+                    tender={detail.row}
+                    formatAmount={formatAmount}
+                    formatRetrieved={formatRetrieved}
+                  />
                 ) : null}
                 {detail.resource === "flags" ? (
                   <dl className="detail-panel__dl">
