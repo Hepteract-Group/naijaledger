@@ -6,6 +6,8 @@ export type PublicParty = {
   party_type: string;
   canonical_name: string;
   aliases: string[];
+  /** OCDS roles from meta.roles (buyer / procuringentity / supplier); empty when unknown. */
+  roles: string[];
   merged_into_id: string | null;
   created_at: string;
   updated_at: string;

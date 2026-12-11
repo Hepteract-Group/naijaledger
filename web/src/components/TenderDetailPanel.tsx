@@ -7,6 +7,7 @@ import {
   resolveTenderDrilldown,
   type TenderDrilldownView,
 } from "../explore/tenderDrilldown";
+import { PartyRoleChips } from "./PartyRoleChips";
 import { ProvenanceStrip } from "./ProvenanceStrip";
 
 type TenderDetailPanelProps = {
@@ -52,6 +53,7 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
             kind: "ready",
             view: {
               agencyName: null,
+              agencyRoles: [],
               ocid: tender.ocid,
               awards: [],
               awardsApiReady: false,
@@ -92,7 +94,12 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
       </div>
       <div>
         <dt>Agency</dt>
-        <dd>{agencyLabel}</dd>
+        <dd>
+          <span>{agencyLabel}</span>
+          {!loading && view?.agencyRoles?.length ? (
+            <PartyRoleChips roles={view.agencyRoles} label="Agency roles" />
+          ) : null}
+        </dd>
       </div>
       <div>
         <dt>OCID</dt>
@@ -119,6 +126,9 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
                 <li key={award.id}>
                   <span className="detail-panel__award-date">{award.awardedAtLabel}</span>
                   <span className="detail-panel__award-supplier">{award.supplierName}</span>
+                  {award.supplierRoles.length ? (
+                    <PartyRoleChips roles={award.supplierRoles} label="Supplier roles" />
+                  ) : null}
                   {award.valueLabel ? (
                     <span className="detail-panel__award-value">{award.valueLabel}</span>
                   ) : null}

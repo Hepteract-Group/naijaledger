@@ -54,6 +54,13 @@ class PublicParty(BaseModel):
     party_type: str
     canonical_name: str
     aliases: list[str]
+    roles: list[str] = Field(
+        default_factory=list,
+        description=(
+            "OCDS roles from parties.meta.roles (e.g. buyer, procuringentity, supplier). "
+            "Empty when unknown. Not PII — identifiers/address remain withheld (#232)."
+        ),
+    )
     merged_into_id: UUID | None
     created_at: datetime
     updated_at: datetime
@@ -199,6 +206,10 @@ class PublicPartySummary(BaseModel):
     id: UUID
     canonical_name: str
     party_type: str
+    roles: list[str] = Field(
+        default_factory=list,
+        description="OCDS roles from meta.roles; empty when unknown (#263).",
+    )
 
 
 class PublicJourneyAward(BaseModel):
@@ -221,6 +232,17 @@ class PublicJourneyDocument(BaseModel):
     source_name: str
     title: str | None = None
     archive_available: bool
+    source_url: str | None = Field(
+        default=None,
+        description=(
+            "Public fetch or catalog URL for this document when known "
+            "(fetch_records.url, else sources.url). Display only — not fetched server-side (#264)."
+        ),
+    )
+    fetched_at: datetime | None = Field(
+        default=None,
+        description="When the linked fetch_record was requested, if known (#264).",
+    )
 
 
 class PublicProvenanceEdgeStub(BaseModel):

@@ -16,6 +16,25 @@ export function formatConfidence(confidence: number | null | undefined): string 
   return `${Math.round(confidence * 100)}%`;
 }
 
+/** Date-only label for fetch freshness — never invent. */
+export function formatFetchedAt(fetchedAt: string | null | undefined): string | null {
+  const trimmed = fetchedAt?.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const date = trimmed.slice(0, 10);
+  return date || null;
+}
+
+function isExternalHttpUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
 export type ProvenanceStripModel =
   | { kind: "loading" }
   | { kind: "unavailable" }
@@ -23,13 +42,16 @@ export type ProvenanceStripModel =
   | {
       kind: "present";
       sourceName: string;
+      /** Prefer external source_url; else in-app /sources/{id}. */
       sourceHref: string | null;
+      sourceHrefExternal: boolean;
       formatLabel: string;
       shaShort: string | null;
       derivation: string | null;
       confidenceLabel: string | null;
       archiveNote: string | null;
       documentTitle: string | null;
+      fetchedAtLabel: string | null;
     };
 
 /**
@@ -46,9 +68,25 @@ function documentForPrimaryEdge(
   return documents.find((doc) => doc.id === documentId) ?? null;
 }
 
+function archiveFollowUpNote(
+  doc: PublicProvenanceDocument | null,
+  hasSourceUrl: boolean,
+): string | null {
+  if (!doc) {
+    return null;
+  }
+  if (doc.archive_available === true) {
+    if (hasSourceUrl) {
+      return "Archived copy held — source link opens the public page; file download not published yet";
+    }
+    return "Archived copy held — download not published yet";
+  }
+  return "Archive follow-up — bytes not linked yet";
+}
+
 /**
  * Map API provenance → strip model. Zero edges → missing (never invent citations).
- * Signed archive download is out of scope — show follow-up when bytes are archived.
+ * v0.1: external source_url + fetched_at; no MinIO archive GET (#264).
  */
 export function toProvenanceStripModel(
   provenance: PublicProvenance | null | undefined,
@@ -69,22 +107,25 @@ export function toProvenanceStripModel(
   const sourceName = doc?.source_name.trim() || "Source document";
   const format = doc?.format.trim() || "unknown";
   const sha = shortSha(doc?.sha256);
-  const archiveNote =
-    doc?.archive_available === true
-      ? "Archive follow-up — signed download not ready"
-      : doc
-        ? "Archive follow-up — bytes not linked yet"
-        : null;
+  const externalUrl = doc?.source_url?.trim() || "";
+  const hasExternal = Boolean(externalUrl && isExternalHttpUrl(externalUrl));
+  const sourceHref = hasExternal
+    ? externalUrl
+    : doc?.source_id
+      ? `/sources/${doc.source_id}`
+      : null;
 
   return {
     kind: "present",
     sourceName,
-    sourceHref: doc?.source_id ? `/sources/${doc.source_id}` : null,
+    sourceHref,
+    sourceHrefExternal: hasExternal,
     formatLabel: format,
     shaShort: sha,
     derivation: edge?.derivation?.trim() || null,
     confidenceLabel: formatConfidence(edge?.confidence),
-    archiveNote,
+    archiveNote: archiveFollowUpNote(doc, hasExternal),
     documentTitle: doc?.title?.trim() || null,
+    fetchedAtLabel: formatFetchedAt(doc?.fetched_at),
   };
 }

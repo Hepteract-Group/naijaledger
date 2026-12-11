@@ -51,6 +51,7 @@ export type PublicPartySummary = {
   id: string;
   canonical_name: string;
   party_type: string;
+  roles: string[];
 };
 
 export type PublicJourneyAward = {

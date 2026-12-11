@@ -36,8 +36,47 @@ from naijaledger.sources.service import get_source
 from naijaledger.sources.types import SourceStatus
 
 _PARTY_PUBLIC_COLUMNS = """
-    id, party_type, canonical_name, aliases, merged_into_id, created_at, updated_at
+    id, party_type, canonical_name, aliases, meta, merged_into_id, created_at, updated_at
 """
+
+
+def roles_from_party_meta(meta: dict[str, Any] | None) -> list[str]:
+    """Public OCDS roles from parties.meta.roles — never invent; empty when missing."""
+    if not isinstance(meta, dict):
+        return []
+    raw = meta.get("roles")
+    if not isinstance(raw, list):
+        return []
+    roles: list[str] = []
+    seen: set[str] = set()
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        role = item.strip().lower()
+        if not role or role in seen:
+            continue
+        seen.add(role)
+        roles.append(role)
+    return roles
+
+
+def _public_source_url(*, fetch_url: str | None, source_url: str | None) -> str | None:
+    """Prefer the concrete fetch URL; fall back to the source catalog URL. Never invent."""
+    for candidate in (fetch_url, source_url):
+        if not isinstance(candidate, str):
+            continue
+        trimmed = candidate.strip()
+        if trimmed:
+            return trimmed
+    return None
+
+
+def _document_title(title: str | None) -> str | None:
+    """Keep a real document title when stored; never substitute the source name."""
+    if isinstance(title, str) and title.strip():
+        return title.strip()
+    return None
+
 
 _TENDER_COLUMNS = """
     id, ocid, agency_id, title, method, value_amount, currency,
@@ -123,6 +162,7 @@ def to_public_party(party: Party) -> PublicParty:
         party_type=party.party_type,
         canonical_name=party.canonical_name,
         aliases=party.aliases,
+        roles=roles_from_party_meta(party.meta),
         merged_into_id=party.merged_into_id,
         created_at=party.created_at,
         updated_at=party.updated_at,
@@ -170,6 +210,7 @@ def _row_to_public_party(row: Row[Any]) -> PublicParty:
         party_type=mapping["party_type"],
         canonical_name=mapping["canonical_name"],
         aliases=list(mapping["aliases"] or []),
+        roles=roles_from_party_meta(mapping.get("meta")),
         merged_into_id=mapping["merged_into_id"],
         created_at=mapping["created_at"],
         updated_at=mapping["updated_at"],
@@ -605,7 +646,7 @@ def _list_journey_awards(connection: Connection, tender_id: UUID) -> list[Public
             SELECT
                 a.id, a.awarded_at, a.value_amount, a.currency,
                 p.id AS supplier_id, p.canonical_name AS supplier_name,
-                p.party_type AS supplier_type
+                p.party_type AS supplier_type, p.meta AS supplier_meta
             FROM awards a
             JOIN parties p ON p.id = a.supplier_id
             WHERE a.tender_id = :tender_id
@@ -624,6 +665,7 @@ def _list_journey_awards(connection: Connection, tender_id: UUID) -> list[Public
                 id=row.supplier_id,
                 canonical_name=row.supplier_name,
                 party_type=row.supplier_type,
+                roles=roles_from_party_meta(row.supplier_meta),
             ),
         )
         for row in rows
@@ -698,10 +740,14 @@ def _provenance_from_where(
             SELECT DISTINCT ON (d.id)
                 d.id, d.sha256, d.format, d.source_id, d.title,
                 s.name AS source_name,
+                s.url AS source_catalog_url,
+                fr.url AS fetch_url,
+                fr.requested_at AS fetched_at,
                 (d.archive_key IS NOT NULL AND btrim(d.archive_key) <> '') AS archive_available
             FROM provenance_edges pe
             JOIN documents d ON d.id = pe.document_id
             JOIN sources s ON s.id = d.source_id
+            LEFT JOIN fetch_records fr ON fr.id = d.first_fetch_id
             WHERE {where_sql}
             ORDER BY d.id
             """
@@ -715,8 +761,13 @@ def _provenance_from_where(
             format=row.format,
             source_id=row.source_id,
             source_name=row.source_name,
-            title=row.title,
+            title=_document_title(row.title),
             archive_available=bool(row.archive_available),
+            source_url=_public_source_url(
+                fetch_url=row.fetch_url,
+                source_url=row.source_catalog_url,
+            ),
+            fetched_at=row.fetched_at,
         )
         for row in doc_rows
     ]
@@ -779,6 +830,7 @@ def get_public_tender_journey(connection: Connection, tender_id: UUID) -> Public
         id=agency_party.id,
         canonical_name=agency_party.canonical_name,
         party_type=agency_party.party_type,
+        roles=agency_party.roles,
     )
     return PublicTenderJourney(
         tender=tender,

@@ -61,7 +61,7 @@ def test_party_list_and_get_excludes_sensitive_fields(
             canonical_name="Bureau of Public Procurement",
             identifiers={"rc": "RC-1"},
             address={"city": "Abuja"},
-            meta={"internal": True},
+            meta={"internal": True, "roles": ["buyer", "procuringEntity", "buyer"]},
         ),
     )
     listed = api_client.get("/v1/parties")
@@ -71,6 +71,7 @@ def test_party_list_and_get_excludes_sensitive_fields(
     item = body["items"][0]
     assert item["id"] == str(party.id)
     assert item["canonical_name"] == "Bureau of Public Procurement"
+    assert item["roles"] == ["buyer", "procuringentity"]
     assert "identifiers" not in item
     assert "address" not in item
     assert "meta" not in item
@@ -79,8 +80,22 @@ def test_party_list_and_get_excludes_sensitive_fields(
     assert got.status_code == 200
     detail = got.json()
     assert detail["id"] == str(party.id)
+    assert detail["roles"] == ["buyer", "procuringentity"]
     assert "identifiers" not in detail
     assert "meta" not in detail
+
+
+def test_party_roles_empty_when_meta_missing(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    party = create_party(
+        db_connection,
+        PartyCreate(party_type="company", canonical_name="No Roles Co"),
+    )
+    got = api_client.get(f"/v1/parties/{party.id}")
+    assert got.status_code == 200
+    assert got.json()["roles"] == []
 
 
 def test_sources_default_approved(
@@ -652,6 +667,7 @@ def test_tender_journey_shape_pii_and_empty_steps(
             canonical_name="Journey Agency",
             identifiers={"rc": "SECRET-RC"},
             address={"city": "Ado"},
+            meta={"roles": ["buyer", "procuringentity"]},
         ),
     )
     supplier = create_party(
@@ -661,6 +677,7 @@ def test_tender_journey_shape_pii_and_empty_steps(
             canonical_name="Journey Supplier Ltd",
             identifiers={"tin": "SECRET-TIN"},
             address={"city": "Ibadan"},
+            meta={"roles": ["supplier"]},
         ),
     )
     tender_id = db_connection.execute(
@@ -704,6 +721,7 @@ def test_tender_journey_shape_pii_and_empty_steps(
             added_by="test",
         ),
     )
+    fetch_url = f"https://example.test/journey/fetch/{uuid4().hex}"
     fetch_id = db_connection.execute(
         text(
             """
@@ -716,7 +734,7 @@ def test_tender_journey_shape_pii_and_empty_steps(
             RETURNING id
             """
         ),
-        {"source_id": source.id, "url": source.url},
+        {"source_id": source.id, "url": fetch_url},
     ).scalar_one()
     document_id = db_connection.execute(
         text(
@@ -785,9 +803,11 @@ def test_tender_journey_shape_pii_and_empty_steps(
         "id": str(agency.id),
         "canonical_name": "Journey Agency",
         "party_type": "agency",
+        "roles": ["buyer", "procuringentity"],
     }
     assert "identifiers" not in body["agency"]
     assert "address" not in body["agency"]
+    assert "meta" not in body["agency"]
 
     assert len(body["awards"]) == 1
     journey_award = body["awards"][0]
@@ -798,6 +818,7 @@ def test_tender_journey_shape_pii_and_empty_steps(
         "id": str(supplier.id),
         "canonical_name": "Journey Supplier Ltd",
         "party_type": "company",
+        "roles": ["supplier"],
     }
     assert "identifiers" not in journey_award["supplier"]
     assert "address" not in journey_award["supplier"]
@@ -816,6 +837,9 @@ def test_tender_journey_shape_pii_and_empty_steps(
     assert doc["source_name"] == "Journey Portal"
     assert doc["title"] == "Ekiti portal page"
     assert doc["archive_available"] is True
+    assert doc["source_url"] == fetch_url
+    assert doc["source_url"] != source.url
+    assert doc["fetched_at"] is not None
     assert "archive_key" not in doc
     assert len(body["provenance"]["edges"]) == 2
     assert {edge["derivation"] for edge in body["provenance"]["edges"]} == {"extracted"}
@@ -1136,6 +1160,8 @@ def test_subject_provenance_present_and_missing(
     assert body["documents"][0]["format"] == "html"
     assert body["documents"][0]["sha256"] == "prov-doc-sha"
     assert body["documents"][0]["archive_available"] is True
+    assert body["documents"][0]["source_url"] == source.url
+    assert body["documents"][0]["fetched_at"] is not None
     assert "archive_key" not in body["documents"][0]
     assert body["edges"][0]["derivation"] == "extracted"
     assert body["edges"][0]["confidence"] == 1.0
