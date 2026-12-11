@@ -18,9 +18,17 @@ from minio import Minio
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
+from naijaledger.config import load_settings
 from naijaledger.extractions.models import ExtractionCreate
 from naijaledger.extractions.service import create_extraction
 from naijaledger.fetch.capture import now_utc, persist_fetch_capture
+from naijaledger.finance.loader_pacing import (
+    LoaderPacing,
+    pace_between_publications,
+    pacing_from_settings,
+    should_retry_status,
+    sleep_backoff,
+)
 from naijaledger.finance.ocds_load import load_normalized_release
 from naijaledger.finance.ocds_models import ProvenanceContext
 from naijaledger.finance.ocp_registry import (
@@ -73,6 +81,7 @@ class LoadHooks:
     on_archived: ArchiveHook | None = None
     sleep: Callable[[float], None] = time.sleep
     events: list[str] = field(default_factory=list)
+    pacing: LoaderPacing | None = None
 
 
 def find_source_for_publication(
@@ -100,6 +109,15 @@ def _get(
     return client.get(url, timeout=timeout, follow_redirects=True)
 
 
+def _hooks_pacing(hooks: LoadHooks) -> LoaderPacing:
+    if hooks.pacing is not None:
+        return hooks.pacing
+    try:
+        return pacing_from_settings(load_settings())
+    except Exception:
+        return LoaderPacing()
+
+
 def _request_with_retry(
     hooks: LoadHooks,
     client: httpx.Client | None,
@@ -108,25 +126,31 @@ def _request_with_retry(
     timeout: float,
 ) -> httpx.Response | str:
     """Return response, or a skip/stop reason string."""
-    for attempt in range(2):
+    pacing = _hooks_pacing(hooks)
+    for attempt in range(pacing.max_retries):
         try:
             response = _get(hooks, client, url, timeout=timeout)
         except (httpx.TimeoutException, httpx.TransportError) as exc:
-            if attempt == 0:
-                hooks.sleep(5)
-                continue
-            logger.warning("OCP request transport failure url=%s err=%s", url, exc)
-            return "fetch_failed"
+            if attempt + 1 >= pacing.max_retries:
+                logger.warning("OCP request transport failure url=%s err=%s", url, exc)
+                return "fetch_failed"
+            sleep_backoff(pacing, attempt, reason="transport", sleep=hooks.sleep)
+            continue
         if response.status_code in {401, 403}:
             return "stop_auth"
-        if response.status_code == 429 or response.status_code >= 500:
-            if attempt == 0:
-                hooks.sleep(5)
-                continue
-            logger.warning(
-                "OCP request retry exhausted url=%s status=%s", url, response.status_code
+        if should_retry_status(response.status_code):
+            if attempt + 1 >= pacing.max_retries:
+                logger.warning(
+                    "OCP request retry exhausted url=%s status=%s", url, response.status_code
+                )
+                return "fetch_failed"
+            sleep_backoff(
+                pacing,
+                attempt,
+                reason=f"http_{response.status_code}",
+                sleep=hooks.sleep,
             )
-            return "fetch_failed"
+            continue
         if response.status_code >= 400:
             logger.warning("OCP request HTTP error url=%s status=%s", url, response.status_code)
             return "fetch_failed"
@@ -153,22 +177,28 @@ def _download_body_capped(
         return result, body
 
     assert client is not None
+    pacing = _hooks_pacing(hooks)
     last_error: Exception | None = None
-    for attempt in range(2):
+    for attempt in range(pacing.max_retries):
         try:
             with client.stream("GET", url, timeout=timeout, follow_redirects=True) as response:
                 if response.status_code in {401, 403}:
                     return "stop_auth"
-                if response.status_code == 429 or response.status_code >= 500:
-                    if attempt == 0:
-                        hooks.sleep(5)
-                        continue
-                    logger.warning(
-                        "OCP download retry exhausted url=%s status=%s",
-                        url,
-                        response.status_code,
+                if should_retry_status(response.status_code):
+                    if attempt + 1 >= pacing.max_retries:
+                        logger.warning(
+                            "OCP download retry exhausted url=%s status=%s",
+                            url,
+                            response.status_code,
+                        )
+                        return "fetch_failed"
+                    sleep_backoff(
+                        pacing,
+                        attempt,
+                        reason=f"http_{response.status_code}",
+                        sleep=hooks.sleep,
                     )
-                    return "fetch_failed"
+                    continue
                 if response.status_code >= 400:
                     logger.warning(
                         "OCP download HTTP error url=%s status=%s", url, response.status_code
@@ -194,11 +224,11 @@ def _download_body_capped(
                 return frozen, body
         except (httpx.TimeoutException, httpx.TransportError) as exc:
             last_error = exc
-            if attempt == 0:
-                hooks.sleep(5)
-                continue
-            logger.warning("OCP download transport failure url=%s err=%s", url, exc)
-            return "fetch_failed"
+            if attempt + 1 >= pacing.max_retries:
+                logger.warning("OCP download transport failure url=%s err=%s", url, exc)
+                return "fetch_failed"
+            sleep_backoff(pacing, attempt, reason="transport", sleep=hooks.sleep)
+            continue
     logger.warning("OCP download failed url=%s err=%s", url, last_error)
     return "fetch_failed"
 
@@ -548,11 +578,18 @@ def _run_publications(
     client: httpx.Client | None = None
     if hooks.http_get is None:
         client = httpx.Client(headers={"User-Agent": USER_AGENT})
+    pacing = _hooks_pacing(hooks)
+    if pacing.concurrency > 1:
+        logger.info(
+            "OCP loader concurrency=%s requested; using serial publication loads "
+            "(safer against registry rate limits; raise only with care)",
+            pacing.concurrency,
+        )
 
     try:
         for index, publication in enumerate(publications):
             if index > 0:
-                hooks.sleep(1)
+                pace_between_publications(pacing, sleep=hooks.sleep)
             with open_connection() as connection:
                 loaded = load_one_publication(
                     connection,

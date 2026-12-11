@@ -29,7 +29,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--max-releases",
         type=int,
         default=None,
-        help="Cap releases loaded per publication (fixture / sample runs)",
+        help=(
+            "Optional smoke-test release cap per publication. "
+            "Omit for full uncapped load (default). Pacing via LOADER_* settings."
+        ),
     )
     return parser
 

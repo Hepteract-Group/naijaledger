@@ -55,21 +55,26 @@ make lint typecheck test
 
 **Local startup triggers the load.** `make bootstrap` (and `make local-up`) runs `demo-load` after migrate/seed/archive so Explore is not empty and not Ekiti-only. Escape hatch for empty-stack work: `SKIP_DEMO_LOAD=1 make bootstrap`.
 
-`make demo-load` (alias `bootstrap-demo`) is idempotent and safe to re-run: capped portal loads for **Ekiti + Anambra + Osun** (`MAX_ROWS` default 100 each), then graph-rebuild. Partial portal failure warns and continues if at least one source loads.
+`make demo-load` (alias `bootstrap-demo`) is idempotent and safe to re-run: **full uncapped** portal loads for **Ekiti + Anambra + Osun**, then graph-rebuild. Partial portal failure warns and continues if at least one source loads. Optional smoke: `MAX_ROWS=N make demo-load`.
 
-**Demo sample ≠ national coverage.** Only states with shipped HTML portal loaders appear. Lagos (#192) and Jigawa (#193) still need loaders; other open loader specs cover further states.
+**Defaults are full loads, not sample caps.** Pacing (delay / backoff / concurrency) is separate — see `engine/src/naijaledger/finance/loader_pacing.py` and `LOADER_*` env vars. Pacing ≠ capping rows.
+
+**HTML portals ≠ national coverage.** Lagos (#192) and Jigawa (#193) still need loaders. Add OCP / GovSpend with the targets below.
 
 ```bash
 make local-up                         # founder / local-run one-command data plane + load
-make demo-load                        # re-run load only (idempotent)
+make demo-load                        # re-run load only (idempotent, uncapped)
 # Per-source pieces (still available):
-make portal-load-ekiti MAX_ROWS=100
-make portal-load-anambra MAX_ROWS=100 # Anambra awarded-contracts HTML (identity=legacy; #189/#246)
-make portal-load-osun MAX_ROWS=100    # Osun awarded-contracts HTML (identity=ocp; converges with OCP archive)
+make portal-load-ekiti
+make portal-load-anambra              # Anambra awarded-contracts HTML (identity=legacy; #189/#246)
+make portal-load-osun                 # Osun awarded-contracts HTML (identity=ocp; converges with OCP archive)
+make ocp-load                         # OCP state pubs (incl. founder-unlocked Oyo/Plateau)
+make govspend-load                    # full GovSpend pagination (accredited)
 make graph-rebuild
-# optional denser load (skips states without an open licence record):
-# make ocp-load MAX_RELEASES=20
-# make graph-rebuild
+# Smoke-test caps only when needed:
+# MAX_ROWS=20 make portal-load-ekiti
+# MAX_RELEASES=20 make ocp-load
+# MAX_PAGES=2 make govspend-load
 ```
 
 Bare `make docker-up` / `dev-web` / `dev-engine` do not fetch portal data by themselves — the load runs when you `bootstrap` / `local-up` (or call `demo-load`). The target refuses non-local `DATABASE_URL` hosts unless you set `DEMO_LOAD_ALLOW_REMOTE=1`.

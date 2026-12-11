@@ -79,10 +79,15 @@ def run_portal_vertical_slice(
     *,
     source: PortalSource = "ekiti",
     fetch: bool = True,
-    max_rows: int = 100,
+    max_rows: int | None = None,
     html_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Thin ops path — prefer jobs worker in production."""
+    """Thin ops path — prefer jobs worker in production.
+
+    ``max_rows=None`` (default) loads the full HTML table. Pass a positive int
+    only for smoke tests. Inter-portal pacing is applied by callers that loop
+    multiple portals (see ``LOADER_PUBLICATION_DELAY_S``).
+    """
     settings = load_settings()
     with engine.begin() as connection:
         portal = find_portal_source(connection, source)
@@ -140,7 +145,7 @@ def run_ekiti_vertical_slice(
     engine: Engine,
     *,
     fetch: bool = True,
-    max_rows: int = 100,
+    max_rows: int | None = None,
     html_path: Path | None = None,
 ) -> dict[str, Any]:
     return run_portal_vertical_slice(
@@ -154,7 +159,10 @@ def run_ekiti_vertical_slice(
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Ops wrapper: portal fetch + normalize_load (prefer naijaledger-jobs)",
+        description=(
+            "Ops wrapper: portal fetch + normalize_load (prefer naijaledger-jobs). "
+            "Default is full uncapped load; optional --max-rows for smoke tests."
+        ),
     )
     parser.add_argument(
         "--source",
@@ -162,7 +170,12 @@ def build_parser() -> argparse.ArgumentParser:
         default="ekiti",
         help="Portal leaf to load (default: ekiti)",
     )
-    parser.add_argument("--max-rows", type=int, default=100, help="Cap releases loaded")
+    parser.add_argument(
+        "--max-rows",
+        type=int,
+        default=None,
+        help="Optional smoke-test row cap. Omit for full uncapped load.",
+    )
     parser.add_argument(
         "--no-fetch",
         action="store_true",
