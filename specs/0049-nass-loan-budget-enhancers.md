@@ -1,0 +1,148 @@
+# Spec 0049 — NASS Senate/House public loan & budget enhancers
+
+- **Epic / Issue**: E8 / E10.2 / NAI-19 /
+  [#253](https://github.com/Hepteract-Group/naijaledger/issues/253)
+- **Status**: Draft
+- **Author**: agent (NAI-29)
+- **Needs human decision?**: no — public HTML/PDF only; FOI if leaves close.
+  Official host drift is recorded at probe time (implement), not a product fork.
+- **Parent contract**: [`0047`](0047-stories-source-enhancer-ingest.md)
+- **Brief**: Project `docs/stories-sources-brief.md` (NAI-20 / NAI-19 lane)
+
+## 1. Problem
+
+Stories enhancers need legislative context for loans and budgets. No National
+Assembly leaves sit on the enhancer path today. Consumers cannot see cited
+Senate/House approval records next to finance trails.
+
+## 2. Scope & non-scope
+
+- **In scope**
+  - Seed separate `source_id`s for **Senate** and **House** enhancer capture on
+    the official public host.
+  - Archive-first fetch of **cited** public HTML/PDF leaves for loan and budget
+    approvals / related press.
+  - Extract title, published_at (when present), lede/summary fields; PDF via
+    existing PeaDF/Docling path with page/region provenance (0009).
+  - `chamber` = `senate` | `house`; `category` = `loan` | `budget` (or
+    `oversight` when clearly a hearing without an approval figure).
+  - Path into 0047 enhancer → review → stories.
+- **Out of scope**
+  - Member portals behind login; email scrape; paywalled hansard dumps.
+  - Treating NASS-reported amounts as canonical finance rows (cite only).
+  - Inventing vote counts, tallies, or loan totals when the artifact omits them.
+  - Budget Office appropriation PDFs as NASS chamber sources (separate federal
+    budget workstream — may cross-link later, not this ticket).
+
+## 3. Design
+
+### 3.1 Cited public leaves (probe 2026-12-11)
+
+Official portal: https://nass.gov.ng/ (National Assembly of the Federal Republic
+of Nigeria — public HTML).
+
+| Artifact | Chamber | Category hint | Cited URL | Notes |
+| --- | --- | --- | --- | --- |
+| Senate Votes & Proceedings PDF — external borrowing approval (15 Dec 2021 session materials) | senate | loan | https://nass.gov.ng/documents/download/11040 | Public document download; contains committee report / approved borrowing schedule text |
+| NASS news — Senate approves external borrowing request | senate | loan | https://nass.gov.ng/news/item/1594 | Public press/news HTML summarizing the same approval |
+| Portal home / legislation entry | both | — | https://nass.gov.ng/ | Host allowlist + discovery of Order Papers, Votes & Proceedings, Hansard, Bills Tracker (follow only public links) |
+
+**House leaf (v0):** at implement, probe public House Votes & Proceedings /
+budget or loan items under `nass.gov.ng` (same host, separate `source_id`). If
+no stable House loan/budget PDF is reachable without login, document the probe
+in `docs/learnings/` with date and open an FOI/access draft — **do not** scrape
+authenticated member areas. A shared gallery that clearly labels House vs Senate
+artifacts may feed both `source_id`s when provenance can set `chamber`
+correctly.
+
+Do **not** invent document IDs or URLs beyond the cited rows above.
+
+### 3.2 Pipeline
+
+```text
+seed source (nass-senate | nass-house) approved
+  → fetch allowlisted nass.gov.ng URL
+  → archive + fetch_records (+ documents dedup)
+  → if PDF: Pass-1 extract (0009) with page/region provenance_edges
+     if HTML news: title/date/lede extract (same shape as 0048 news extract)
+  → enhancer_documents (0047) chamber + category + outbound_url
+  → text_policy:
+        official public record → prefer excerpt of non-copyright-risk headings
+          / resolution lines when short; else paraphrase|metadata_only + link
+  → narrative draft cites document_id / page — never unverifiable totals
+```
+
+### 3.3 Extract rules
+
+| Field | Rule |
+| --- | --- |
+| title | Document heading or news headline |
+| published_at | Document date / news date when present; else null |
+| chamber | `senate` or `house` from `source_id` / labeled artifact |
+| category | `loan` or `budget` from leaf purpose; `oversight` only when clearly neither |
+| summary / excerpt | Cite what the record states; **blank** amount/vote fields when not on the page |
+| outbound_url | The public nass.gov.ng URL fetched |
+
+When the PDF states a dollar total, the **enhancer summary may paraphrase with
+citation** (“Senate record states …”) but must not insert that figure into
+`awards` / `budget_lines` / loan ledgers as a normalized fact in this ticket.
+
+### 3.4 Provenance
+
+- Every enhancer row requires `fetch_record_id` + `outbound_url`.
+- PDF blocks: `provenance_edges` with page (+ bbox/region when available).
+- HTML news: archive hash sufficient; optional CSS-selector region later.
+
+## 4. Data contracts / schemas
+
+Reuse 0047 `enhancer_documents`. Seed sketch:
+
+```python
+SourceSeed(name="NASS Senate (Stories enhancer — loans/budgets)",
+           url="https://nass.gov.ng/documents/download/11040",
+           jurisdiction="federal", category="other",  # or budget when enum fits
+           fetch_method="http", format="pdf", …)
+SourceSeed(name="NASS House (Stories enhancer — loans/budgets)",
+           url="https://nass.gov.ng/",  # discovery leaf until House artifact pinned
+           fetch_method="http", format="html", …)
+```
+
+Allowlist: `nass.gov.ng` (and `www.nass.gov.ng` if redirects require it).
+
+```python
+def extract_nass_news_html(html: bytes, *, outbound_url: str) -> NassNewsExtract: ...
+def extract_nass_votes_pdf(pdf_bytes: bytes, *, outbound_url: str) -> NassRecordExtract: ...
+def ingest_nass_enhancer_leaf(...) -> EnhancerIngestResult: ...
+```
+
+## 5. Acceptance criteria (testable)
+
+- [ ] Spec cites ≥1 concrete Senate public loan/budget artifact URL (done above)
+      and states House probe-or-FOI rule without inventing a fake House URL.
+- [ ] Seed includes distinct Senate + House enhancer sources (House may start as
+      portal discovery leaf).
+- [ ] Fixture PDF or HTML (no live network) → enhancer row with `chamber`,
+      `category`, `outbound_url`, `fetch_record_id`; PDF path records page-level
+      provenance when PeaDF/Docling runs.
+- [ ] Missing vote count / amount in fixture → null/omitted fields (assert no
+      fabricated numbers in `raw_extract` required amount fields).
+- [ ] Enhancer path does not call `load_normalized_release` / budget-line loaders
+      for these artifacts in v0.
+- [ ] Documented hook from enhancer → `enqueue_narrative_for_review` /
+      `approve_publish` / `stories` per 0047.
+
+## 6. Risks & mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| Host / path drift on nass.gov.ng | Re-probe at implement; update seed + learnings note |
+| House leaves opaque / login-gated | FOI/access draft; no credential stuffing |
+| Large PDFs | Archive full object; extract only needed pages for summary |
+| Treating schedule tables as ledger truth | Cite-only rule; finance load out of scope |
+
+## 7. Open questions
+
+- Stable House loan/budget document URL — resolve at implement probe; if none,
+  FOI draft (not `needs-human` for product direction).
+- Whether Budget Office appropriation acts should be cross-linked as related
+  enhancers later — out of scope here; do not mix into NASS `source_id`s.
