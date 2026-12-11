@@ -205,6 +205,21 @@ _OCP_STATE_BULK_SOURCES: list[SourceCreate] = [
         approved_by="human:issue-203",
     ),
     SourceCreate(
+        # OCP pub 127 (PDDL). Live AJAX leaf stays separate (#189/#246); this is
+        # the bulk honesty path when the portal shell returns 0 OCIDs (#295).
+        name="OCP Data Registry — Anambra awards",
+        jurisdiction="state",
+        region="Anambra",
+        category="procurement",
+        url="https://data.open-contracting.org/en/publication/127/download?name=full.jsonl.gz",
+        fetch_method="api",
+        format="json",
+        expected_cadence=None,
+        added_by=SEED_ADDED_BY,
+        ingest_role="leaf",
+        approved_by="human:issue-295",
+    ),
+    SourceCreate(
         name="OCP Data Registry — Cross River awards",
         jurisdiction="state",
         region="Cross River",

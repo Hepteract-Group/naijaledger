@@ -64,6 +64,7 @@ class OcpPublication:
 
 PUBLICATIONS: tuple[OcpPublication, ...] = (
     OcpPublication("abia", "Abia", "107", "AB"),
+    OcpPublication("anambra", "Anambra", "127", "AN"),
     OcpPublication("cross-river", "Cross River", "105", "CR"),
     OcpPublication("ebonyi", "Ebonyi", "86", "EB"),
     OcpPublication("edo", "Edo", "102", "ED"),

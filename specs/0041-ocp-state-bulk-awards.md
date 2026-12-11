@@ -7,14 +7,14 @@
 
 ## 1. Problem
 
-Nine Nigerian state publications sit in the Open Contracting Partnership (OCP) Data Registry. Seven of them state the Open Data Commons Public Domain Dedication and Licence (PDDL) on the publication page and have no loaded live source yet. Osun and Ebonyi also have live HTML tables (#198, #199); this spec is the archive backfill for those two and the only load path for the other five PDDL states. One normalizer covers them.
+Ten Nigerian state publications sit in the Open Contracting Partnership (OCP) Data Registry for this loader. Eight of them state the Open Data Commons Public Domain Dedication and Licence (PDDL) on the publication page. Osun and Ebonyi also have live HTML tables (#198, #199); Anambra also has a live HTML/AJAX path (#189 / #246) that can return an empty shell — OCP publication **127** is the bulk honesty path for Anambra (#295). One normalizer covers them.
 
 Derives from `docs/architecture/SYSTEM_DESIGN.md` §4.5–4.7 and `specs/0012-ocds-normalizer.md`. Probe notes: `docs/learnings/2026-10-01-missing-state-procurement.md`. Licence and “Last retrieved” lines were read from the publication pages on 2026-10-10.
 
 ## 2. Scope & non-scope
 
 - **In scope**
-  - Nine seed rows, one per publication below. Seven are loaded. Two are refused for licence.
+  - Ten seed rows, one per publication below. Eight PDDL states plus Oyo/Plateau under founder override are loaded.
   - A checked-in signed licence record per loadable state (`docs/licences/ocp-state-*.md`) before download.
   - Download `full.jsonl.gz`, archive the bytes, flatten the Edo shape, then use the existing Open Contracting Data Standard (OCDS) normalizer (`normalize_ocds_release` / `load_normalized_release`).
   - Stamp `tenders.state_code` from the publication, not from the JSON.
@@ -139,7 +139,7 @@ Live portal beats archive for the same `ocid` / award key / contract key.
 
 ### 3.2 Edo compiled wrappers
 
-Publication 102 is the only file, of the nine, whose first release is wrapped this way (checked 2026-10-10). Flatten when an `awards[]` item is an object that itself has an `awards` list and has no `suppliers`. A normal release is unchanged.
+Publication 102 is the only file, of the ten, whose first release is wrapped this way (checked 2026-10-10). Flatten when an `awards[]` item is an object that itself has an `awards` list and has no `suppliers`. A normal release is unchanged.
 
 | Wrapped path | Real object |
 | --- | --- |
@@ -169,11 +169,12 @@ Oyo’s first release has a tender title and no `awards` array — the loader ma
 
 ## 4. Data contracts / schemas
 
-### 4.1 Publications (pages read 2026-10-10)
+### 4.1 Publications (pages read 2026-10-10; Anambra 2026-12-11)
 
 | State | Id | `state_code` | Licence on the page | Last retrieved | This loader |
 | --- | --- | --- | --- | --- | --- |
 | Abia | 107 | AB | PDDL | 2023-04-26 | load |
+| Anambra | 127 | AN | PDDL | 2026-06-14 | load (#295; date range Mar 2014–Feb 2025) |
 | Cross River | 105 | CR | PDDL | 2022-10-17 | load |
 | Ebonyi | 86 | EB | PDDL | 2025-11-29 | load |
 | Edo | 102 | ED | PDDL | 2022-06-03 | load, after flatten |
@@ -185,9 +186,9 @@ Oyo’s first release has a tender title and no `awards` array — the loader ma
 
 Page URL: `https://data.open-contracting.org/en/publication/{id}`.
 
-Download URL: `https://data.open-contracting.org/en/publication/{id}/download?name=full.jsonl.gz` (all nine states once gated).
+Download URL: `https://data.open-contracting.org/en/publication/{id}/download?name=full.jsonl.gz` (all ten states once gated).
 
-Lawfully loadable under this gate: the seven PDDL states plus Oyo/Plateau under founder override (Oyo may write tenders with zero awards).
+Lawfully loadable under this gate: the eight PDDL states plus Oyo/Plateau under founder override (Oyo may write tenders with zero awards). Anambra live portal / `award_publication.php` remain optional parallel paths (#189 / #246); they are not required for this bulk load.
 
 ### 4.2 Source seed
 
@@ -199,12 +200,12 @@ One row per publication, including Oyo and Plateau (so the refusal is visible in
 | jurisdiction | `state` |
 | region | the state name in the table |
 | category | `procurement` |
-| url | the download URL for all nine states (including Oyo/Plateau under founder override) |
+| url | the download URL for all ten states (including Oyo/Plateau under founder override) |
 | fetch_method | `api` |
 | format | `json` |
 | ingest_role | `leaf` |
 | expected_cadence | unset (`null`) — see §3 |
-| approved_by | `human:issue-203` for the seven PDDL states; `human:founder-2026-12-11` for Oyo and Plateau |
+| approved_by | `human:issue-203` for the original seven PDDL states; `human:issue-295` for Anambra; `human:founder-2026-12-11` for Oyo and Plateau |
 
 `apply_seed_catalog` takes one run-wide `approved_by`. Do not pass `human:issue-203` as that argument. Put it on the catalog entry. A fresh seed must leave the July sources on `human:decision-brief-2026-07-07`. If the per-entry `approved_by` field from `specs/0040-govspend-payments.md` (#179, may still be unmerged) is not on this branch yet, add it here. Same for widening `ProvenanceContext.region` to `dict[str, str | float] | None` if 0040 has not landed.
 
@@ -272,7 +273,7 @@ state publication_id retrieved_on releases awards_written awards_positive_amount
 - [ ] `tenders.meta` contains `ocp_publication_id`, `ocp_retrieved_on` (`2022-06-03` for publication 102), `source_kind=ocp_registry`, and `attribution`.
 - [ ] Updating that tender with a payload whose amount is null and whose `meta` omits `ocp_retrieved_on` leaves both the stored amount and `ocp_retrieved_on` in place.
 - [ ] A stored tender with `source_kind=live_portal` and a non-null amount is not overwritten by a later archive load with a different non-null amount for the same `ocid`.
-- [ ] A fresh seed leaves July sources on `human:decision-brief-2026-07-07`, seven PDDL rows on `human:issue-203`, and Oyo/Plateau on `human:founder-2026-12-11`. The nine rows have `expected_cadence` null. Seeding them and calling `enqueue_due_fetch_jobs` queues no `fetch_source` job for those source ids.
+- [ ] A fresh seed leaves July sources on `human:decision-brief-2026-07-07`, seven PDDL rows on `human:issue-203`, Anambra on `human:issue-295`, and Oyo/Plateau on `human:founder-2026-12-11`. The ten rows have `expected_cadence` null. Seeding them and calling `enqueue_due_fetch_jobs` queues no `fetch_source` job for those source ids.
 - [ ] Existing Ekiti / portal-load unit tests still pass under default `identity="legacy"` (overwrite-with-null and wholesale meta replace unchanged).
 - [ ] Unit tests use fixtures only.
 
