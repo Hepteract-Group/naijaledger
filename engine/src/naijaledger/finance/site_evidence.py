@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Literal, cast
+from typing import Literal, TypedDict, cast
 from uuid import UUID
 
 from sqlalchemy import text
@@ -19,6 +19,13 @@ ModDecision = Literal["reject", "hold_escalate", "recommend_publish"]
 DEFAULT_PLACE_RADIUS_M = 300.0
 CORROBORATION_K = 3
 DEVICE_HASH_MIN_LEN = 32
+
+
+class SightingsPublicFields(TypedDict):
+    community_sightings_devices: int
+    corroborated_sightings: bool
+    community_sightings_label: str
+    k: int
 
 
 def haversine_metres(
@@ -83,7 +90,7 @@ class ModerationResult:
     reasons: tuple[str, ...]
 
 
-def sightings_public_fields(device_count: int) -> dict[str, object]:
+def sightings_public_fields(device_count: int) -> SightingsPublicFields:
     """Public soft-sightings fields from a distinct published-device count."""
     n = max(0, int(device_count))
     return {
@@ -240,7 +247,7 @@ def count_distinct_published_devices(connection: Connection, award_id: UUID) -> 
     return int(value or 0)
 
 
-def soft_sightings_badge(connection: Connection, award_id: UUID) -> dict[str, object]:
+def soft_sightings_badge(connection: Connection, award_id: UUID) -> dict[str, int | bool | str]:
     """Public soft badge — never claims completion."""
     n = count_distinct_published_devices(connection, award_id)
     fields = sightings_public_fields(n)

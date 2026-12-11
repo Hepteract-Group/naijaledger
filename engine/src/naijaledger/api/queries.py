@@ -298,9 +298,9 @@ def _row_to_award(row: Row[Any]) -> PublicAward:
         place_lng=float(lng) if lng is not None else None,
         place_address=m.get("place_address"),
         place_confidence=m.get("place_confidence") or "unknown",
-        community_sightings_devices=int(sightings["community_sightings_devices"]),
-        corroborated_sightings=bool(sightings["corroborated_sightings"]),
-        community_sightings_label=str(sightings["community_sightings_label"]),
+        community_sightings_devices=sightings["community_sightings_devices"],
+        corroborated_sightings=sightings["corroborated_sightings"],
+        community_sightings_label=sightings["community_sightings_label"],
         created_at=m["created_at"],
         updated_at=m["updated_at"],
     )
