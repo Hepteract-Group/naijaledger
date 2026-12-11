@@ -12,6 +12,7 @@ import { DataModeBanner } from "../components/DataModeBanner";
 import { DistributionChart } from "../components/DistributionChart";
 import { FacetBar } from "../components/FacetBar";
 import { InfoTip } from "../components/InfoTip";
+import { PartyRoleChips } from "../components/PartyRoleChips";
 import { SubjectProvenanceStrip } from "../components/SubjectProvenanceStrip";
 import { TenderDetailPanel } from "../components/TenderDetailPanel";
 import { geoYearFacetPatch, parseFacetYear, parseGeoYearFacets } from "../explore/facets";
@@ -638,6 +639,16 @@ export function ExplorePage() {
                     <div>
                       <dt>Type</dt>
                       <dd>{detail.row.party_type}</dd>
+                    </div>
+                    <div>
+                      <dt>Roles</dt>
+                      <dd>
+                        {detail.row.roles?.length ? (
+                          <PartyRoleChips roles={detail.row.roles} />
+                        ) : (
+                          "—"
+                        )}
+                      </dd>
                     </div>
                     <div>
                       <dt>Aliases</dt>

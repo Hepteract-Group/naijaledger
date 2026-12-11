@@ -67,6 +67,7 @@ describe("tender drill-down formatters", () => {
             id: "supp-1",
             canonical_name: "Acme Builders",
             party_type: "company",
+            roles: ["supplier"],
           },
         },
       ],
@@ -77,6 +78,7 @@ describe("tender drill-down formatters", () => {
         id: "award-1",
         awardedAtLabel: "2024-06-15",
         supplierName: "Acme Builders",
+        supplierRoles: ["supplier"],
         valueLabel: "50 NGN · as of 2024-05-01",
       },
     ]);
@@ -136,6 +138,7 @@ describe("resolveTenderDrilldown", () => {
                 id: tender.agency_id,
                 canonical_name: "Ekiti State Ministry",
                 party_type: "agency",
+                roles: ["buyer", "procuringentity"],
               },
               awards: [
                 {
@@ -147,6 +150,7 @@ describe("resolveTenderDrilldown", () => {
                     id: "supp-1",
                     canonical_name: "Acme Builders",
                     party_type: "company",
+                    roles: ["supplier"],
                   },
                 },
               ],
@@ -186,9 +190,11 @@ describe("resolveTenderDrilldown", () => {
 
     const view = await resolveTenderDrilldown(tender);
     expect(view.agencyName).toBe("Ekiti State Ministry");
+    expect(view.agencyRoles).toEqual(["buyer", "procuringentity"]);
     expect(view.ocid).toBe("ocds-ekiti-1");
     expect(view.awardsApiReady).toBe(true);
     expect(view.awards[0]?.supplierName).toBe("Acme Builders");
+    expect(view.awards[0]?.supplierRoles).toEqual(["supplier"]);
     expect(view.awards[0]?.awardedAtLabel).toBe("2024-06-15");
     expect(view.contractLabel).toBe(EMPTY_ARCHIVE_LABEL);
     expect(view.statusLabel).toBe(EMPTY_ARCHIVE_LABEL);
@@ -213,6 +219,7 @@ describe("resolveTenderDrilldown", () => {
               party_type: "agency",
               canonical_name: "Fallback Agency",
               aliases: [],
+              roles: ["buyer"],
               merged_into_id: null,
               created_at: "2026-01-01T00:00:00Z",
               updated_at: "2026-01-01T00:00:00Z",
@@ -261,6 +268,7 @@ describe("resolveTenderDrilldown", () => {
               party_type: "company",
               canonical_name: "Listed Supplier",
               aliases: [],
+              roles: ["supplier"],
               merged_into_id: null,
               created_at: "2026-01-01T00:00:00Z",
               updated_at: "2026-01-01T00:00:00Z",
@@ -286,6 +294,7 @@ describe("resolveTenderDrilldown", () => {
 
     const view = await resolveTenderDrilldown(tender);
     expect(view.agencyName).toBe("Fallback Agency");
+    expect(view.agencyRoles).toEqual(["buyer"]);
     expect(view.ocid).toBe("ocds-ekiti-1");
     expect(view.awardsApiReady).toBe(true);
     expect(view.awards).toEqual([
@@ -293,6 +302,7 @@ describe("resolveTenderDrilldown", () => {
         id: "award-2",
         awardedAtLabel: "2024-07-01",
         supplierName: "Listed Supplier",
+        supplierRoles: ["supplier"],
         valueLabel: "75 NGN · as of 2024-07-02",
       },
     ]);
@@ -318,6 +328,7 @@ describe("resolveTenderDrilldown", () => {
               party_type: "agency",
               canonical_name: "Name Only Agency",
               aliases: [],
+              roles: [],
               merged_into_id: null,
               created_at: "2026-01-01T00:00:00Z",
               updated_at: "2026-01-01T00:00:00Z",
@@ -356,6 +367,7 @@ describe("resolveTenderDrilldown", () => {
               party_type: "agency",
               canonical_name: "Empty Awards Agency",
               aliases: [],
+              roles: [],
               merged_into_id: null,
               created_at: "2026-01-01T00:00:00Z",
               updated_at: "2026-01-01T00:00:00Z",

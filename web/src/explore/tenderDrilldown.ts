@@ -19,11 +19,13 @@ export type AwardStripItem = {
   id: string;
   awardedAtLabel: string;
   supplierName: string;
+  supplierRoles: string[];
   valueLabel: string | null;
 };
 
 export type TenderDrilldownView = {
   agencyName: string | null;
+  agencyRoles: string[];
   ocid: string | null;
   awards: AwardStripItem[];
   /** True when awards list/journey responded (even if empty). */
@@ -117,6 +119,7 @@ export function mapJourneyAwards(
     id: award.id,
     awardedAtLabel: formatAwardDateLabel(award.awarded_at),
     supplierName: award.supplier.canonical_name.trim() || EMPTY_ARCHIVE_LABEL,
+    supplierRoles: award.supplier.roles ?? [],
     // Journey DTO has no per-award retrieval date; reuse tender archive date when present.
     valueLabel: formatAwardValue(award.value_amount, award.currency, tenderRetrievedOn),
   }));
@@ -126,12 +129,14 @@ async function mapListedAwards(awards: PublicAward[]): Promise<AwardStripItem[]>
   return Promise.all(
     awards.map(async (award) => {
       let supplierName = EMPTY_ARCHIVE_LABEL;
+      let supplierRoles: string[] = [];
       try {
         const party = await fetchParty(award.supplier_id);
         const name = party.canonical_name.trim();
         if (name) {
           supplierName = name;
         }
+        supplierRoles = party.roles ?? [];
       } catch {
         /* keep empty label — never invent a supplier */
       }
@@ -139,6 +144,7 @@ async function mapListedAwards(awards: PublicAward[]): Promise<AwardStripItem[]>
         id: award.id,
         awardedAtLabel: formatAwardDateLabel(award.awarded_at),
         supplierName,
+        supplierRoles,
         valueLabel: formatAwardValue(award.value_amount, award.currency, award.ocp_retrieved_on),
       };
     }),
@@ -159,6 +165,7 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
     const journey = await fetchTenderJourney(tender.id);
     return {
       agencyName: journey.agency.canonical_name.trim() || null,
+      agencyRoles: journey.agency.roles ?? [],
       ocid: journey.tender.ocid ?? tender.ocid,
       awards: mapJourneyAwards(
         journey.awards,
@@ -179,11 +186,14 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
   }
 
   let agencyName: string | null = null;
+  let agencyRoles: string[] = [];
   try {
     const party = await fetchParty(tender.agency_id);
     agencyName = party.canonical_name.trim() || null;
+    agencyRoles = party.roles ?? [];
   } catch {
     agencyName = null;
+    agencyRoles = [];
   }
 
   let awards: AwardStripItem[] = [];
@@ -208,6 +218,7 @@ export async function resolveTenderDrilldown(tender: PublicTender): Promise<Tend
 
   return {
     agencyName,
+    agencyRoles,
     ocid: tender.ocid,
     awards,
     awardsApiReady,

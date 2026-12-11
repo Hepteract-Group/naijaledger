@@ -37,11 +37,15 @@ export function ProvenanceStrip({
       {model.kind === "present" ? (
         <div className="provenance-strip__body">
           <p className="provenance-strip__source">
-            {model.sourceHref ? (
+            {model.sourceHref && model.sourceHrefExternal ? (
+              <a href={model.sourceHref} target="_blank" rel="noopener noreferrer">
+                {model.sourceName}
+              </a>
+            ) : null}
+            {model.sourceHref && !model.sourceHrefExternal ? (
               <Link to={model.sourceHref}>{model.sourceName}</Link>
-            ) : (
-              <span>{model.sourceName}</span>
-            )}
+            ) : null}
+            {!model.sourceHref ? <span>{model.sourceName}</span> : null}
             {model.documentTitle ? (
               <span className="provenance-strip__title"> · {model.documentTitle}</span>
             ) : null}
@@ -58,6 +62,9 @@ export function ProvenanceStrip({
             ) : null}
             {model.confidenceLabel ? (
               <span className="provenance-strip__chip">{model.confidenceLabel} confidence</span>
+            ) : null}
+            {model.fetchedAtLabel ? (
+              <span className="provenance-strip__chip">Fetched {model.fetchedAtLabel}</span>
             ) : null}
           </p>
           {model.archiveNote ? (

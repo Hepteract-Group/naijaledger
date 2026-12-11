@@ -8,6 +8,10 @@ export type PublicProvenanceDocument = {
   source_name: string;
   title?: string | null;
   archive_available: boolean;
+  /** Public portal/fetch URL when known — display only (#264). */
+  source_url?: string | null;
+  /** fetch_records.requested_at when known (#264). */
+  fetched_at?: string | null;
 };
 
 export type PublicProvenanceEdgeStub = {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PublicProvenance } from "../api/provenance";
-import { formatConfidence, shortSha, toProvenanceStripModel } from "./format";
+import { formatConfidence, formatFetchedAt, shortSha, toProvenanceStripModel } from "./format";
 
 const present: PublicProvenance = {
   edge_count: 1,
@@ -14,6 +14,8 @@ const present: PublicProvenance = {
       source_name: "Ekiti OCDS Portal",
       title: "Portal HTML archive",
       archive_available: true,
+      source_url: "https://example.test/procurements",
+      fetched_at: "2026-12-01T10:00:00Z",
     },
   ],
   edges: [
@@ -41,20 +43,52 @@ describe("provenance format helpers", () => {
     expect(formatConfidence(null)).toBeNull();
   });
 
-  it("maps present provenance for the strip", () => {
+  it("formats fetched_at as a date without inventing", () => {
+    expect(formatFetchedAt("2026-12-01T10:00:00Z")).toBe("2026-12-01");
+    expect(formatFetchedAt("  ")).toBeNull();
+    expect(formatFetchedAt(null)).toBeNull();
+  });
+
+  it("maps present provenance for the strip with external source URL", () => {
     const model = toProvenanceStripModel(present);
     expect(model.kind).toBe("present");
     if (model.kind !== "present") {
       return;
     }
     expect(model.sourceName).toBe("Ekiti OCDS Portal");
-    expect(model.sourceHref).toBe("/sources/src-1");
+    expect(model.sourceHref).toBe("https://example.test/procurements");
+    expect(model.sourceHrefExternal).toBe(true);
     expect(model.formatLabel).toBe("html");
     expect(model.shaShort).toBe("abcdef0123");
     expect(model.derivation).toBe("extracted");
     expect(model.confidenceLabel).toBe("100%");
-    expect(model.archiveNote).toContain("Archive follow-up");
+    expect(model.archiveNote).toContain("Archived copy held");
+    expect(model.archiveNote).toContain("source link");
     expect(model.documentTitle).toBe("Portal HTML archive");
+    expect(model.fetchedAtLabel).toBe("2026-12-01");
+  });
+
+  it("falls back to in-app source route when source_url is absent", () => {
+    const withoutUrl: PublicProvenance = {
+      ...present,
+      documents: [
+        {
+          ...present.documents[0],
+          source_url: null,
+          fetched_at: null,
+          archive_available: true,
+        },
+      ],
+    };
+    const model = toProvenanceStripModel(withoutUrl);
+    expect(model.kind).toBe("present");
+    if (model.kind !== "present") {
+      return;
+    }
+    expect(model.sourceHref).toBe("/sources/src-1");
+    expect(model.sourceHrefExternal).toBe(false);
+    expect(model.archiveNote).toContain("download not published");
+    expect(model.fetchedAtLabel).toBeNull();
   });
 
   it("pairs strip citation fields to edges[0].document_id, not documents[0]", () => {
@@ -71,6 +105,7 @@ describe("provenance format helpers", () => {
           source_name: "Wrong portal (documents[0])",
           title: "Unrelated PDF",
           archive_available: false,
+          source_url: "https://example.test/wrong",
         },
         {
           id: "doc-zzz",
@@ -80,6 +115,8 @@ describe("provenance format helpers", () => {
           source_name: "Correct OCDS portal",
           title: "Matching HTML archive",
           archive_available: true,
+          source_url: "https://example.test/correct",
+          fetched_at: "2026-11-15T08:00:00Z",
         },
       ],
       edges: [
@@ -108,13 +145,15 @@ describe("provenance format helpers", () => {
       return;
     }
     expect(model.sourceName).toBe("Correct OCDS portal");
-    expect(model.sourceHref).toBe("/sources/src-zzz");
+    expect(model.sourceHref).toBe("https://example.test/correct");
+    expect(model.sourceHrefExternal).toBe(true);
     expect(model.formatLabel).toBe("html");
     expect(model.shaShort).toBe("zzzzzzzzzz");
     expect(model.documentTitle).toBe("Matching HTML archive");
     expect(model.derivation).toBe("extracted");
     expect(model.confidenceLabel).toBe("91%");
-    expect(model.archiveNote).toContain("signed download not ready");
+    expect(model.fetchedAtLabel).toBe("2026-11-15");
+    expect(model.archiveNote).toContain("Archived copy held");
   });
 
   it("never invents citations when edges are missing", () => {

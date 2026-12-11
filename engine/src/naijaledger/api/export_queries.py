@@ -28,7 +28,7 @@ from naijaledger.api.schemas import (
 from naijaledger.sources.types import SourceStatus
 
 _PARTY_PUBLIC_COLUMNS = """
-    id, party_type, canonical_name, aliases, merged_into_id, created_at, updated_at
+    id, party_type, canonical_name, aliases, meta, merged_into_id, created_at, updated_at
 """
 _TENDER_COLUMNS = """
     id, ocid, agency_id, title, method, value_amount, currency,
