@@ -39,6 +39,12 @@ def upgrade() -> None:
         "awards",
         "place_confidence IN ('manual', 'geocoded', 'unknown')",
     )
+    op.create_check_constraint(
+        "ck_awards_place_lat_lng_pair",
+        "awards",
+        "(place_lat IS NULL AND place_lng IS NULL) "
+        "OR (place_lat IS NOT NULL AND place_lng IS NOT NULL)",
+    )
 
     op.create_table(
         "site_evidence",
@@ -71,14 +77,16 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["award_id"], ["awards.id"], ondelete="RESTRICT"),
         sa.ForeignKeyConstraint(["document_id"], ["documents.id"], ondelete="RESTRICT"),
         sa.CheckConstraint(
-            "status IN ("
-            "'submitted', 'rejected', 'hold_escalate', 'published_sighting'"
-            ")",
+            "status IN ('submitted', 'rejected', 'hold_escalate', 'published_sighting')",
             name="ck_site_evidence_status",
         ),
         sa.CheckConstraint(
             "caption IS NULL OR char_length(caption) <= 280",
             name="ck_site_evidence_caption_len",
+        ),
+        sa.CheckConstraint(
+            "char_length(btrim(device_hash)) >= 32",
+            name="ck_site_evidence_device_hash_len",
         ),
     )
     op.create_index("ix_site_evidence_award_id", "site_evidence", ["award_id"])
@@ -95,6 +103,7 @@ def downgrade() -> None:
     op.drop_index("ix_site_evidence_status", table_name="site_evidence")
     op.drop_index("ix_site_evidence_award_id", table_name="site_evidence")
     op.drop_table("site_evidence")
+    op.drop_constraint("ck_awards_place_lat_lng_pair", "awards", type_="check")
     op.drop_constraint("ck_awards_place_confidence", "awards", type_="check")
     op.drop_column("awards", "place_confidence")
     op.drop_column("awards", "place_address")

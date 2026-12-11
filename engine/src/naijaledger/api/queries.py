@@ -31,6 +31,7 @@ from naijaledger.api.schemas import (
 )
 from naijaledger.finance.models import Party
 from naijaledger.finance.service import get_party
+from naijaledger.finance.site_evidence import sightings_public_fields
 from naijaledger.sources.models import SourceRecord
 from naijaledger.sources.service import get_source
 from naijaledger.sources.types import SourceStatus
@@ -282,6 +283,7 @@ def _row_to_tender(row: Row[Any]) -> PublicTender:
 def _row_to_award(row: Row[Any]) -> PublicAward:
     m = row._mapping
     devices = int(m.get("community_sightings_devices") or 0)
+    sightings = sightings_public_fields(devices)
     lat = m.get("place_lat")
     lng = m.get("place_lng")
     return PublicAward(
@@ -296,11 +298,9 @@ def _row_to_award(row: Row[Any]) -> PublicAward:
         place_lng=float(lng) if lng is not None else None,
         place_address=m.get("place_address"),
         place_confidence=m.get("place_confidence") or "unknown",
-        community_sightings_devices=devices,
-        corroborated_sightings=devices >= 3,
-        community_sightings_label=(
-            f"{devices} community sightings" if devices > 0 else "No community sightings yet"
-        ),
+        community_sightings_devices=int(sightings["community_sightings_devices"]),
+        corroborated_sightings=bool(sightings["corroborated_sightings"]),
+        community_sightings_label=str(sightings["community_sightings_label"]),
         created_at=m["created_at"],
         updated_at=m["updated_at"],
     )
@@ -687,6 +687,7 @@ def _list_journey_awards(connection: Connection, tender_id: UUID) -> list[Public
             """
             SELECT
                 a.id, a.awarded_at, a.value_amount, a.currency,
+                a.place_lat, a.place_lng, a.place_address, a.place_confidence,
                 p.id AS supplier_id, p.canonical_name AS supplier_name,
                 p.party_type AS supplier_type, p.meta AS supplier_meta
             FROM awards a
@@ -703,6 +704,10 @@ def _list_journey_awards(connection: Connection, tender_id: UUID) -> list[Public
             awarded_at=row.awarded_at,
             value_amount=row.value_amount,
             currency=row.currency,
+            place_lat=float(row.place_lat) if row.place_lat is not None else None,
+            place_lng=float(row.place_lng) if row.place_lng is not None else None,
+            place_address=row.place_address,
+            place_confidence=row.place_confidence or "unknown",
             supplier=PublicPartySummary(
                 id=row.supplier_id,
                 canonical_name=row.supplier_name,

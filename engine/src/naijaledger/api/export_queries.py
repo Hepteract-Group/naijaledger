@@ -42,13 +42,20 @@ _TENDER_COLUMNS = """
     meta->>'publication_date' AS publication_date,
     meta->>'portal_class' AS portal_class
 """
+# Keep in lockstep with queries._AWARD_COLUMNS (place + K=3 sightings).
 _AWARD_COLUMNS = """
     a.id, a.tender_id, a.supplier_id, a.value_amount, a.currency, a.awarded_at,
+    a.place_lat, a.place_lng, a.place_address, a.place_confidence,
     a.created_at, a.updated_at,
     CASE
       WHEN a.meta->>'source_kind' = 'ocp_registry' THEN t.meta->>'ocp_retrieved_on'
       ELSE NULL
-    END AS ocp_retrieved_on
+    END AS ocp_retrieved_on,
+    (
+      SELECT COUNT(DISTINCT se.device_hash)
+      FROM site_evidence se
+      WHERE se.award_id = a.id AND se.status = 'published_sighting'
+    ) AS community_sightings_devices
 """
 _CONTRACT_COLUMNS = """
     c.id, c.award_id, c.supplier_id, c.agency_id, c.value_amount, c.currency, c.signed_at,

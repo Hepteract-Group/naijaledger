@@ -255,6 +255,10 @@ class PublicJourneyAward(BaseModel):
     awarded_at: datetime | None
     value_amount: ValueAmountKobo = None
     currency: str
+    place_lat: float | None = None
+    place_lng: float | None = None
+    place_address: str | None = None
+    place_confidence: str = "unknown"
     supplier: PublicPartySummary
 
 

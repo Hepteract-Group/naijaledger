@@ -18,6 +18,7 @@ ModDecision = Literal["reject", "hold_escalate", "recommend_publish"]
 # Default pin radius (metres) — specs/0047.
 DEFAULT_PLACE_RADIUS_M = 300.0
 CORROBORATION_K = 3
+DEVICE_HASH_MIN_LEN = 32
 
 
 def haversine_metres(
@@ -39,6 +40,15 @@ def _as_float(value: float | Decimal | None) -> float | None:
     if value is None:
         return None
     return float(value)
+
+
+def _is_finite_wgs84(lat: float, lng: float) -> bool:
+    return (
+        math.isfinite(lat)
+        and math.isfinite(lng)
+        and -90.0 <= lat <= 90.0
+        and -180.0 <= lng <= 180.0
+    )
 
 
 @dataclass(frozen=True)
@@ -73,45 +83,77 @@ class ModerationResult:
     reasons: tuple[str, ...]
 
 
-def run_agent_checklist(inp: ModerationInput) -> ModerationResult:
-    """Strict agent checklist. Does not invent completion status."""
-    reasons: list[str] = []
+def sightings_public_fields(device_count: int) -> dict[str, object]:
+    """Public soft-sightings fields from a distinct published-device count."""
+    n = max(0, int(device_count))
+    return {
+        "community_sightings_devices": n,
+        "corroborated_sightings": n >= CORROBORATION_K,
+        "community_sightings_label": (
+            f"{n} community sightings" if n > 0 else "No community sightings yet"
+        ),
+        "k": CORROBORATION_K,
+    }
 
-    if not inp.device_hash.strip():
-        return ModerationResult("reject", ("missing_device_hash",))
+
+def run_agent_checklist(inp: ModerationInput) -> ModerationResult:
+    """Strict agent checklist. Does not invent completion status.
+
+    Accumulates reason codes; reject beats hold beats recommend_publish.
+    """
+    reasons: list[str] = []
+    reject = False
+    hold = False
+
+    if not inp.device_hash.strip() or len(inp.device_hash.strip()) < DEVICE_HASH_MIN_LEN:
+        reasons.append("missing_device_hash")
+        reject = True
 
     if inp.faces_or_minors_flagged:
-        return ModerationResult("reject", ("faces_or_minors",))
+        reasons.append("faces_or_minors")
+        reject = True
 
     if inp.duplicate_of_existing:
-        return ModerationResult("reject", ("duplicate",))
+        reasons.append("duplicate")
+        reject = True
 
     if inp.caption_defamatory:
-        return ModerationResult("hold_escalate", ("caption_defamatory",))
+        reasons.append("caption_defamatory")
+        hold = True
 
     if not inp.award_place.has_pin:
-        return ModerationResult("hold_escalate", ("no_place_pin",))
-
-    assert inp.award_place.lat is not None and inp.award_place.lng is not None
-    if inp.capture_lat is None or inp.capture_lng is None:
-        reasons.append("gps_missing")
-        return ModerationResult("hold_escalate", tuple(reasons))
-
-    distance = haversine_metres(
-        inp.award_place.lat,
-        inp.award_place.lng,
-        inp.capture_lat,
-        inp.capture_lng,
-    )
-    if distance > inp.radius_m:
-        return ModerationResult(
-            "reject",
-            (f"gps_outside_radius_{int(distance)}m",),
-        )
+        reasons.append("no_place_pin")
+        hold = True
+    else:
+        assert inp.award_place.lat is not None and inp.award_place.lng is not None
+        if not _is_finite_wgs84(inp.award_place.lat, inp.award_place.lng):
+            reasons.append("invalid_place_coords")
+            hold = True
+        elif inp.capture_lat is None or inp.capture_lng is None:
+            reasons.append("gps_missing")
+            hold = True
+        elif not _is_finite_wgs84(inp.capture_lat, inp.capture_lng):
+            reasons.append("invalid_capture_coords")
+            reject = True
+        else:
+            distance = haversine_metres(
+                inp.award_place.lat,
+                inp.award_place.lng,
+                inp.capture_lat,
+                inp.capture_lng,
+            )
+            if distance > inp.radius_m:
+                reasons.append("gps_outside_radius")
+                reasons.append(f"gps_distance_{int(distance)}m")
+                reject = True
 
     if inp.exif_stripped:
         reasons.append("exif_stripped_note")
 
+    if reject:
+        return ModerationResult("reject", tuple(reasons))
+    if hold:
+        return ModerationResult("hold_escalate", tuple(reasons))
     return ModerationResult("recommend_publish", tuple(reasons) or ("ok",))
 
 
@@ -125,6 +167,16 @@ def set_award_place(
     confidence: PlaceConfidence,
 ) -> None:
     """Manual/ops pin. Never invent — caller supplies values or nulls."""
+    if (lat is None) ^ (lng is None):
+        raise ValueError("place lat and lng must both be set or both null")
+    if lat is None and lng is None:
+        if confidence != "unknown":
+            raise ValueError("blank pin requires place_confidence='unknown'")
+    else:
+        assert lat is not None and lng is not None
+        if not _is_finite_wgs84(lat, lng):
+            raise ValueError("place lat/lng must be finite WGS84 coordinates")
+
     connection.execute(
         text(
             """
@@ -191,9 +243,10 @@ def count_distinct_published_devices(connection: Connection, award_id: UUID) -> 
 def soft_sightings_badge(connection: Connection, award_id: UUID) -> dict[str, object]:
     """Public soft badge — never claims completion."""
     n = count_distinct_published_devices(connection, award_id)
+    fields = sightings_public_fields(n)
     return {
-        "community_sightings_devices": n,
-        "corroborated_sightings": n >= CORROBORATION_K,
-        "label": (f"{n} community sightings" if n > 0 else "No community sightings yet"),
-        "k": CORROBORATION_K,
+        "community_sightings_devices": fields["community_sightings_devices"],
+        "corroborated_sightings": fields["corroborated_sightings"],
+        "label": fields["community_sightings_label"],
+        "k": fields["k"],
     }

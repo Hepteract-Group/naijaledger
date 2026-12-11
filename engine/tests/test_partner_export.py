@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Generator
+from datetime import UTC, datetime
 from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from naijaledger.anomaly.models import FlagDraft
@@ -15,8 +18,14 @@ from naijaledger.api.app import create_app
 from naijaledger.api.deps import get_connection
 from naijaledger.api.rate_limit import is_rate_limit_exempt
 from naijaledger.config import Settings
+from naijaledger.documents.service import upsert_document_from_fetch
+from naijaledger.fetch.service import create_fetch_record
 from naijaledger.finance.models import PartyCreate
 from naijaledger.finance.service import create_party
+from naijaledger.finance.site_evidence import DEVICE_HASH_MIN_LEN, set_award_place
+from naijaledger.seeds.catalog import SEED_ADDED_BY
+from naijaledger.sources.models import SourceCreate
+from naijaledger.sources.service import create_source
 
 TOKEN = "partner-test-token-xyz"
 
@@ -149,6 +158,118 @@ def test_export_flags_open_only(db_connection: Connection) -> None:
     ids = {item["id"] for item in response.json()["items"]}
     assert str(open_flag.id) in ids
     assert str(dismissed.id) not in ids
+
+
+def test_export_awards_includes_place_and_sightings(db_connection: Connection) -> None:
+    agency = create_party(
+        db_connection,
+        PartyCreate(party_type="agency", canonical_name="Export Pin Agency"),
+    )
+    supplier = create_party(
+        db_connection,
+        PartyCreate(party_type="company", canonical_name="Export Pin Supplier"),
+    )
+    tender_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (ocid, agency_id, title, method, value_amount)
+            VALUES ('ocds-export-pin-1', :agency_id, 'Clinic works', 'open', 500000)
+            RETURNING id
+            """
+        ),
+        {"agency_id": agency.id},
+    ).scalar_one()
+    award_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO awards (tender_id, supplier_id, value_amount)
+            VALUES (:tender_id, :supplier_id, 450000)
+            RETURNING id
+            """
+        ),
+        {"tender_id": tender_id, "supplier_id": supplier.id},
+    ).scalar_one()
+    set_award_place(
+        db_connection,
+        award_id=award_id,
+        lat=7.621,
+        lng=5.221,
+        address="Ado-Ekiti clinic",
+        confidence="manual",
+    )
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="fixture-site-evidence-export",
+            jurisdiction="state",
+            category="procurement",
+            url="https://example.test/photo",
+            fetch_method="manual",
+            format="image",
+            added_by=SEED_ADDED_BY,
+        ),
+    )
+    doc_ids = []
+    when = datetime(2026, 12, 11, 12, 0, tzinfo=UTC)
+    for i in range(3):
+        sha = f"{i:064d}"
+        fetch = create_fetch_record(
+            db_connection,
+            source_id=source.id,
+            url=source.url,
+            requested_at=when,
+            status_code=200,
+            ok=True,
+            byte_count=12,
+            sha256=sha,
+            headers={"content-type": "image/jpeg"},
+            error=None,
+            archive_key=f"sha256/{sha}",
+        )
+        doc = upsert_document_from_fetch(
+            db_connection,
+            source_id=source.id,
+            first_fetch_id=fetch.id,
+            sha256=sha,
+            format="image",
+            archive_key=f"sha256/{sha}",
+        )
+        doc_ids.append(doc["document_id"])
+    # Two rows same device + one other → distinct count 2 (not corroborated)
+    hash_a = "1" * DEVICE_HASH_MIN_LEN
+    hash_b = "2" * DEVICE_HASH_MIN_LEN
+    for doc_id, device in (
+        (doc_ids[0], hash_a),
+        (doc_ids[1], hash_a),
+        (doc_ids[2], hash_b),
+    ):
+        db_connection.execute(
+            text(
+                """
+                INSERT INTO site_evidence (
+                    award_id, document_id, device_hash, status
+                )
+                VALUES (:award_id, :document_id, :device_hash, 'published_sighting')
+                """
+            ),
+            {
+                "award_id": award_id,
+                "document_id": doc_id,
+                "device_hash": device,
+            },
+        )
+
+    client = _client(db_connection)
+    response = client.get("/v1/export/awards", headers=_auth(), params={"format": "json"})
+    assert response.status_code == 200
+    items = response.json()["items"]
+    match = next(item for item in items if item["id"] == str(award_id))
+    assert match["place_lat"] == pytest.approx(7.621)
+    assert match["place_lng"] == pytest.approx(5.221)
+    assert match["place_address"] == "Ado-Ekiti clinic"
+    assert match["place_confidence"] == "manual"
+    assert match["community_sightings_devices"] == 2
+    assert match["corroborated_sightings"] is False
 
 
 def test_partner_rate_limit_and_export_exempt_from_ip(
