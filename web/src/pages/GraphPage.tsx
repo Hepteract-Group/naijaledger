@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { demoFallbackReason } from "../api/failureMessage";
 import { fetchGraphSubgraph, toGraphDocument } from "../api/graph";
 import { CitedSource } from "../components/CitedSource";
 import { DataModeBanner } from "../components/DataModeBanner";
@@ -79,8 +80,7 @@ export function GraphPage() {
         if (cancelled) {
           return;
         }
-        const reason = error instanceof Error ? error.message : "API unavailable";
-        setLoad({ kind: "demo", doc: DEMO_DOC, reason });
+        setLoad({ kind: "demo", doc: DEMO_DOC, reason: demoFallbackReason(error) });
       });
     return () => {
       cancelled = true;

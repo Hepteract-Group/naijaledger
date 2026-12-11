@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { isApiFailure } from "../api/client";
+import { describeApiLoadError, type ApiLoadErrorCopy } from "../api/failureMessage";
 import { fetchSource, type PublicSource } from "../api/sources";
+import { ApiErrorBanner } from "../components/ApiErrorBanner";
 import { CitedSource } from "../components/CitedSource";
 
 type LoadState =
   | { kind: "loading" }
   | { kind: "ok"; source: PublicSource }
   | { kind: "missing" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; copy: ApiLoadErrorCopy };
 
 export function SourceDetailPage() {
   const { id = "" } = useParams();
@@ -32,8 +34,7 @@ export function SourceDetailPage() {
             setState({ kind: "missing" });
             return;
           }
-          const message = error instanceof Error ? error.message : "Unknown error";
-          setState({ kind: "error", message });
+          setState({ kind: "error", copy: describeApiLoadError(error) });
         }
       });
     return () => {
@@ -65,7 +66,7 @@ export function SourceDetailPage() {
     return (
       <div className="page">
         <h1 className="page__title">Source</h1>
-        <p className="banner-error">Could not reach the API ({state.message}).</p>
+        <ApiErrorBanner copy={state.copy} showEngineHint={false} />
         <Link className="btn btn--ghost" to="/sources">
           Back to sources
         </Link>

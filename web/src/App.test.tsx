@@ -179,6 +179,56 @@ describe("App routes", () => {
     expect(await screen.findByText(/flags are questions with evidence/i)).toBeTruthy();
   });
 
+  it("shows rate-limit copy on Explore for HTTP 429, not engine-start advice", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 429,
+      }),
+    );
+
+    render(<App />);
+    clickNav("Explore");
+    expect(await screen.findByRole("heading", { name: "Explore" })).toBeTruthy();
+    expect(await screen.findByText(/too many requests right now/i)).toBeTruthy();
+    expect(screen.queryByText(/make dev-engine/i)).toBeNull();
+    expect(screen.queryByText(/HTTP 429/i)).toBeNull();
+  });
+
+  it("keeps engine-start advice on Explore when the API is unreachable", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new TypeError("Failed to fetch")));
+
+    render(<App />);
+    clickNav("Explore");
+    expect(await screen.findByRole("heading", { name: "Explore" })).toBeTruthy();
+    expect(await screen.findByText(/could not reach the api/i)).toBeTruthy();
+    expect(screen.getByText("make dev-engine")).toBeTruthy();
+  });
+
+  it("uses plain-language rate-limit reason on Map DEMO banner", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 429,
+      }),
+    );
+
+    render(<App />);
+    clickNav("Map");
+    expect(await screen.findByRole("heading", { name: "Map" })).toBeTruthy();
+    expect(await screen.findByText(/rate limited — try again shortly/i)).toBeTruthy();
+    expect(screen.queryByText(/HTTP 429/i)).toBeNull();
+    expect(screen.queryByText(/make dev-engine/i)).toBeNull();
+  });
+
   it("compares two parties side by side", async () => {
     stubMatchMedia(false);
     stubObservers();
