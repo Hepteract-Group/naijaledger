@@ -219,6 +219,25 @@ describe("App routes", () => {
     expect(screen.getByText("make dev-engine")).toBeTruthy();
   });
 
+  it("shows server-error copy on Explore for HTTP 500, not engine-start advice", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue({
+        ok: false,
+        status: 500,
+      }),
+    );
+
+    render(<App />);
+    clickNav("Explore");
+    expect(await screen.findByRole("heading", { name: "Follow a trail" })).toBeTruthy();
+    expect(await screen.findByText(/api hit a server error/i)).toBeTruthy();
+    expect(screen.queryByText(/make dev-engine/i)).toBeNull();
+    expect(screen.queryByText(/Could not reach the API/i)).toBeNull();
+  });
+
   it("uses plain-language rate-limit reason on Map DEMO banner", async () => {
     stubMatchMedia(false);
     stubObservers();
