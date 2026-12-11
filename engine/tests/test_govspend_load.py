@@ -12,6 +12,7 @@ from naijaledger.archive.storage import ArchiveStoreResult
 from naijaledger.finance.govspend_load import (
     SOURCE_URL,
     beneficiary_party_type,
+    normalize_govspend_next_url,
     run_govspend_load,
 )
 from naijaledger.finance.ocds import amount_to_kobo
@@ -21,6 +22,27 @@ def test_beneficiary_party_type_always_company() -> None:
     assert beneficiary_party_type("MANASIK TRAVEL AGENCY LTD") == "company"
     assert beneficiary_party_type("Bashir Abubakar") == "company"
     assert beneficiary_party_type("Lagos State Government") == "company"
+
+
+def test_normalize_govspend_next_url_accepts_same_host() -> None:
+    current = f"{SOURCE_URL}?page=1"
+    accepted = normalize_govspend_next_url(
+        f"{SOURCE_URL}?page=2",
+        current_url=current,
+    )
+    assert accepted == f"{SOURCE_URL}?page=2"
+    relative = normalize_govspend_next_url("/api/payments/?page=3", current_url=current)
+    assert relative == "https://app.govspend.ng/api/payments/?page=3"
+
+
+def test_normalize_govspend_next_url_rejects_foreign_hosts() -> None:
+    current = f"{SOURCE_URL}?page=1"
+    assert normalize_govspend_next_url("http://127.0.0.1/x", current_url=current) is None
+    assert (
+        normalize_govspend_next_url("https://evil.example/api/payments/", current_url=current)
+        is None
+    )
+    assert normalize_govspend_next_url("https://app.govspend.ng/other", current_url=current) is None
 
 
 def test_amount_to_kobo_from_govspend_float() -> None:
@@ -137,3 +159,57 @@ def test_page1_fetch_survives_invalid_page2(
     # Ensure request bodies were archived before parse (page1 + page2).
     assert hashes["n"] == 2
     assert calls["n"] == 2
+
+
+def test_uncapped_govspend_rejects_foreign_next(
+    db_engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(str(request.url))
+        payload = _page_payload("GS-foreign")
+        payload["next"] = "http://127.0.0.1/steal"
+        return httpx.Response(
+            200,
+            json=payload,
+            headers={"content-type": "application/json"},
+        )
+
+    def fake_store(
+        _client: object,
+        _bucket: str,
+        data: bytes,
+        **_kwargs: object,
+    ) -> ArchiveStoreResult:
+        return ArchiveStoreResult(
+            archive_key="sha256/foreign",
+            content_hash="foreign",
+            byte_count=len(data),
+            created=True,
+        )
+
+    monkeypatch.setattr("naijaledger.finance.govspend_load.store_raw_bytes", fake_store)
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    summary = run_govspend_load(
+        db_engine,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+        max_pages=None,
+        client=client,
+        sleep=lambda _s: None,
+    )
+    assert summary.pages_fetched == 1
+    assert summary.inserted == 1
+    assert calls == [f"{SOURCE_URL}?page=1"]
+    with db_engine.begin() as connection:
+        failed = connection.execute(
+            text(
+                """
+                SELECT error FROM fetch_records
+                WHERE ok = false AND error LIKE 'invalid_next:%'
+                """
+            )
+        ).all()
+    assert len(failed) == 1

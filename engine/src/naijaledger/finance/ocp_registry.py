@@ -115,12 +115,8 @@ def parse_licence_record(text: str) -> LicenceRecord | None:
     if not phrase or not pub_url or not date_read or not signed_by:
         return None
     override_raw = (fields.get("ingest override") or "").strip().casefold()
-    ingest_override = override_raw.startswith("founder") or override_raw in {
-        "yes",
-        "true",
-        "1",
-        "allowed",
-    }
+    # Only an explicit founder-directed token opens the non-PDDL gate.
+    ingest_override = override_raw.startswith("founder")
     return LicenceRecord(
         publication_url=pub_url,
         phrase=phrase,
@@ -165,9 +161,8 @@ def licence_matches_record(field: str, record: LicenceRecord) -> bool:
     page = field.strip().casefold()
     expected = record.phrase.strip().casefold()
     if record.ingest_override:
-        if not page or not expected:
-            return False
-        return expected in page or page in expected or page == expected
+        # Exact phrase match only — substring would let "http" or "license" open.
+        return bool(page) and bool(expected) and page == expected
     if not licence_field_is_pddl(field):
         return False
     # Short-form PDDL on the page is enough when the signed record is also PDDL.

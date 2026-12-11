@@ -65,3 +65,10 @@ def test_sleep_backoff_honours_retry_after_floor() -> None:
     pacing = LoaderPacing(backoff_base_s=1.0, backoff_max_s=60.0, jitter_ratio=0.0)
     sleep_backoff(pacing, 0, sleep=slept.append, retry_after_s=8.0)
     assert slept == [8.0]
+
+
+def test_sleep_backoff_clamps_huge_retry_after() -> None:
+    slept: list[float] = []
+    pacing = LoaderPacing(backoff_base_s=1.0, backoff_max_s=60.0, jitter_ratio=0.0)
+    sleep_backoff(pacing, 0, sleep=slept.append, retry_after_s=999_999_999.0)
+    assert slept == [60.0]

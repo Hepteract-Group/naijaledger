@@ -109,6 +109,15 @@ def fetch_url_with_playwright(
             error=str(exc),
         )
 
+    final_url = str(getattr(page, "url", None) or url)
+    if url_allows_insecure_tls(url, config) and not url_allows_insecure_tls(final_url, config):
+        return PlaywrightPageResult(
+            status_code=page.status,
+            body=None,
+            headers=_normalize_headers(page.headers),
+            error=f"final host not on TLS allowlist: {urlparse(final_url).hostname}",
+        )
+
     body = page.body if page.body else None
     if body is None and page.text:
         body = page.text.encode(page.encoding or "utf-8")

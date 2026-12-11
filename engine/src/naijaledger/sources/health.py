@@ -2,8 +2,9 @@ import hashlib
 import logging
 import socket
 import ssl
+import subprocess
 from datetime import UTC, datetime
-from typing import TypedDict
+from typing import Any, TypedDict
 from urllib.parse import urlparse
 from uuid import UUID
 
@@ -11,7 +12,11 @@ import httpx
 from sqlalchemy.engine import Connection
 
 from naijaledger.config import Settings, load_settings
-from naijaledger.http.client import create_http_client, url_allows_insecure_tls
+from naijaledger.http.client import (
+    create_http_client,
+    hostname_allows_insecure_tls,
+    url_allows_insecure_tls,
+)
 from naijaledger.sources.models import SourceRecord, SourceUpdate
 from naijaledger.sources.service import list_sources, update_source
 from naijaledger.sources.types import HealthStatus
@@ -73,6 +78,37 @@ def validate_probe_url(url: str) -> None:
         raise ValueError(msg)
 
 
+def _not_after_from_peer_cert(cert: dict[str, Any] | None, der: bytes | None) -> datetime | None:
+    if isinstance(cert, dict):
+        not_after_raw = cert.get("notAfter")
+        if isinstance(not_after_raw, str):
+            return datetime.strptime(not_after_raw, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=UTC)
+    # CERT_NONE peer dicts are often empty; fall back to openssl on the DER bytes.
+    if not der:
+        return None
+    try:
+        completed = subprocess.run(
+            ["openssl", "x509", "-inform", "DER", "-noout", "-enddate"],
+            input=der,
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode != 0:
+        return None
+    line = completed.stdout.decode("utf-8", errors="replace").strip()
+    # notAfter=Dec 10 12:00:00 2024 GMT
+    if not line.startswith("notAfter="):
+        return None
+    stamp = line.removeprefix("notAfter=").strip()
+    try:
+        return datetime.strptime(stamp, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+
+
 def fetch_tls_not_after(
     hostname: str,
     *,
@@ -92,15 +128,11 @@ def fetch_tls_not_after(
         with socket.create_connection((hostname, port), timeout=timeout) as sock:
             with context.wrap_socket(sock, server_hostname=hostname) as tls_sock:
                 cert = tls_sock.getpeercert()
+                der = tls_sock.getpeercert(binary_form=True)
     except OSError:
         return None
 
-    if cert is None:
-        return None
-    not_after_raw = cert.get("notAfter")
-    if not isinstance(not_after_raw, str):
-        return None
-    return datetime.strptime(not_after_raw, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=UTC)
+    return _not_after_from_peer_cert(cert if isinstance(cert, dict) else None, der)
 
 
 def probe_source_url(
@@ -125,17 +157,36 @@ def probe_source_url(
     owned_client = False
     if insecure:
         # Shared monitor clients verify TLS; swap for allowlisted hosts.
+        # Do not follow redirects — a hop off the allowlisted host must not
+        # keep using verify=False.
         probe_client = create_http_client(config, url=url)
         owned_client = True
     try:
         try:
-            response = probe_client.get(url, follow_redirects=True)
+            response = probe_client.get(url, follow_redirects=not insecure)
         except httpx.HTTPError as exc:
             return HealthProbeResult(
                 http_status=None,
                 tls_not_after=tls_not_after,
                 content_fingerprint=None,
                 error=str(exc),
+            )
+
+        if insecure and response.is_redirect:
+            return HealthProbeResult(
+                http_status=response.status_code,
+                tls_not_after=tls_not_after,
+                content_fingerprint=None,
+                error="redirect blocked for insecure-TLS allowlisted host",
+            )
+
+        final_host = urlparse(str(response.url)).hostname
+        if insecure and not hostname_allows_insecure_tls(final_host, config):
+            return HealthProbeResult(
+                http_status=response.status_code,
+                tls_not_after=tls_not_after,
+                content_fingerprint=None,
+                error=f"final host not on TLS allowlist: {final_host}",
             )
 
         body = response.content
@@ -159,15 +210,6 @@ def derive_health_status(
     tls_warning_days: int,
     tls_fetch_allowed: bool = False,
 ) -> tuple[HealthStatus, str, bool]:
-    if probe["tls_not_after"] is not None and probe["tls_not_after"] <= now:
-        if tls_fetch_allowed:
-            return (
-                "degraded",
-                "TLS certificate expired; fetch allowed (HTTP_INSECURE_TLS_HOSTS)",
-                False,
-            )
-        return "tls_expired", "TLS certificate has expired", False
-
     if probe["error"] is not None:
         return "down", probe["error"], False
 
@@ -176,6 +218,17 @@ def derive_health_status(
         return "down", "no HTTP status returned", False
     if status_code >= 500:
         return "down", f"HTTP {status_code}", False
+
+    # Allowlisted expired TLS is only a soft signal after a successful probe.
+    if probe["tls_not_after"] is not None and probe["tls_not_after"] <= now:
+        if tls_fetch_allowed and status_code < 400:
+            return (
+                "degraded",
+                "TLS certificate expired; fetch allowed (HTTP_INSECURE_TLS_HOSTS)",
+                False,
+            )
+        if not tls_fetch_allowed:
+            return "tls_expired", "TLS certificate has expired", False
 
     schema_drift = False
     if (

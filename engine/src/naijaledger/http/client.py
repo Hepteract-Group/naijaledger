@@ -11,14 +11,12 @@ logger = logging.getLogger("naijaledger.http")
 
 
 def hostname_allows_insecure_tls(hostname: str | None, settings: Settings) -> bool:
-    """True when founder allowlisted this host for expired/broken TLS (NOCOPO)."""
+    """True only for an exact allowlisted host (no subdomain / suffix match)."""
     if not hostname:
         return False
     host = hostname.lower().rstrip(".")
     allowed = {item.lower().rstrip(".") for item in settings.http_insecure_tls_hosts}
-    if host in allowed:
-        return True
-    return any(host.endswith(f".{item}") for item in allowed)
+    return host in allowed
 
 
 def url_allows_insecure_tls(url: str, settings: Settings) -> bool:
@@ -35,18 +33,23 @@ def create_http_client(
 ) -> httpx.Client:
     """Build an httpx client.
 
-    Pass ``url`` / ``hostname`` (or ``insecure=True``) to disable TLS verify for
-    hosts in ``Settings.http_insecure_tls_hosts`` (founder-directed NOCOPO).
+    Pass ``url`` / ``hostname`` to disable TLS verify only when that exact host
+    is in ``Settings.http_insecure_tls_hosts`` (founder-directed NOCOPO).
+    ``insecure=True`` still requires the host to be on the allowlist.
     """
     config = settings or load_settings()
     host = hostname
     if host is None and url is not None:
         host = urlparse(url).hostname
-    use_insecure = insecure if insecure is not None else hostname_allows_insecure_tls(host, config)
+    allowlisted = hostname_allows_insecure_tls(host, config)
+    if insecure is True and not allowlisted:
+        msg = f"insecure=True requires an exact HTTP_INSECURE_TLS_HOSTS match; got host={host!r}"
+        raise ValueError(msg)
+    use_insecure = allowlisted and (insecure is True or insecure is None)
     if use_insecure:
         logger.warning(
             "TLS certificate verification disabled for host=%s (HTTP_INSECURE_TLS_HOSTS)",
-            host or "(explicit)",
+            host,
         )
         verify: bool | ssl.SSLContext = False
     else:

@@ -338,6 +338,7 @@ def load_publication_body(
     max_releases: int | None = None,
     status_code: int = 200,
     headers: dict[str, Any] | None = None,
+    licence_record: LicenceRecord | None = None,
 ) -> PublicationSummary:
     hooks = hooks or LoadHooks()
     summary = PublicationSummary(
@@ -364,6 +365,15 @@ def load_publication_body(
         document_meta={
             "ocp_publication_id": publication.publication_id,
             "ocp_retrieved_on": retrieved_on.isoformat(),
+            **(
+                {
+                    "licence_ingest_override": True,
+                    "licence_phrase": licence_record.phrase,
+                    "licence_signed_by": licence_record.signed_by,
+                }
+                if licence_record is not None and licence_record.ingest_override
+                else {}
+            ),
         },
     )
     hooks.events.append("archive_done")
@@ -378,6 +388,14 @@ def load_publication_body(
     extraction_id = None
     try:
         with connection.begin_nested():
+            extraction_payload: dict[str, Any] = {
+                "release_count": 0,
+                "publication_id": publication.publication_id,
+            }
+            if licence_record is not None and licence_record.ingest_override:
+                extraction_payload["licence_ingest_override"] = True
+                extraction_payload["licence_phrase"] = licence_record.phrase
+                extraction_payload["licence_signed_by"] = licence_record.signed_by
             extraction = create_extraction(
                 connection,
                 ExtractionCreate(
@@ -387,7 +405,7 @@ def load_publication_body(
                     derivation="extracted",
                     confidence=1.0,
                     ok=True,
-                    payload={"release_count": 0, "publication_id": publication.publication_id},
+                    payload=extraction_payload,
                     content_type="application/gzip",
                     content_type_conf=1.0,
                     status="parsed",
@@ -407,16 +425,20 @@ def load_publication_body(
                             publication_id=publication.publication_id,
                             retrieved_on=retrieved_on,
                         )
+                        region: dict[str, Any] = {
+                            "ocid": normalized.ocid,
+                            "publication_id": publication.publication_id,
+                        }
+                        if licence_record is not None and licence_record.ingest_override:
+                            region["licence_ingest_override"] = True
+                            region["licence_phrase"] = licence_record.phrase
                         provenance = ProvenanceContext(
                             document_id=document_id,
                             extraction_id=extraction.id,
                             method="json",
                             derivation="extracted",
                             confidence=1.0,
-                            region={
-                                "ocid": normalized.ocid,
-                                "publication_id": publication.publication_id,
-                            },
+                            region=region,
                         )
                         result = load_normalized_release(
                             connection, normalized, provenance=provenance, identity="ocp"
@@ -513,7 +535,7 @@ def load_one_publication(
         publication_id=publication.publication_id,
         retrieved_on="",
     )
-    _record, retrieved, reason = _gate_publication(
+    licence_record, retrieved, reason = _gate_publication(
         publication,
         licences_dir=licences_dir,
         hooks=hooks,
@@ -579,6 +601,7 @@ def load_one_publication(
         max_releases=max_releases,
         status_code=response.status_code,
         headers=dict(response.headers),
+        licence_record=licence_record,
     )
 
 

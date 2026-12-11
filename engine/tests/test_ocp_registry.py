@@ -167,7 +167,18 @@ def test_licence_ingest_override_matches_non_pddl_phrase() -> None:
     assert record is not None
     assert record.ingest_override is True
     assert licence_matches_record("http://oyostate.gov.ng", record)
+    assert not licence_matches_record("http", record)
+    assert not licence_matches_record("http://oyostate.gov.ng (all rights reserved)", record)
     assert not licence_matches_record("Open Data Commons Public Domain Dedication", record)
+    yes_only = parse_licence_record(
+        "**Licence phrase as read**: http://oyostate.gov.ng\n"
+        "**Publication URL**: https://example.test\n"
+        "**Date read**: 2026-12-11\n"
+        "**Signed by**: human:founder-2026-12-11\n"
+        "**Ingest override**: yes\n"
+    )
+    assert yes_only is not None
+    assert yes_only.ingest_override is False
 
 
 def test_parse_last_retrieved_from_dt_dd() -> None:

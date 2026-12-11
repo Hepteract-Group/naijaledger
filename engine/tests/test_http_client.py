@@ -1,4 +1,7 @@
+import ssl
+
 import httpx
+import pytest
 
 from naijaledger.config import Settings
 from naijaledger.http.client import (
@@ -21,11 +24,14 @@ def test_nocopo_host_is_on_insecure_tls_allowlist() -> None:
     assert hostname_allows_insecure_tls("nocopo.bpp.gov.ng", settings)
     assert url_allows_insecure_tls("https://nocopo.bpp.gov.ng/Open-Data", settings)
     assert not hostname_allows_insecure_tls("data.open-contracting.org", settings)
+    # Exact host only — no subdomain / suffix match.
+    assert not hostname_allows_insecure_tls("www.nocopo.bpp.gov.ng", settings)
+    assert not hostname_allows_insecure_tls("evil.nocopo.bpp.gov.ng", settings)
+    assert not hostname_allows_insecure_tls("notnocopo.bpp.gov.ng", settings)
+    assert not hostname_allows_insecure_tls("bpp.gov.ng", settings)
 
 
 def test_create_http_client_insecure_for_allowlisted_url() -> None:
-    import ssl
-
     client = create_http_client(url="https://nocopo.bpp.gov.ng/Open-Data")
     try:
         pool = client._transport._pool  # noqa: SLF001 — httpx has no public verify getter
@@ -35,3 +41,8 @@ def test_create_http_client_insecure_for_allowlisted_url() -> None:
         assert ctx.check_hostname is False
     finally:
         client.close()
+
+
+def test_create_http_client_rejects_insecure_without_allowlist() -> None:
+    with pytest.raises(ValueError, match="HTTP_INSECURE_TLS_HOSTS"):
+        create_http_client(hostname="example.com", insecure=True)

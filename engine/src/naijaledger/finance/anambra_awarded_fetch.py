@@ -419,7 +419,8 @@ def fetch_anambra_awarded_contracts_html(
     api_status: int | None = None
     api_error: str | None = None
     try:
-        length = 100 if max_rows is None else max(1, max_rows)
+        # None means uncapped: ask for a large page, not a silent 100-row sample.
+        length = max(1, max_rows) if max_rows is not None else 10_000
         payload, api_status, api_error = try_fetch_datatables_payload(
             http_client,
             length=length,

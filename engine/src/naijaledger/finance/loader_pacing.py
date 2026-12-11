@@ -13,7 +13,7 @@ Default posture (documented for operators)
 | backoff_base_s | LOADER_BACKOFF_BASE_S | 2.0 | First retry wait on 429/5xx/transport |
 | backoff_max_s | LOADER_BACKOFF_MAX_S | 60.0 | Cap for exponential backoff |
 | max_retries | LOADER_MAX_RETRIES | 4 | Attempts per request (including first) |
-| concurrency | LOADER_CONCURRENCY | 1 | Parallel units (1 = serial; safer) |
+| concurrency | LOADER_CONCURRENCY | 1 | Reserved (>1 ignored until #292; serial now) |
 
 Jitter (±15%) is applied to delays so concurrent agents do not sync-thump a host.
 """
@@ -148,6 +148,8 @@ def sleep_backoff(
     delay = backoff_delay_s(pacing, attempt)
     if retry_after_s is not None:
         delay = max(delay, float(retry_after_s))
+    # Cap even when Retry-After is huge so a hostile header cannot stall forever.
+    delay = min(delay, pacing.backoff_max_s)
     if reason:
         logger.info("loader backoff attempt=%s delay=%.2fs reason=%s", attempt, delay, reason)
     else:

@@ -17,6 +17,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
+from urllib.parse import urljoin, urlparse
 from uuid import UUID
 
 import httpx
@@ -384,6 +385,27 @@ def _process_ok_page(
     )
 
 
+def normalize_govspend_next_url(raw_next: object, *, current_url: str) -> str | None:
+    """Accept only https://app.govspend.ng/api/payments… next links (SSRF-safe)."""
+    if raw_next is None or raw_next is False:
+        return None
+    text = str(raw_next).strip()
+    if not text:
+        return None
+    absolute = urljoin(current_url, text)
+    parsed = urlparse(absolute)
+    if parsed.scheme != "https":
+        return None
+    if (parsed.hostname or "").lower().rstrip(".") != "app.govspend.ng":
+        return None
+    path = parsed.path or ""
+    if path != "/api/payments" and not path.startswith("/api/payments/"):
+        # Allow /api/payments/?page=N (path may be /api/payments/ or /api/payments)
+        if path.rstrip("/") != "/api/payments":
+            return None
+    return absolute
+
+
 def _fetch_govspend_page(
     http: httpx.Client,
     url: str,
@@ -467,10 +489,15 @@ def run_govspend_load(
 
         page = 1
         next_url: str | None = f"{SOURCE_URL}?page=1"
+        seen_urls: set[str] = set()
         while next_url is not None:
             if max_pages is not None and page > max_pages:
                 break
             url = next_url if max_pages is None else f"{SOURCE_URL}?page={page}"
+            if url in seen_urls:
+                logger.warning("GovSpend stop page=%s repeated next url=%s", page, url)
+                break
+            seen_urls.add(url)
             response = _fetch_govspend_page(http, url, pacing=pace, sleep=sleeper)
             body = response.content
             status = response.status_code
@@ -562,8 +589,25 @@ def run_govspend_load(
                 page += 1
                 next_url = f"{SOURCE_URL}?page={page}" if page <= max_pages else None
             else:
-                raw_next = payload.get("next")
-                next_url = str(raw_next) if raw_next else None
+                candidate = normalize_govspend_next_url(payload.get("next"), current_url=url)
+                if payload.get("next") and candidate is None:
+                    with engine.begin() as connection:
+                        _record_failed_fetch(
+                            connection,
+                            source_id=source_id,
+                            url=url,
+                            status_code=status,
+                            body=body,
+                            stored=stored,
+                            error=f"invalid_next:{payload.get('next')!r}",
+                        )
+                    logger.warning(
+                        "GovSpend stop page=%s rejected next=%r",
+                        page,
+                        payload.get("next"),
+                    )
+                    break
+                next_url = candidate
                 page += 1
             if next_url is not None:
                 pace_between_requests(pace, sleep=sleeper)
