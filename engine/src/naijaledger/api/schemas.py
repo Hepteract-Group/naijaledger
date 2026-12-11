@@ -184,6 +184,13 @@ class PublicAward(BaseModel):
     currency: str
     awarded_at: datetime | None
     ocp_retrieved_on: str | None = None
+    place_lat: float | None = None
+    place_lng: float | None = None
+    place_address: str | None = None
+    place_confidence: str = "unknown"
+    community_sightings_devices: int = 0
+    corroborated_sightings: bool = False
+    community_sightings_label: str = "No community sightings yet"
     created_at: datetime
     updated_at: datetime
 

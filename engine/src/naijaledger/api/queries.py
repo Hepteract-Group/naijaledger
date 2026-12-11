@@ -93,11 +93,17 @@ _TENDER_COLUMNS = """
 
 _AWARD_COLUMNS = """
     a.id, a.tender_id, a.supplier_id, a.value_amount, a.currency, a.awarded_at,
+    a.place_lat, a.place_lng, a.place_address, a.place_confidence,
     a.created_at, a.updated_at,
     CASE
       WHEN a.meta->>'source_kind' = 'ocp_registry' THEN t.meta->>'ocp_retrieved_on'
       ELSE NULL
-    END AS ocp_retrieved_on
+    END AS ocp_retrieved_on,
+    (
+      SELECT COUNT(DISTINCT se.device_hash)
+      FROM site_evidence se
+      WHERE se.award_id = a.id AND se.status = 'published_sighting'
+    ) AS community_sightings_devices
 """
 
 _CONTRACT_COLUMNS = """
@@ -275,6 +281,9 @@ def _row_to_tender(row: Row[Any]) -> PublicTender:
 
 def _row_to_award(row: Row[Any]) -> PublicAward:
     m = row._mapping
+    devices = int(m.get("community_sightings_devices") or 0)
+    lat = m.get("place_lat")
+    lng = m.get("place_lng")
     return PublicAward(
         id=m["id"],
         tender_id=m["tender_id"],
@@ -283,6 +292,17 @@ def _row_to_award(row: Row[Any]) -> PublicAward:
         currency=m["currency"],
         awarded_at=m["awarded_at"],
         ocp_retrieved_on=m.get("ocp_retrieved_on"),
+        place_lat=float(lat) if lat is not None else None,
+        place_lng=float(lng) if lng is not None else None,
+        place_address=m.get("place_address"),
+        place_confidence=m.get("place_confidence") or "unknown",
+        community_sightings_devices=devices,
+        corroborated_sightings=devices >= 3,
+        community_sightings_label=(
+            f"{devices} community sightings"
+            if devices > 0
+            else "No community sightings yet"
+        ),
         created_at=m["created_at"],
         updated_at=m["updated_at"],
     )

@@ -73,7 +73,15 @@ unique `(party_type, lower(canonical_name))` for v1 upsert.
 (`open|selective|limited|direct`), `value_amount` (kobo), `currency`, bidding window, `meta`.
 
 ### `awards`
-`tender_id`, `supplier_id` → parties, `value_amount`, `currency`, `awarded_at`, `meta`.
+`tender_id`, `supplier_id` → parties, `value_amount`, `currency`, `awarded_at`,
+`place_lat`, `place_lng`, `place_address`, `place_confidence` (`manual|geocoded|unknown`),
+`meta`. Place fields support crowdsourced site evidence (spec 0045); never invent coords.
+
+### `site_evidence`
+Citizen photo submissions against an award: `award_id`, `document_id`, anonymous
+`device_hash`, optional caption/GPS/capture time, `status`
+(`submitted|rejected|hold_escalate|published_sighting`), moderation fields, `meta`.
+Soft “community sightings” use distinct published device hashes (K=3). Spec 0045 / #274.
 
 ### `contracts`
 `award_id` (nullable), `supplier_id`, `agency_id`, `value_amount`, `currency`, `signed_at`,
