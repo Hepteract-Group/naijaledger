@@ -24,9 +24,11 @@ _COL_OCID = 3
 _COL_COST = 4
 _COL_CONTRACTOR = 5
 _COL_CLASS = 6
-# Asset Range (7) / Employee (8) — not extracted; public exposure needs-info (#230).
+_COL_ASSET_RANGE = 7
+_COL_EMPLOYEE = 8
 _COL_YEAR = 9
 _COL_STATUS = 10
+_COL_REMARK = 11
 _COL_AWARD_DATE = 12
 _COL_PUBLICATION_DATE = 13
 _COL_LOCATION = 14
@@ -43,13 +45,19 @@ _ANAMBRA_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "contractor": ("contractor/supplier", "contractor", "supplier"),
     "year": ("budget year", "year"),
     "award_date": ("award date",),
+    # Optional — show when present; blank when absent (multi-state).
+    "status": ("status",),
+    "publication_date": ("publication date", "release date"),
+    "portal_class": ("class",),
+    "asset_range": ("asset range",),
+    "employee_count": ("no of employee", "no of employees", "employees", "employee"),
 }
 _ANAMBRA_REQUIRED_FIELDS = ("ocid", "title", "entity", "contractor", "amount")
 
 # Osun awarded_contracts.php header labels (versioned map; fixture 2026-12-11).
 # Seed leaf: https://egp.osunstate.gov.ng/awarded_contracts.php
 # award_publication.php is a separate page with broken markup, not an alias.
-_OSUN_METHOD_VERSION = "osun-html-awarded-contracts-2"
+_OSUN_METHOD_VERSION = "osun-html-awarded-contracts-3"
 _OSUN_STATE_CODE = "OS"
 _OSUN_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "ocid": ("ocid id", "ocid", "contract ref no.", "contract ref no"),
@@ -68,6 +76,9 @@ _OSUN_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "status": ("status",),
     # Osun "Release Date" is the portal publication stamp (not award date).
     "publication_date": ("release date", "publication date"),
+    "portal_class": ("class",),
+    "asset_range": ("asset range",),
+    "employee_count": ("no of employee", "no of employees", "employees", "employee"),
 }
 
 
@@ -219,10 +230,11 @@ def _apply_portal_listing_fields(
     status_raw: str,
     publication_raw: str,
     portal_class: str = "",
+    remark_raw: str = "",
 ) -> None:
-    """Stamp NL extensions for portal listing Status / Publication Date / Class.
+    """Stamp NL extensions for portal listing Status / Publication Date (+ Class/Remark).
 
-    Class is a portal contractor descriptor (not CAC). Asset/Employee stay out (#230).
+    Contractor Class/Asset/Employee also go on the supplier party (company card).
     """
     if status_raw:
         tender["nlStatusRaw"] = status_raw
@@ -234,6 +246,26 @@ def _apply_portal_listing_fields(
         tender["nlPublicationDate"] = publication_date
     if portal_class:
         tender["nlPortalClass"] = portal_class
+    # Skip placeholder remarks (~ / dashes).
+    remark = remark_raw.strip()
+    if remark and remark not in {"~", "-", "—", "n/a", "N/A"}:
+        tender["nlPortalRemark"] = remark
+
+
+def _stamp_supplier_portal_descriptors(
+    party: dict[str, Any],
+    *,
+    portal_class: str = "",
+    asset_range: str = "",
+    employee_count: str = "",
+) -> None:
+    """Portal contractor descriptors (not CAC) — public on company cards (#230)."""
+    if portal_class:
+        party["nlPortalClass"] = portal_class
+    if asset_range:
+        party["nlAssetRange"] = asset_range
+    if employee_count:
+        party["nlEmployeeCount"] = employee_count
 
 
 def row_to_ocds_release(row: list[str]) -> dict[str, Any] | None:
@@ -252,6 +284,9 @@ def row_to_ocds_release(row: list[str]) -> dict[str, Any] | None:
     status_raw = _optional_cell(row, _COL_STATUS)
     publication_raw = _optional_cell(row, _COL_PUBLICATION_DATE)
     portal_class = _optional_cell(row, _COL_CLASS)
+    asset_range = _optional_cell(row, _COL_ASSET_RANGE)
+    employee_count = _optional_cell(row, _COL_EMPLOYEE)
+    remark_raw = _optional_cell(row, _COL_REMARK)
     amount = parse_naira_amount(cost_raw)
     award_date = parse_portal_date(award_raw)
     fiscal_year = parse_fiscal_year(year_raw)
@@ -263,7 +298,18 @@ def row_to_ocds_release(row: list[str]) -> dict[str, Any] | None:
     if entity:
         parties.append({"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]})
     if contractor:
-        parties.append({"id": supplier_id, "name": contractor, "roles": ["supplier"]})
+        supplier: dict[str, Any] = {
+            "id": supplier_id,
+            "name": contractor,
+            "roles": ["supplier"],
+        }
+        _stamp_supplier_portal_descriptors(
+            supplier,
+            portal_class=portal_class,
+            asset_range=asset_range,
+            employee_count=employee_count,
+        )
+        parties.append(supplier)
 
     tender: dict[str, Any] = {
         "id": ocid,
@@ -279,6 +325,7 @@ def row_to_ocds_release(row: list[str]) -> dict[str, Any] | None:
         status_raw=status_raw,
         publication_raw=publication_raw,
         portal_class=portal_class,
+        remark_raw=remark_raw,
     )
     if amount is not None:
         tender["value"] = {"amount": amount, "currency": "NGN"}
@@ -358,13 +405,28 @@ def osun_row_to_ocds_release(
     award_date = parse_portal_date(award_raw)
     fiscal_year = _year_from_text(year_raw)
 
+    portal_class = _cell(row, columns.get("portal_class"))
+    asset_range = _cell(row, columns.get("asset_range"))
+    employee_count = _cell(row, columns.get("employee_count"))
+
     buyer_id = _party_id("buyer", entity or "unknown-agency")
     supplier_id = _party_id("supplier", contractor or "unknown-supplier")
     parties: list[dict[str, Any]] = []
     if entity:
         parties.append({"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]})
     if contractor:
-        parties.append({"id": supplier_id, "name": contractor, "roles": ["supplier"]})
+        supplier: dict[str, Any] = {
+            "id": supplier_id,
+            "name": contractor,
+            "roles": ["supplier"],
+        }
+        _stamp_supplier_portal_descriptors(
+            supplier,
+            portal_class=portal_class,
+            asset_range=asset_range,
+            employee_count=employee_count,
+        )
+        parties.append(supplier)
 
     tender: dict[str, Any] = {
         "id": ocid,
@@ -377,6 +439,7 @@ def osun_row_to_ocds_release(
         tender,
         status_raw=_cell(row, columns.get("status")),
         publication_raw=_cell(row, columns.get("publication_date")),
+        portal_class=portal_class,
     )
     if amount is not None:
         tender["value"] = {"amount": amount, "currency": "NGN"}
@@ -470,6 +533,9 @@ def anambra_row_to_ocds_release(
     amount = parse_naira_amount(cost_raw)
     award_date = parse_portal_date(award_raw)
     fiscal_year = parse_fiscal_year(year_raw)
+    portal_class = _cell(row, columns.get("portal_class"))
+    asset_range = _cell(row, columns.get("asset_range"))
+    employee_count = _cell(row, columns.get("employee_count"))
 
     buyer_id = _party_id("buyer", entity or "unknown-agency")
     supplier_id = _party_id("supplier", contractor or "unknown-supplier")
@@ -477,7 +543,18 @@ def anambra_row_to_ocds_release(
     if entity:
         parties.append({"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]})
     if contractor:
-        parties.append({"id": supplier_id, "name": contractor, "roles": ["supplier"]})
+        supplier_party: dict[str, Any] = {
+            "id": supplier_id,
+            "name": contractor,
+            "roles": ["supplier"],
+        }
+        _stamp_supplier_portal_descriptors(
+            supplier_party,
+            portal_class=portal_class,
+            asset_range=asset_range,
+            employee_count=employee_count,
+        )
+        parties.append(supplier_party)
 
     tender: dict[str, Any] = {
         "id": ocid,
@@ -486,6 +563,12 @@ def anambra_row_to_ocds_release(
         "nlStateCode": _ANAMBRA_STATE_CODE,
         "nlFiscalYear": fiscal_year,
     }
+    _apply_portal_listing_fields(
+        tender,
+        status_raw=_cell(row, columns.get("status")),
+        publication_raw=_cell(row, columns.get("publication_date")),
+        portal_class=portal_class,
+    )
     if amount is not None:
         tender["value"] = {"amount": amount, "currency": "NGN"}
 

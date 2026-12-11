@@ -85,6 +85,11 @@ def test_ekiti_html_to_ocds_package_fixture() -> None:
     assert first.tender.meta["status_display"] == "Valid"
     assert first.tender.meta["publication_date"] == "2026-07-06"
     assert first.tender.meta["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
+    supplier = next(p for p in first.parties.values() if p.party_type == "company")
+    assert supplier.meta is not None
+    assert supplier.meta["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
+    assert supplier.meta["portal_asset_range"] == "₦250,000,001 and above"
+    assert supplier.meta["portal_employee_count"] == "66"
     second = next(r for r in releases if "MIPU" in r.ocid)
     assert second.tender is not None
     assert second.tender.state_code == "EK"
@@ -92,13 +97,18 @@ def test_ekiti_html_to_ocds_package_fixture() -> None:
     assert second.tender.fiscal_year == 2026
     assert second.tender.meta is not None
     assert second.tender.meta["portal_class"] == "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)"
+    company = next(p for p in second.parties.values() if p.party_type == "company")
+    assert company.meta is not None
+    assert company.meta["portal_class"] == "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)"
+    assert company.meta["portal_asset_range"] == "₦5,000,001 to ₦10,000,000"
+    assert company.meta["portal_employee_count"] == "0"
 
 
 def test_osun_html_to_ocds_package_fixture() -> None:
     html = (_FIXTURES / "osun_awarded_contracts.html").read_bytes()
     package = osun_html_to_ocds_package(html, max_rows=10)
     assert package["meta"]["release_count"] == 2
-    assert package["meta"]["method_version"] == "osun-html-awarded-contracts-2"
+    assert package["meta"]["method_version"] == "osun-html-awarded-contracts-3"
     ocids = {release["ocid"] for release in package["releases"]}
     assert "ocds-xwwr9a-051595-OS/WT/01-NG" in ocids
     assert "ocds-xwwr9a-051598-OS/WT/01-NG" in ocids
@@ -141,7 +151,7 @@ def test_adapter_for_ekiti_html() -> None:
     adapter = adapter_for_source(source_url=EKITI_URL, document_format="html")
     assert adapter is not None
     assert adapter.adapter_id == "ekiti-html-table"
-    assert adapter.method_version == "ekiti-html-table-3"
+    assert adapter.method_version == "ekiti-html-table-4"
     assert adapter.identity == "legacy"
     assert adapter_for_source(source_url="https://example.com/x", document_format="html") is None
 
@@ -150,7 +160,7 @@ def test_adapter_for_osun_html() -> None:
     adapter = adapter_for_source(source_url=OSUN_URL, document_format="html")
     assert adapter is not None
     assert adapter.adapter_id == "osun-html-awarded-contracts"
-    assert adapter.method_version == "osun-html-awarded-contracts-2"
+    assert adapter.method_version == "osun-html-awarded-contracts-3"
     assert adapter.identity == "ocp"
 
 
@@ -230,9 +240,19 @@ def test_load_ekiti_html_persists_parties_and_tenders(db_connection) -> None:
     assert geo.meta["status_display"] == "Valid"
     assert geo.meta["publication_date"] == "2026-07-06"
     assert geo.meta["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
-    # Asset Range / Employee must stay out of meta until founder clears needs-info (#230).
-    assert "asset_range" not in geo.meta
-    assert "employee_count" not in geo.meta
+
+    company = db_connection.execute(
+        text(
+            """
+            SELECT meta FROM parties
+            WHERE party_type = 'company'
+              AND canonical_name = 'THE EXECUTIVE SECRETARY'
+            """
+        )
+    ).one()
+    assert company.meta["portal_class"] == "GOVERNMENT ORGANISATION (GO)"
+    assert company.meta["portal_asset_range"] == "₦250,000,001 and above"
+    assert company.meta["portal_employee_count"] == "66"
 
     second = run_normalize_load_for_document(
         db_connection,
@@ -457,7 +477,7 @@ def test_adapter_for_anambra_html() -> None:
     adapter = adapter_for_source(source_url=ANAMBRA_URL, document_format="html")
     assert adapter is not None
     assert adapter.adapter_id == "anambra-html-table"
-    assert adapter.method_version == "anambra-html-table-1"
+    assert adapter.method_version == "anambra-html-table-2"
     assert adapter.identity == "legacy"
 
 

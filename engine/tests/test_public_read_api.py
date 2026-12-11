@@ -75,6 +75,9 @@ def test_party_list_and_get_excludes_sensitive_fields(
     assert "identifiers" not in item
     assert "address" not in item
     assert "meta" not in item
+    assert item["portal_class"] is None
+    assert item["portal_asset_range"] is None
+    assert item["portal_employee_count"] is None
 
     got = api_client.get(f"/v1/parties/{party.id}")
     assert got.status_code == 200
@@ -96,6 +99,32 @@ def test_party_roles_empty_when_meta_missing(
     got = api_client.get(f"/v1/parties/{party.id}")
     assert got.status_code == 200
     assert got.json()["roles"] == []
+
+
+def test_portal_contractor_descriptors_on_public_party(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    """#230: Class / Asset / Employee are public portal descriptors on company cards."""
+    company = create_party(
+        db_connection,
+        PartyCreate(
+            party_type="company",
+            canonical_name="Portal Contractor Ltd",
+            meta={
+                "roles": ["supplier"],
+                "portal_class": "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)",
+                "portal_asset_range": "₦5,000,001 to ₦10,000,000",
+                "portal_employee_count": "12",
+            },
+        ),
+    )
+    body = api_client.get(f"/v1/parties/{company.id}").json()
+    assert "meta" not in body
+    assert body["roles"] == ["supplier"]
+    assert body["portal_class"] == "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)"
+    assert body["portal_asset_range"] == "₦5,000,001 to ₦10,000,000"
+    assert body["portal_employee_count"] == "12"
 
 
 def test_sources_default_approved(

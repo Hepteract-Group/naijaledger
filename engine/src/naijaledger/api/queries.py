@@ -160,6 +160,7 @@ def to_public_source(record: SourceRecord) -> PublicSource:
 
 
 def to_public_party(party: Party) -> PublicParty:
+    meta = party.meta or {}
     return PublicParty(
         id=party.id,
         party_type=party.party_type,
@@ -167,6 +168,19 @@ def to_public_party(party: Party) -> PublicParty:
         aliases=party.aliases,
         roles=roles_from_party_meta(party.meta),
         merged_into_id=party.merged_into_id,
+        portal_class=(
+            meta.get("portal_class") if isinstance(meta.get("portal_class"), str) else None
+        ),
+        portal_asset_range=(
+            meta.get("portal_asset_range")
+            if isinstance(meta.get("portal_asset_range"), str)
+            else None
+        ),
+        portal_employee_count=(
+            meta.get("portal_employee_count")
+            if isinstance(meta.get("portal_employee_count"), str)
+            else None
+        ),
         created_at=party.created_at,
         updated_at=party.updated_at,
     )
@@ -208,6 +222,7 @@ def _row_to_public_source(row: Row[Any]) -> PublicSource:
 
 def _row_to_public_party(row: Row[Any]) -> PublicParty:
     mapping = row._mapping
+    meta = mapping.get("meta") if isinstance(mapping.get("meta"), dict) else {}
     return PublicParty(
         id=mapping["id"],
         party_type=mapping["party_type"],
@@ -215,6 +230,19 @@ def _row_to_public_party(row: Row[Any]) -> PublicParty:
         aliases=list(mapping["aliases"] or []),
         roles=roles_from_party_meta(mapping.get("meta")),
         merged_into_id=mapping["merged_into_id"],
+        portal_class=(
+            meta.get("portal_class") if isinstance(meta.get("portal_class"), str) else None
+        ),
+        portal_asset_range=(
+            meta.get("portal_asset_range")
+            if isinstance(meta.get("portal_asset_range"), str)
+            else None
+        ),
+        portal_employee_count=(
+            meta.get("portal_employee_count")
+            if isinstance(meta.get("portal_employee_count"), str)
+            else None
+        ),
         created_at=mapping["created_at"],
         updated_at=mapping["updated_at"],
     )

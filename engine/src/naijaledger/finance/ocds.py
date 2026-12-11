@@ -122,12 +122,25 @@ def _normalize_parties(release: dict[str, Any]) -> dict[str, NormalizedParty]:
         ref = _party_ref(party, index)
         roles = _roles(party)
         address = party.get("address") if isinstance(party.get("address"), dict) else None
+        meta: dict[str, Any] = {}
+        if roles:
+            meta["roles"] = sorted(roles)
+        # Portal contractor descriptors (public on company cards — #230).
+        portal_class = party.get("nlPortalClass")
+        if isinstance(portal_class, str) and portal_class.strip():
+            meta["portal_class"] = portal_class.strip()
+        asset_range = party.get("nlAssetRange")
+        if isinstance(asset_range, str) and asset_range.strip():
+            meta["portal_asset_range"] = asset_range.strip()
+        employee_count = party.get("nlEmployeeCount")
+        if isinstance(employee_count, str) and employee_count.strip():
+            meta["portal_employee_count"] = employee_count.strip()
         parties_out[ref] = NormalizedParty(
             party_type=_party_type_for(roles),
             canonical_name=name.strip(),
             identifiers=_identifiers_from_party(party),
             address=address,
-            meta={"roles": sorted(roles)} if roles else None,
+            meta=meta or None,
         )
     return parties_out
 
@@ -248,6 +261,9 @@ def _normalize_tender(
     if isinstance(portal_class, str) and portal_class.strip():
         # Portal-declared contractor class — not CAC / beneficial ownership.
         meta["portal_class"] = portal_class.strip()
+    portal_remark = tender.get("nlPortalRemark")
+    if isinstance(portal_remark, str) and portal_remark.strip():
+        meta["portal_remark"] = portal_remark.strip()
 
     return NormalizedTender(
         ocid=ocid,

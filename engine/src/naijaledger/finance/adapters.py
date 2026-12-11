@@ -67,7 +67,7 @@ def _osun_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str, A
 ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
     EKITI_URL.rstrip("/"): AdapterSpec(
         adapter_id="ekiti-html-table",
-        method_version="ekiti-html-table-3",
+        method_version="ekiti-html-table-4",
         formats=frozenset({"html"}),
         load_kind="ocds",
         identity="legacy",
@@ -75,7 +75,7 @@ ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
     ),
     ANAMBRA_URL.rstrip("/"): AdapterSpec(
         adapter_id="anambra-html-table",
-        method_version="anambra-html-table-1",
+        method_version="anambra-html-table-2",
         formats=frozenset({"html"}),
         load_kind="ocds",
         identity="legacy",
@@ -83,7 +83,7 @@ ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
     ),
     OSUN_URL.rstrip("/"): AdapterSpec(
         adapter_id="osun-html-awarded-contracts",
-        method_version="osun-html-awarded-contracts-2",
+        method_version="osun-html-awarded-contracts-3",
         formats=frozenset({"html"}),
         load_kind="ocds",
         identity="ocp",

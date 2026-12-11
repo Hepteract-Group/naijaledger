@@ -654,6 +654,18 @@ export function ExplorePage() {
                       <dt>Aliases</dt>
                       <dd>{detail.row.aliases.length ? detail.row.aliases.join(", ") : "—"}</dd>
                     </div>
+                    <div>
+                      <dt>Portal class</dt>
+                      <dd>{detail.row.portal_class?.trim() || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt>Asset range</dt>
+                      <dd>{detail.row.portal_asset_range?.trim() || "—"}</dd>
+                    </div>
+                    <div>
+                      <dt>Employees</dt>
+                      <dd>{detail.row.portal_employee_count?.trim() || "—"}</dd>
+                    </div>
                     <div className="detail-panel__provenance">
                       <SubjectProvenanceStrip kind="party" subjectId={detail.row.id} />
                     </div>
