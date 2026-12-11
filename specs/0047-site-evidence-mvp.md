@@ -1,4 +1,4 @@
-# Spec 0045 — Crowdsourced site evidence MVP (place pin + photos + agent mod + K=3)
+# Spec 0047 — Crowdsourced site evidence MVP (place pin + photos + agent mod + K=3)
 
 - **Epic / Issues**: #274 / #275 #276 #277 #278 #279
 - **Status**: Approved

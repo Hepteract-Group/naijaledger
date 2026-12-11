@@ -4,7 +4,7 @@ Revision ID: 0014_site_evidence
 Revises: 0013_source_ingest_role
 Create Date: 2026-12-11
 
-Spec: specs/0045-site-evidence-mvp.md (Part of #274; #275 #279)
+Spec: specs/0047-site-evidence-mvp.md (Part of #274; #275 #279)
 """
 
 from collections.abc import Sequence

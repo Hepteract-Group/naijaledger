@@ -15,7 +15,7 @@ PlaceConfidence = Literal["manual", "geocoded", "unknown"]
 EvidenceStatus = Literal["submitted", "rejected", "hold_escalate", "published_sighting"]
 ModDecision = Literal["reject", "hold_escalate", "recommend_publish"]
 
-# Default pin radius (metres) — specs/0045.
+# Default pin radius (metres) — specs/0047.
 DEFAULT_PLACE_RADIUS_M = 300.0
 CORROBORATION_K = 3
 
