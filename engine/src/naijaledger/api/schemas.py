@@ -1,12 +1,22 @@
 """Public response DTOs for the read API (spec 0023)."""
 
 from datetime import datetime
-from typing import Any, Generic, Literal, TypeVar
+from typing import Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
 T = TypeVar("T")
+
+# Money convention (specs 0011/0012): API exposes integer minor units; UI divides by 100.
+ValueAmountKobo = Annotated[
+    int | None,
+    Field(
+        description=(
+            "Integer minor units (kobo for NGN). Clients must divide by 100 for major-unit display."
+        ),
+    ),
+]
 
 
 class Page(BaseModel, Generic[T]):
@@ -57,7 +67,7 @@ class PublicTender(BaseModel):
     agency_id: UUID
     title: str
     method: str | None
-    value_amount: int | None
+    value_amount: ValueAmountKobo = None
     currency: str
     bidding_opens_at: datetime | None
     bidding_closes_at: datetime | None
@@ -124,7 +134,7 @@ class PublicAward(BaseModel):
     id: UUID
     tender_id: UUID
     supplier_id: UUID
-    value_amount: int | None
+    value_amount: ValueAmountKobo = None
     currency: str
     awarded_at: datetime | None
     ocp_retrieved_on: str | None = None
@@ -139,7 +149,7 @@ class PublicContract(BaseModel):
     award_id: UUID | None
     supplier_id: UUID
     agency_id: UUID
-    value_amount: int | None
+    value_amount: ValueAmountKobo = None
     currency: str
     signed_at: datetime | None
     status: str | None
@@ -157,7 +167,15 @@ class PublicPayment(BaseModel):
     contract_id: UUID | None
     agency_id: UUID
     beneficiary_id: UUID | None
-    amount: int
+    amount: Annotated[
+        int,
+        Field(
+            description=(
+                "Integer minor units (kobo for NGN). "
+                "Clients must divide by 100 for major-unit display."
+            ),
+        ),
+    ]
     currency: str
     paid_at: datetime | None
     purpose: str | None
@@ -178,7 +196,7 @@ class PublicJourneyAward(BaseModel):
 
     id: UUID
     awarded_at: datetime | None
-    value_amount: int | None
+    value_amount: ValueAmountKobo = None
     currency: str
     supplier: PublicPartySummary
 

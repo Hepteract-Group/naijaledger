@@ -8,6 +8,7 @@ export type PublicTender = {
   agency_id: string;
   title: string;
   method: string | null;
+  /** Integer minor units (kobo for NGN). Format with money/format.ts — never label raw. */
   value_amount: number | null;
   currency: string;
   bidding_opens_at: string | null;
@@ -55,6 +56,7 @@ export type PublicPartySummary = {
 export type PublicJourneyAward = {
   id: string;
   awarded_at: string | null;
+  /** Integer minor units (kobo for NGN). Format with money/format.ts — never label raw. */
   value_amount: number | null;
   currency: string;
   supplier: PublicPartySummary;
@@ -65,6 +67,7 @@ export type PublicJourneyContract = {
   award_id: string | null;
   supplier_id: string;
   agency_id: string;
+  /** Integer minor units (kobo for NGN). Format with money/format.ts — never label raw. */
   value_amount: number | null;
   currency: string;
   signed_at: string | null;

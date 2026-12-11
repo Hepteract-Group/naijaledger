@@ -1,6 +1,7 @@
 /** Demo state metrics for 3D map (E10.5 / spec 0030). */
 
 import nigeriaStatesJson from "../../../engine/src/naijaledger/geo/nigeria_states.json";
+import { formatNairaSymbolFromKobo } from "../money/format";
 
 type NigeriaStateRow = {
   code: string;
@@ -129,8 +130,8 @@ export function metricLabel(metric: MapMetric): string {
 export function formatMetricValue(row: StateMetric, metric: MapMetric): string {
   if (metric === "contract_volume") {
     if (row.source === "live") {
-      const naira = row.contract_volume / 100;
-      return `₦${naira.toLocaleString(undefined, { maximumFractionDigits: 0 })}`;
+      // Live aggregates are kobo sums — shared formatter (all sources).
+      return formatNairaSymbolFromKobo(row.contract_volume);
     }
     return String(row.contract_volume);
   }

@@ -23,6 +23,7 @@ import {
   type ExploreResource,
   type SortDir,
 } from "../explore/helpers";
+import { formatAmountFromKobo } from "../money/format";
 
 type LoadState =
   | { kind: "loading" }
@@ -47,20 +48,8 @@ function parseResource(value: string | null): ExploreResource {
   return "parties";
 }
 
-function formatAmount(
-  amount: number | null,
-  currency: string,
-  retrievedOn?: string | null,
-): string {
-  if (amount == null) {
-    return "—";
-  }
-  const base = `${amount.toLocaleString()} ${currency}`;
-  if (retrievedOn) {
-    return `${base} · as of ${retrievedOn}`;
-  }
-  return base;
-}
+/** API amounts are kobo; never label raw minor units as NGN. */
+const formatAmount = formatAmountFromKobo;
 
 export function ExplorePage() {
   const [params, setParams] = useSearchParams();

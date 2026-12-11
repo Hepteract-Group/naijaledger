@@ -26,6 +26,7 @@ import {
   type MapMetric,
   type StateMetric,
 } from "../map/fixtures";
+import { formatNairaSymbolFromKobo } from "../money/format";
 
 const DEMO_ROWS = listStateMetrics();
 const KNOWN_STATES = DEMO_ROWS.map((row) => ({ code: row.id, name: row.name }));
@@ -337,7 +338,7 @@ export function MapPage() {
                   High · max{" "}
                   {metric === "contract_volume"
                     ? load.kind === "live"
-                      ? `₦${(ceiling / 100).toLocaleString(undefined, { maximumFractionDigits: 0 })}`
+                      ? formatNairaSymbolFromKobo(ceiling)
                       : String(ceiling)
                     : ceiling.toFixed(2)}
                   {legendArchiveNote ? ` · ${legendArchiveNote}` : ""}
@@ -448,9 +449,7 @@ export function MapPage() {
                       <dt>National archive value</dt>
                       <dd>
                         {load.kind === "live"
-                          ? `₦${(coverage.nationalValue / 100).toLocaleString(undefined, {
-                              maximumFractionDigits: 0,
-                            })}`
+                          ? formatNairaSymbolFromKobo(coverage.nationalValue)
                           : "—"}
                       </dd>
                     </div>
