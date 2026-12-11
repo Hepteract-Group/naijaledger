@@ -23,8 +23,9 @@ Senate/House approval records next to finance trails.
   - Archive-first fetch of **cited** public HTML/PDF leaves for loan and budget
     approvals / related press.
   - Extract title, published_at (when present), lede/summary fields; PDF via
-    existing PeaDF/Docling path with page/region provenance (0009).
-  - `chamber` = `senate` | `house`; `category` = `loan` | `budget` (or
+    existing PeaDF/Docling path with page/region provenance (0009) on the
+    `documents` row linked from `enhancer_documents.document_id`.
+  - `chamber` = `senate` | `house`; **story** `category` = `loan` | `budget` (or
     `oversight` when clearly a hearing without an approval figure).
   - Path into 0051 enhancer → review → stories.
 - **Out of scope**
@@ -33,6 +34,8 @@ Senate/House approval records next to finance trails.
   - Inventing vote counts, tallies, or loan totals when the artifact omits them.
   - Budget Office appropriation PDFs as NASS chamber sources (separate federal
     budget workstream — may cross-link later, not this ticket).
+  - Using `sources.category='budget'` for these enhancer seeds (finance SoT
+    label — see §4).
 
 ## 3. Design
 
@@ -41,7 +44,7 @@ Senate/House approval records next to finance trails.
 Official portal: https://nass.gov.ng/ (National Assembly of the Federal Republic
 of Nigeria — public HTML).
 
-| Artifact | Chamber | Category hint | Cited URL | Notes |
+| Artifact | Chamber | Story category hint | Cited URL | Notes |
 | --- | --- | --- | --- | --- |
 | Senate Votes & Proceedings PDF — external borrowing approval (15 Dec 2021 session materials) | senate | loan | https://nass.gov.ng/documents/download/11040 | Public document download; contains committee report / approved borrowing schedule text |
 | NASS news — Senate approves external borrowing request | senate | loan | https://nass.gov.ng/news/item/1594 | Public press/news HTML summarizing the same approval |
@@ -61,14 +64,15 @@ Do **not** invent document IDs or URLs beyond the cited rows above.
 
 ```text
 seed source (nass-senate | nass-house) approved
+  → URL guard (0051 SSRF rules) on leaf + every redirect
   → fetch allowlisted nass.gov.ng URL
-  → archive + fetch_records (+ documents dedup)
-  → if PDF: Pass-1 extract (0009) with page/region provenance_edges
+  → archive + fetch_records + documents dedup
+  → if PDF: Pass-1 extract (0009) with page/region provenance_edges on documents
      if HTML news: title/date/lede extract (same shape as 0052 news extract)
-  → enhancer_documents (0051) chamber + category + outbound_url
+  → enhancer_documents (0051) document_id NOT NULL + chamber + story category + outbound_url
   → text_policy:
         official public record → prefer excerpt of non-copyright-risk headings
-          / resolution lines when short; else paraphrase|metadata_only + link
+          / resolution lines when short (≤ EXCERPT_MAX_CHARS); else paraphrase|metadata_only + link
   → narrative draft cites document_id / page — never unverifiable totals
 ```
 
@@ -77,11 +81,15 @@ seed source (nass-senate | nass-house) approved
 | Field | Rule |
 | --- | --- |
 | title | Document heading or news headline |
-| published_at | Document date / news date when present; else null |
+| published_at | **Only** a date printed in the document body / cover, or the news byline. Ignore PDF `/CreationDate`, filesystem mtime, and fetch time. If the page gives a calendar date with no time, store that civil date at **12:00 Africa/Lagos** as TIMESTAMPTZ (document this choice in code). Else null — never invent |
 | chamber | `senate` or `house` from `source_id` / labeled artifact |
-| category | `loan` or `budget` from leaf purpose; `oversight` only when clearly neither |
-| summary / excerpt | Cite what the record states; **blank** amount/vote fields when not on the page |
+| category | Story enum `loan` or `budget` from leaf purpose; `oversight` only when clearly neither |
+| summary / excerpt | Cite what the record states; **blank** amount/vote fields when not on the page; caps per 0051 |
 | outbound_url | The public nass.gov.ng URL fetched |
+
+**Fixture date rule:** the cited Votes PDF (`documents/download/11040`) must yield
+`published_at` date **2021-12-15** (cover: Wednesday, 15 December 2021), **not**
+the file `/CreationDate` of 2022-01-17.
 
 When the PDF states a dollar total, the **enhancer summary may paraphrase with
 citation** (“Senate record states …”) but must not insert that figure into
@@ -89,8 +97,10 @@ citation** (“Senate record states …”) but must not insert that figure into
 
 ### 3.4 Provenance
 
-- Every enhancer row requires `fetch_record_id` + `outbound_url`.
-- PDF blocks: `provenance_edges` with page (+ bbox/region when available).
+- Every enhancer row requires `fetch_record_id`, non-null `document_id`, and
+  `outbound_url`.
+- PDF blocks: `provenance_edges` with page (+ bbox/region when available) on the
+  `documents` row.
 - HTML news: archive hash sufficient; optional CSS-selector region later.
 
 ## 4. Data contracts / schemas
@@ -98,16 +108,19 @@ citation** (“Senate record states …”) but must not insert that figure into
 Reuse 0051 `enhancer_documents`. Seed sketch:
 
 ```python
+# sources.category MUST be "other" — never "budget" (Budget Office / finance SoT).
+# jurisdiction="federal" = nationwide bucket only.
 SourceSeed(name="NASS Senate (Stories enhancer — loans/budgets)",
            url="https://nass.gov.ng/documents/download/11040",
-           jurisdiction="federal", category="other",  # or budget when enum fits
+           jurisdiction="federal", category="other",
            fetch_method="http", format="pdf", …)
 SourceSeed(name="NASS House (Stories enhancer — loans/budgets)",
            url="https://nass.gov.ng/",  # discovery leaf until House artifact pinned
+           jurisdiction="federal", category="other",
            fetch_method="http", format="html", …)
 ```
 
-Allowlist: `nass.gov.ng` (and `www.nass.gov.ng` if redirects require it).
+Allowlist: `nass.gov.ng` and `www.nass.gov.ng` if redirects require it.
 
 ```python
 def extract_nass_news_html(html: bytes, *, outbound_url: str) -> NassNewsExtract: ...
@@ -119,17 +132,21 @@ def ingest_nass_enhancer_leaf(...) -> EnhancerIngestResult: ...
 
 - [ ] Spec cites ≥1 concrete Senate public loan/budget artifact URL (done above)
       and states House probe-or-FOI rule without inventing a fake House URL.
-- [ ] Seed includes distinct Senate + House enhancer sources (House may start as
-      portal discovery leaf).
+- [ ] Seed includes distinct Senate + House enhancer sources with
+      `category="other"` (House may start as portal discovery leaf).
 - [ ] Fixture PDF or HTML (no live network) → enhancer row with `chamber`,
-      `category`, `outbound_url`, `fetch_record_id`; PDF path records page-level
-      provenance when PeaDF/Docling runs.
+      story `category`, `outbound_url`, `fetch_record_id`, non-null `document_id`;
+      PDF path records page-level provenance on `documents` when PeaDF/Docling runs.
+- [ ] Votes PDF fixture yields `published_at` on **2021-12-15** (Africa/Lagos noon
+      encoding OK); asserting against 2022-01-17 (CreationDate) fails the test.
 - [ ] Missing vote count / amount in fixture → null/omitted fields (assert no
       fabricated numbers in `raw_extract` required amount fields).
 - [ ] Enhancer path does not call `load_normalized_release` / budget-line loaders
       for these artifacts in v0.
 - [ ] Documented hook from enhancer → `enqueue_narrative_for_review` /
-      `approve_publish` / `stories` per 0051.
+      `approve_publish` / `stories` per 0051 (including `PublicStory.category`).
+- [ ] SSRF: non-allowlisted host / localhost / `file:` rejected before archive
+      (shared 0051 guard).
 
 ## 6. Risks & mitigations
 
@@ -138,7 +155,8 @@ def ingest_nass_enhancer_leaf(...) -> EnhancerIngestResult: ...
 | Host / path drift on nass.gov.ng | Re-probe at implement; update seed + learnings note |
 | House leaves opaque / login-gated | FOI/access draft; no credential stuffing |
 | Large PDFs | Archive full object; extract only needed pages for summary |
-| Treating schedule tables as ledger truth | Cite-only rule; finance load out of scope |
+| Treating schedule tables as ledger truth | Cite-only rule; finance load out of scope; `sources.category=other` |
+| Wrong published_at from PDF metadata | Printed/cover date only; fixture locks 2021-12-15 |
 
 ## 7. Open questions
 

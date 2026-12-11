@@ -31,6 +31,7 @@ path, the parent enhancer contract (0051) cannot produce a cited news story.
   - Other outlets (Premium Times, Daily Trust, The Cable) — later wave.
   - Auto-publish; paraphrase LLM job (#255) beyond a hook for `summary`.
   - Writing news amounts into finance/OCDS tables.
+  - Soft cross-outlet matching in v0 (0051 defers `also_reported_by`).
 
 ## 3. Design
 
@@ -57,11 +58,12 @@ enhancer; any public item is valid for the fixture extract test.
 
 ```text
 seed source (punch|vanguard) approved
+  → URL guard (0051 SSRF rules) on discovery URL + every redirect
   → fetch RSS or section HTML (allowlisted host)
-  → archive + fetch_records
-  → pick item link → fetch article HTML → archive
-  → extract {title, published_at?, authors?, lede}
-  → enhancer_documents (0051) with category hint + outbound_url=article link
+  → archive + fetch_records + documents
+  → pick item link → URL guard again → fetch article HTML → archive + documents
+  → extract {title, published_at?, authors?, lede≤EXCERPT_MAX_CHARS}
+  → enhancer_documents (0051) with document_id NOT NULL + outbound_url=article link
   → text_policy=metadata_only|paraphrase (excerpt only after ToS note lands)
 ```
 
@@ -70,9 +72,9 @@ seed source (punch|vanguard) approved
 | Field | Rule |
 | --- | --- |
 | title | From `<title>` / og:title / RSS title — required |
-| published_at | From time/meta/RSS `pubDate` when parseable; else null |
+| published_at | From visible time/meta/RSS `pubDate` when parseable; else null — never invent |
 | authors | Byline if present; else null |
-| lede | First paragraph or meta description; else null |
+| lede | First paragraph or meta description, **truncated to `EXCERPT_MAX_CHARS`**; else null |
 | outbound_url | Canonical article URL (required) |
 | excerpt | Only if ToS note allows; ≤ `EXCERPT_MAX_CHARS` from 0051 |
 | summary | Human or #255 paraphrase when excerpt disallowed |
@@ -92,8 +94,7 @@ explicitly supports it. Prefer cite/link over republication.
 
 ### 3.5 Cross-outlet
 
-When both outlets cover the same event (±3 day + fingerprint per 0051), set
-`also_reported_by` — never claim verification.
+Deferred to a later spec (0051 §3.5). Do not write `also_reported_by` in v0.
 
 ## 4. Data contracts / schemas
 
@@ -102,14 +103,17 @@ Reuse `enhancer_documents` + ingest functions from 0051.
 Seed sketch (illustrative; ids allocated at implement):
 
 ```python
-# category="other" until source_category enum grows; name is authoritative
+# sources.category MUST be "other" — not budget/procurement (finance SoT labels).
+# jurisdiction="federal" = nationwide bucket only; not a finance source of record.
+# format="html" for RSS (0001 has no rss enum value).
 SourceSeed(name="Punch Newspapers (Stories enhancer)",
            url="https://rss.punchng.com/v1/category/business",
            jurisdiction="federal", region=None, category="other",
            fetch_method="http", format="html", …)
 SourceSeed(name="Vanguard Newspapers (Stories enhancer)",
            url="https://www.vanguardngr.com/feed/",
-           …)
+           jurisdiction="federal", region=None, category="other",
+           fetch_method="http", format="html", …)
 ```
 
 Host allowlist helpers must include `rss.punchng.com`, `punchng.com`,
@@ -122,19 +126,24 @@ def ingest_punch_or_vanguard_article(...) -> EnhancerIngestResult: ...  # thin w
 
 ## 5. Acceptance criteria (testable)
 
-- [ ] Seed catalog includes Punch + Vanguard enhancer sources pointing at cited
-      discovery URLs above (or a superseding URL recorded in the implement PR
-      learnings note with probe date).
+- [ ] Seed catalog includes Punch + Vanguard enhancer sources with
+      `category="other"` pointing at cited discovery URLs above (or a superseding
+      URL recorded in the implement PR learnings note with probe date).
 - [ ] Fixture RSS + fixture article HTML (no network) → enhancer row with
-      non-empty `title`, `outbound_url`, matching `fetch_records.sha256` /
-      archive key.
+      non-empty `title`, `outbound_url`, non-null `document_id`, matching
+      `fetch_records.sha256` / archive key.
 - [ ] Unparseable date → `published_at` null (not a guessed date).
 - [ ] Default path does **not** store full article body; `text_policy` is
-      `metadata_only` or `paraphrase` unless ToS note enables `excerpt`.
+      `metadata_only` or `paraphrase` unless ToS note enables `excerpt`; `lede`
+      ≤ `EXCERPT_MAX_CHARS`.
+- [ ] Fixture with a long body + an amount present only in that body: amount and
+      full body absent from `lede` / `excerpt` / `summary` / published steps
+      under default policy.
 - [ ] Amounts appearing in fixture HTML are not inserted into tenders/awards/
       budget_lines.
-- [ ] SSRF: non-allowlisted host in an RSS item link is skipped (test with a
-      fixture item pointing at `example.com`).
+- [ ] SSRF fixtures (skipped, no archive): RSS item link to `example.com`;
+      `http://127.0.0.1/…`; link-local (`169.254.0.1`); `file:///tmp/x`; and a
+      redirect chain that leaves the allowlisted host.
 
 ## 6. Risks & mitigations
 
@@ -142,7 +151,7 @@ def ingest_punch_or_vanguard_article(...) -> EnhancerIngestResult: ...  # thin w
 | --- | --- |
 | RSS markup drift | Fixture pins parser; live probe note on failure |
 | Soft paywall HTML | Detect login/subscribe walls; skip; no bypass |
-| Copyright | Paraphrase + mandatory link; human gate before publish |
+| Copyright | Paraphrase + mandatory link; lede/excerpt caps; human gate before publish |
 | Keyword filter too narrow | Fixture test uses any article; keyword filter only for operator “first story” pick |
 
 ## 7. Open questions
