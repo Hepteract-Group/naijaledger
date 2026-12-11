@@ -52,11 +52,6 @@ export function demoFallbackReason(error: unknown): string {
     }
     return "API request failed";
   }
-  if (error instanceof Error && error.message.trim() !== "") {
-    if (/^HTTP \d+$/i.test(error.message.trim())) {
-      return "API unavailable";
-    }
-    return error.message;
-  }
+  // Network / parse / unknown errors: never surface browser or parser text.
   return "API unavailable";
 }

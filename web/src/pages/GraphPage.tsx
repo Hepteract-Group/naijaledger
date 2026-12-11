@@ -106,7 +106,7 @@ export function GraphPage() {
         ? "Live network of agencies, companies, and contracts"
         : load.kind === "empty"
           ? "No graph has been built for this view yet — try Explore after ingest"
-          : `Guided sample while the live network is offline (${load.reason})`;
+          : `Guided sample (${load.reason})`;
 
   const patchParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);

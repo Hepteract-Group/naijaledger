@@ -383,9 +383,7 @@ describe("App routes", () => {
     render(<App />);
     clickNav("Graph");
     expect(await screen.findByRole("heading", { name: "Graph" })).toBeTruthy();
-    expect(
-      await screen.findByText(/guided sample while the live network is offline/i),
-    ).toBeTruthy();
+    expect(await screen.findByText(/guided sample \(api unavailable\)/i)).toBeTruthy();
     expect(screen.getByText("Demo")).toBeTruthy();
     expect(screen.getByTestId("graph-canvas")).toBeTruthy();
     expect(screen.getByPlaceholderText(/search parties/i)).toBeTruthy();

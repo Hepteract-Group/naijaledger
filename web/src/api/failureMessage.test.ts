@@ -39,11 +39,11 @@ describe("demoFallbackReason", () => {
     expect(reason).not.toMatch(/429/);
   });
 
-  it("avoids leaking raw HTTP codes from Error.message", () => {
+  it("does not leak browser or parser Error.message into DEMO banners", () => {
     expect(demoFallbackReason(new Error("HTTP 503"))).toBe("API unavailable");
-  });
-
-  it("passes through ordinary Error messages", () => {
-    expect(demoFallbackReason(new Error("offline"))).toBe("offline");
+    expect(demoFallbackReason(new Error("Failed to fetch"))).toBe("API unavailable");
+    expect(
+      demoFallbackReason(new TypeError("NetworkError when attempting to fetch resource.")),
+    ).toBe("API unavailable");
   });
 });
