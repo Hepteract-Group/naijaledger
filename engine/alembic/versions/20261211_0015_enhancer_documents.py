@@ -1,7 +1,7 @@
 """Stories enhancer_documents + stories.category (spec 0051)
 
-Revision ID: 0014_enhancer_documents
-Revises: 0013_source_ingest_role
+Revision ID: 0015_enhancer_documents
+Revises: 0014_site_evidence
 Create Date: 2026-12-11
 
 Spec: specs/0051-stories-source-enhancer-ingest.md (Part of #304 / Closes path from #251)
@@ -13,8 +13,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0014_enhancer_documents"
-down_revision: str | None = "0013_source_ingest_role"
+revision: str = "0015_enhancer_documents"
+down_revision: str | None = "0014_site_evidence"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
