@@ -11,14 +11,29 @@ from naijaledger.finance.ocp_load import publication_already_loaded
 
 def test_max_loaded_govspend_page_none() -> None:
     connection = MagicMock()
-    connection.execute.return_value.first.return_value = SimpleNamespace(max_page=None)
+    connection.execute.return_value.all.return_value = []
     assert max_loaded_govspend_page(connection) == 0
 
 
-def test_max_loaded_govspend_page_value() -> None:
+def test_max_loaded_govspend_page_contiguous_prefix() -> None:
     connection = MagicMock()
-    connection.execute.return_value.first.return_value = SimpleNamespace(max_page=42)
-    assert max_loaded_govspend_page(connection) == 42
+    connection.execute.return_value.all.return_value = [
+        SimpleNamespace(page=1),
+        SimpleNamespace(page=2),
+        SimpleNamespace(page=4),
+    ]
+    # Hole at page 3 → resume after contiguous prefix 2.
+    assert max_loaded_govspend_page(connection) == 2
+
+
+def test_max_loaded_govspend_page_full_prefix() -> None:
+    connection = MagicMock()
+    connection.execute.return_value.all.return_value = [
+        SimpleNamespace(page=1),
+        SimpleNamespace(page=2),
+        SimpleNamespace(page=3),
+    ]
+    assert max_loaded_govspend_page(connection) == 3
 
 
 def test_publication_already_loaded_false() -> None:

@@ -6,10 +6,11 @@ import gzip
 import io
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -518,17 +519,33 @@ def load_publication_body(
         },
     )
 
+    # Only mark complete when the full gzip was consumed without caps or failures.
+    if max_releases is None and failed_releases == 0 and summary.skip_reason is None:
+        connection.execute(
+            text(
+                """
+                UPDATE documents
+                SET meta = COALESCE(meta, '{}'::jsonb) || jsonb_build_object(
+                    'ocp_load_complete', true
+                )
+                WHERE id = :document_id
+                """
+            ),
+            {"document_id": document_id},
+        )
+
     return summary
 
 
 def publication_already_loaded(connection: Connection, publication_id: str) -> bool:
-    """True when a prior successful OCP archive document exists for this pub."""
+    """True when a prior *complete* OCP load exists for this publication."""
     row = connection.execute(
         text(
             """
             SELECT 1
             FROM documents
             WHERE meta->>'ocp_publication_id' = :publication_id
+              AND meta->>'ocp_load_complete' = 'true'
             LIMIT 1
             """
         ),
@@ -680,6 +697,7 @@ def _run_publications(
             sleep=hooks.sleep,
             jitter_ratio=pacing.jitter_ratio,
         )
+        stop_auth = threading.Event()
         logger.info(
             "OCP parallel publications concurrency=%s publication_delay=%.2fs refresh=%s",
             pacing.concurrency,
@@ -689,17 +707,33 @@ def _run_publications(
 
         def _one(publication: OcpPublication) -> PublicationSummary:
             gate.wait()
-            return _load_pub(publication)
+            if stop_auth.is_set():
+                return PublicationSummary(
+                    state=publication.state_name,
+                    publication_id=publication.publication_id,
+                    retrieved_on="",
+                    skip_reason="stopped_auth",
+                )
+            loaded = _load_pub(publication)
+            if loaded.auth_stop:
+                stop_auth.set()
+            return loaded
 
         with ThreadPoolExecutor(max_workers=pacing.concurrency) as pool:
             future_map = {pool.submit(_one, pub): pub for pub in publications}
             by_id: dict[str, PublicationSummary] = {}
             for future in as_completed(future_map):
                 pub = future_map[future]
-                by_id[pub.publication_id] = future.result()
-            # Preserve registry order in the summary table.
+                loaded = future.result()
+                by_id[pub.publication_id] = loaded
+                if loaded.auth_stop or stop_auth.is_set():
+                    for pending in future_map:
+                        pending.cancel()
+            # Preserve registry order in the summary table; stop after auth_stop.
             for publication in publications:
-                loaded = by_id[publication.publication_id]
+                loaded = by_id.get(publication.publication_id)
+                if loaded is None:
+                    break
                 summaries.append(loaded)
                 if loaded.auth_stop:
                     break
@@ -736,8 +770,11 @@ def load_all_publications(
 ) -> list[PublicationSummary]:
     """Load publications sharing one connection (unit tests)."""
     hooks = hooks or LoadHooks()
+    # Shared connection is not thread-safe — force serial regardless of defaults.
     if hooks.pacing is None:
         hooks.pacing = LoaderPacing(concurrency=1)
+    else:
+        hooks.pacing = replace(hooks.pacing, concurrency=1)
     return _run_publications(
         open_connection=lambda: _SharedConnection(connection),
         minio_client=minio_client,

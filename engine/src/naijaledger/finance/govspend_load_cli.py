@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def run(argv: list[str] | None = None) -> None:
+def run(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO)
     args = build_parser().parse_args(argv)
     settings = load_settings()
@@ -60,12 +60,14 @@ def run(argv: list[str] | None = None) -> None:
     line = (
         f"mode={summary.mode}\tpages={summary.pages_fetched}\t"
         f"from={summary.resumed_from_page}\tlast={summary.last_page}\t"
-        f"inserted={summary.inserted}\tupdated={summary.updated}\tskipped={summary.skipped}"
+        f"inserted={summary.inserted}\tupdated={summary.updated}\tskipped={summary.skipped}\t"
+        f"failed_pages={summary.failed_pages}"
     )
     print(line)
     print(f"attribution={ATTRIBUTION}")
     logger.info("%s", line)
+    return 1 if summary.failed_pages > 0 else 0
 
 
 if __name__ == "__main__":
-    run()
+    raise SystemExit(run())
