@@ -1,0 +1,209 @@
+import { fetchAwards, type PublicAward } from "../api/awards";
+import { isApiFailure } from "../api/client";
+import { fetchParty } from "../api/parties";
+import {
+  fetchTenderJourney,
+  type PublicJourneyAward,
+  type PublicJourneyContract,
+  type PublicTender,
+} from "../api/tenders";
+
+/** Visible empty themes — never invent officers, contracts, or status. */
+export const EMPTY_ARCHIVE_LABEL = "Not in this archive yet";
+
+export type AwardStripItem = {
+  id: string;
+  awardedAtLabel: string;
+  supplierName: string;
+  valueLabel: string | null;
+};
+
+export type TenderDrilldownView = {
+  agencyName: string | null;
+  ocid: string | null;
+  awards: AwardStripItem[];
+  /** True when awards list/journey responded (even if empty). */
+  awardsApiReady: boolean;
+  contractLabel: string;
+  statusLabel: string;
+  durationLabel: string;
+};
+
+function dateOnly(value: string | null | undefined): string | null {
+  if (!value) {
+    return null;
+  }
+  const date = value.slice(0, 10);
+  return date || null;
+}
+
+export function formatDurationSlot(
+  opensAt: string | null | undefined,
+  closesAt: string | null | undefined,
+): string {
+  const opens = dateOnly(opensAt);
+  const closes = dateOnly(closesAt);
+  if (!opens && !closes) {
+    return EMPTY_ARCHIVE_LABEL;
+  }
+  if (opens && closes) {
+    return `${opens} → ${closes}`;
+  }
+  if (opens) {
+    return `Opens ${opens}`;
+  }
+  return `Closes ${closes}`;
+}
+
+export function formatContractSlot(contracts: PublicJourneyContract[]): string {
+  if (!contracts.length) {
+    return EMPTY_ARCHIVE_LABEL;
+  }
+  const first = contracts[0];
+  const signed = dateOnly(first.signed_at);
+  const status = first.status?.trim();
+  if (signed && status) {
+    return `Signed ${signed} · ${status}`;
+  }
+  if (signed) {
+    return `Signed ${signed}`;
+  }
+  if (status) {
+    return status;
+  }
+  return EMPTY_ARCHIVE_LABEL;
+}
+
+export function formatStatusSlot(
+  contracts: PublicJourneyContract[],
+  tenderMetaStatus?: string | null,
+): string {
+  const fromMeta = tenderMetaStatus?.trim();
+  if (fromMeta) {
+    return fromMeta;
+  }
+  for (const contract of contracts) {
+    const status = contract.status?.trim();
+    if (status) {
+      return status;
+    }
+  }
+  return EMPTY_ARCHIVE_LABEL;
+}
+
+export function formatAwardDateLabel(awardedAt: string | null | undefined): string {
+  return dateOnly(awardedAt) ?? EMPTY_ARCHIVE_LABEL;
+}
+
+function formatAwardValue(amount: number | null, currency: string): string | null {
+  if (amount == null) {
+    return null;
+  }
+  return `${amount.toLocaleString()} ${currency}`;
+}
+
+export function mapJourneyAwards(awards: PublicJourneyAward[]): AwardStripItem[] {
+  return awards.map((award) => ({
+    id: award.id,
+    awardedAtLabel: formatAwardDateLabel(award.awarded_at),
+    supplierName: award.supplier.canonical_name.trim() || EMPTY_ARCHIVE_LABEL,
+    valueLabel: formatAwardValue(award.value_amount, award.currency),
+  }));
+}
+
+async function mapListedAwards(awards: PublicAward[]): Promise<AwardStripItem[]> {
+  return Promise.all(
+    awards.map(async (award) => {
+      let supplierName = EMPTY_ARCHIVE_LABEL;
+      try {
+        const party = await fetchParty(award.supplier_id);
+        const name = party.canonical_name.trim();
+        if (name) {
+          supplierName = name;
+        }
+      } catch {
+        /* keep empty label — never invent a supplier */
+      }
+      return {
+        id: award.id,
+        awardedAtLabel: formatAwardDateLabel(award.awarded_at),
+        supplierName,
+        valueLabel: formatAwardValue(award.value_amount, award.currency),
+      };
+    }),
+  );
+}
+
+function baseView(
+  tender: PublicTender,
+): Omit<
+  TenderDrilldownView,
+  "agencyName" | "awards" | "awardsApiReady" | "contractLabel" | "statusLabel"
+> {
+  return {
+    ocid: tender.ocid,
+    durationLabel: formatDurationSlot(tender.bidding_opens_at, tender.bidding_closes_at),
+  };
+}
+
+/**
+ * Prefer journey DTO (#227). Fall back to party GET + optional awards list.
+ * Missing APIs → empty labelled slots; never invent values.
+ */
+export async function resolveTenderDrilldown(tender: PublicTender): Promise<TenderDrilldownView> {
+  const base = baseView(tender);
+
+  try {
+    const journey = await fetchTenderJourney(tender.id);
+    return {
+      ...base,
+      agencyName: journey.agency.canonical_name.trim() || null,
+      awards: mapJourneyAwards(journey.awards),
+      awardsApiReady: true,
+      contractLabel: formatContractSlot(journey.contracts),
+      statusLabel: formatStatusSlot(journey.contracts),
+      durationLabel: formatDurationSlot(
+        journey.tender.bidding_opens_at ?? tender.bidding_opens_at,
+        journey.tender.bidding_closes_at ?? tender.bidding_closes_at,
+      ),
+      ocid: journey.tender.ocid ?? tender.ocid,
+    };
+  } catch (error: unknown) {
+    if (!isMissingEndpoint(error)) {
+      /* non-404 failures still fall through to party + awards */
+    }
+  }
+
+  let agencyName: string | null = null;
+  try {
+    const party = await fetchParty(tender.agency_id);
+    agencyName = party.canonical_name.trim() || null;
+  } catch {
+    agencyName = null;
+  }
+
+  let awards: AwardStripItem[] = [];
+  let awardsApiReady = false;
+  try {
+    const page = await fetchAwards({ tender_id: tender.id, limit: 50 });
+    awardsApiReady = true;
+    awards = await mapListedAwards(page.items);
+  } catch (error: unknown) {
+    if (!isMissingEndpoint(error)) {
+      awardsApiReady = false;
+    }
+  }
+
+  return {
+    ...base,
+    agencyName,
+    awards,
+    awardsApiReady,
+    contractLabel: EMPTY_ARCHIVE_LABEL,
+    statusLabel: EMPTY_ARCHIVE_LABEL,
+  };
+}
+
+function isMissingEndpoint(error: unknown): boolean {
+  return isApiFailure(error) && (error.status === 404 || error.status === 405);
+}

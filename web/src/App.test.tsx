@@ -285,6 +285,79 @@ describe("App routes", () => {
     expect(screen.queryByLabelText("Party types")).toBeNull();
   });
 
+  it("shows agency name, OCID, and empty journey slots on tender detail", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    const agencyId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    const tender = {
+      id: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+      ocid: "ocds-ekiti-road-1",
+      agency_id: agencyId,
+      title: "Ekiti road works",
+      method: "open",
+      value_amount: 1_000_000,
+      currency: "NGN",
+      bidding_opens_at: null,
+      bidding_closes_at: null,
+      state_code: "EK",
+      lga: "Ado",
+      fiscal_year: 2024,
+      ocp_retrieved_on: null,
+      created_at: "2026-01-01T00:00:00Z",
+      updated_at: "2026-01-01T00:00:00Z",
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/v1/facets")) {
+          return { ok: true, json: async () => ({ states: [], years: [], lgas: [] }) };
+        }
+        if (url.includes("/journey")) {
+          return { ok: false, status: 404 };
+        }
+        if (url.includes(`/v1/parties/${agencyId}`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              id: agencyId,
+              party_type: "agency",
+              canonical_name: "Ekiti State Ministry of Works",
+              aliases: [],
+              merged_into_id: null,
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-01T00:00:00Z",
+            }),
+          };
+        }
+        if (url.includes("/v1/awards")) {
+          return { ok: false, status: 404 };
+        }
+        if (url.includes("/v1/tenders")) {
+          return {
+            ok: true,
+            json: async () => ({ items: [tender], limit: 50, offset: 0, count: 1 }),
+          };
+        }
+        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+      }),
+    );
+
+    render(<App />);
+    clickNav("Explore");
+    await screen.findByRole("heading", { name: "Follow a trail" });
+    fireEvent.click(screen.getByRole("tab", { name: "Contracts" }));
+    expect(await screen.findByText("Ekiti road works")).toBeTruthy();
+    fireEvent.click(screen.getByText("Ekiti road works"));
+
+    const detail = await screen.findByLabelText("Row detail");
+    expect(await within(detail).findByText("Ekiti State Ministry of Works")).toBeTruthy();
+    expect(within(detail).getByText("ocds-ekiti-road-1")).toBeTruthy();
+    expect(within(detail).getByText("Agency")).toBeTruthy();
+    expect(within(detail).getByText("OCID")).toBeTruthy();
+    expect(within(detail).getAllByText("Not in this archive yet").length).toBeGreaterThanOrEqual(3);
+  });
+
   it("lists sources and drills into detail", async () => {
     stubMatchMedia(false);
     stubObservers();

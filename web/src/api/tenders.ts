@@ -43,3 +43,57 @@ export function fetchTenders(
 export function fetchTender(id: string): Promise<PublicTender> {
   return apiGet<PublicTender>(`/v1/tenders/${id}`);
 }
+
+/** Minimal party identity on journey embeds (spec 0023: no identifiers/address). */
+export type PublicPartySummary = {
+  id: string;
+  canonical_name: string;
+  party_type: string;
+};
+
+export type PublicJourneyAward = {
+  id: string;
+  awarded_at: string | null;
+  value_amount: number | null;
+  currency: string;
+  supplier: PublicPartySummary;
+};
+
+export type PublicJourneyContract = {
+  id: string;
+  award_id: string | null;
+  supplier_id: string;
+  agency_id: string;
+  value_amount: number | null;
+  currency: string;
+  signed_at: string | null;
+  status: string | null;
+  ocp_retrieved_on: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type PublicJourneyDocument = {
+  id: string;
+  sha256: string;
+  format: string;
+  source_id: string;
+  archive_available: boolean;
+};
+
+export type PublicTenderJourney = {
+  tender: PublicTender;
+  agency: PublicPartySummary;
+  awards: PublicJourneyAward[];
+  contracts: PublicJourneyContract[];
+  payments: unknown[];
+  provenance: {
+    edge_count: number;
+    documents: PublicJourneyDocument[];
+  };
+};
+
+/** Sibling #227 — 404 until awards/journey API lands. */
+export function fetchTenderJourney(id: string): Promise<PublicTenderJourney> {
+  return apiGet<PublicTenderJourney>(`/v1/tenders/${id}/journey`);
+}
