@@ -16,10 +16,11 @@ Ekiti-branded forever. Delivery: after #227, prefer multi-state loaders over mor
 
 - **In scope**
   - Parse Osun public awards HTML table → OCDS release package.
-  - **Leaf URL**: prefer the proven awards table from the 2026-10-01 missing-state probe —
-    `https://egp.osunstate.gov.ng/award_publication.php` (~498 rows, OCDS id + entity + contractor
-    + price + award date). If `awarded_contracts.php` is an alias/redirect to the same table,
-    document that; seed the catalog with the leaf that returns award rows.
+  - **Leaf URL**: seed `https://egp.osunstate.gov.ng/awarded_contracts.php` (clean OCID table,
+    detail links `/do_award_contract_details.php?id=<ocid>`, ~494 rows).
+    `award_publication.php` is a **separate** page (~498 rows) with broken markup (missing `</td>`
+    after email) — not an alias/redirect. Probe 2026-10-01 cited publication; implementer verified
+    both on 2026-12-11 and chose the awarded-contracts leaf for reliable column mapping.
   - Cap (`max_rows`); fixture ≥2 rows; idempotent upsert on `ocid`.
   - Load with `identity="ocp"` so live rows converge with OCP archive (same `ocid` /
     `ocds_award_id` rules as §3.1 of spec 0041).
@@ -75,19 +76,19 @@ Ekiti indices).
 
 ## 5. Acceptance criteria (testable)
 
-- [ ] Fixture HTML (no live network in unit tests) yields ≥2 OCIDs → tenders/awards loaded.
-- [ ] Re-load idempotent on `ocid`; no duplicate tenders.
-- [ ] Load uses `identity="ocp"`; fixture or unit asserts award lookup key does not double-count
+- [x] Fixture HTML (no live network in unit tests) yields ≥2 OCIDs → tenders/awards loaded.
+- [x] Re-load idempotent on `ocid`; no duplicate tenders.
+- [x] Load uses `identity="ocp"`; fixture or unit asserts award lookup key does not double-count
       when supplier string drifts (align with 0041 tests).
-- [ ] Amounts never invented; unparseable → null.
-- [ ] Catalog seeds the live HTML awards leaf URL.
-- [ ] CLI/make target documented; column map versioned in code.
+- [x] Amounts never invented; unparseable → null.
+- [x] Catalog seeds the live HTML awards leaf URL.
+- [x] CLI/make target documented; column map versioned in code.
 
 ## 6. Risks & mitigations
 
 | Risk | Mitigation |
 | --- | --- |
-| URL alias confusion (`award_publication.php` vs `awarded_contracts.php`) | Spec prefers probe-proven leaf; implementer records final URL in seed + README |
+| URL alias confusion (`award_publication.php` vs `awarded_contracts.php`) | Not aliases; seed + README record `awarded_contracts.php` as the live HTML leaf |
 | Double-count vs OCP archive | Mandatory `identity="ocp"` + shared `ocid` / `ocds_award_id` |
 | Layout drift | Fixture from probe shape; `method_version` |
 

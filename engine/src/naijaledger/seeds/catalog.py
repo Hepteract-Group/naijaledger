@@ -161,6 +161,20 @@ _STATE_PROCUREMENT_SOURCES: list[SourceCreate] = [
         ingest_role="leaf",
     ),
     SourceCreate(
+        # Live HTML leaf (spec 0044). Not an alias of award_publication.php —
+        # that page is a separate, malformed table. OCP bulk URL stays separate.
+        name="Osun State e-Procurement — Awarded Contracts",
+        jurisdiction="state",
+        region="Osun",
+        category="procurement",
+        url="https://egp.osunstate.gov.ng/awarded_contracts.php",
+        fetch_method="scrapling",
+        format="html",
+        expected_cadence=timedelta(days=7),
+        added_by=SEED_ADDED_BY,
+        ingest_role="leaf",
+    ),
+    SourceCreate(
         name="Benue State Procurement Portal",
         jurisdiction="state",
         region="Benue",

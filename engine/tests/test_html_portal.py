@@ -2,14 +2,22 @@ from pathlib import Path
 
 from sqlalchemy import text
 
-from naijaledger.finance.adapters import EKITI_URL, adapter_for_source
+from naijaledger.finance.adapters import EKITI_URL, OSUN_URL, adapter_for_source
 from naijaledger.finance.html_portal import (
     ekiti_html_to_ocds_package,
+    osun_html_to_ocds_package,
     parse_naira_amount,
     parse_portal_date,
 )
 from naijaledger.finance.normalize_load import run_normalize_load_for_document
 from naijaledger.finance.ocds import normalize_ocds_document
+from naijaledger.finance.ocds_load import load_normalized_release
+from naijaledger.finance.ocds_models import (
+    NormalizedAward,
+    NormalizedParty,
+    NormalizedRelease,
+    NormalizedTender,
+)
 from naijaledger.seeds.catalog import SEED_ADDED_BY
 from naijaledger.sources.models import SourceCreate
 from naijaledger.sources.service import create_source
@@ -20,7 +28,10 @@ _FIXTURES = Path(__file__).parent / "fixtures"
 def test_parse_naira_and_dates() -> None:
     assert parse_naira_amount("₦947,554.05") == 947554.05
     assert parse_naira_amount("N25,000,000.00") == 25_000_000.0
+    assert parse_naira_amount("not-a-price") is None
     assert parse_portal_date("Monday, July 6, 2026") == "2026-07-06"
+    assert parse_portal_date("2026-08-03 13:28:05") == "2026-08-03"
+    assert parse_portal_date("2026-07-13T15:27:58") == "2026-07-13"
     assert parse_portal_date("") is None
 
 
@@ -47,12 +58,59 @@ def test_ekiti_html_to_ocds_package_fixture() -> None:
     assert second.tender.fiscal_year == 2026
 
 
+def test_osun_html_to_ocds_package_fixture() -> None:
+    html = (_FIXTURES / "osun_awarded_contracts.html").read_bytes()
+    package = osun_html_to_ocds_package(html, max_rows=10)
+    assert package["meta"]["release_count"] == 2
+    assert package["meta"]["method_version"] == "osun-html-awarded-contracts-1"
+    ocids = {release["ocid"] for release in package["releases"]}
+    assert "ocds-xwwr9a-051595-OS/WT/01-NG" in ocids
+    assert "ocds-xwwr9a-051598-OS/WT/01-NG" in ocids
+    releases = normalize_ocds_document(package)
+    assert len(releases) == 2
+    assert all(release.tender is not None for release in releases)
+    assert all(release.awards for release in releases)
+    for release in releases:
+        assert release.tender is not None
+        assert release.tender.state_code == "OS"
+        assert release.tender.fiscal_year == 2026
+        assert release.awards[0].ocds_award_id == f"{release.ocid}:award:0"
+    lot1 = next(r for r in releases if "051595" in r.ocid)
+    assert lot1.tender is not None
+    assert lot1.tender.value_amount == 1_025_327_837_038  # naira → kobo
+    assert lot1.awards[0].value_amount == 1_025_327_837_038
+
+
+def test_osun_unparseable_amount_stays_null() -> None:
+    html = (_FIXTURES / "osun_awarded_contracts.html").read_text(encoding="utf-8")
+    # Fixture stores naira as &#x20a6; (HTML entity); mutate the digit string only.
+    mutated = html.replace("10,253,278,370.38", "not-a-price", 1)
+    package = osun_html_to_ocds_package(mutated.encode("utf-8"), max_rows=10)
+    lot1 = next(r for r in package["releases"] if "051595" in r["ocid"])
+    assert "value" not in lot1["tender"]
+    assert "value" not in lot1["awards"][0]
+    releases = normalize_ocds_document(package)
+    normalized = next(r for r in releases if "051595" in r.ocid)
+    assert normalized.tender is not None
+    assert normalized.tender.value_amount is None
+    assert normalized.awards[0].value_amount is None
+
+
 def test_adapter_for_ekiti_html() -> None:
     adapter = adapter_for_source(source_url=EKITI_URL, document_format="html")
     assert adapter is not None
     assert adapter.adapter_id == "ekiti-html-table"
     assert adapter.method_version == "ekiti-html-table-2"
+    assert adapter.identity == "legacy"
     assert adapter_for_source(source_url="https://example.com/x", document_format="html") is None
+
+
+def test_adapter_for_osun_html() -> None:
+    adapter = adapter_for_source(source_url=OSUN_URL, document_format="html")
+    assert adapter is not None
+    assert adapter.adapter_id == "osun-html-awarded-contracts"
+    assert adapter.method_version == "osun-html-awarded-contracts-1"
+    assert adapter.identity == "ocp"
 
 
 def test_load_ekiti_html_persists_parties_and_tenders(db_connection) -> None:
@@ -138,3 +196,180 @@ def test_load_ekiti_html_persists_parties_and_tenders(db_connection) -> None:
     )
     assert second["release_count"] == 2
     assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count
+
+
+def test_load_osun_html_ocp_identity_idempotent(db_connection) -> None:
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Osun fixture source",
+            jurisdiction="state",
+            region="Osun",
+            category="procurement",
+            url=OSUN_URL,
+            fetch_method="scrapling",
+            format="html",
+            added_by=SEED_ADDED_BY,
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true, 'osun-html-hash', 'sha256/osun-html-hash'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key, title
+            ) VALUES (
+                :source_id, :fetch_id, 'osun-html-hash', 'html',
+                'sha256/osun-html-hash', 'Osun fixture'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+
+    html = (_FIXTURES / "osun_awarded_contracts.html").read_bytes()
+    summary = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        max_rows=10,
+        data_override=html,
+    )
+    assert summary["skipped"] is False
+    assert summary["release_count"] == 2
+    assert summary["tenders_upserted"] == 2
+    assert summary["awards_upserted"] == 2
+
+    tender_count = db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one()
+    award_count = db_connection.execute(text("SELECT count(*) FROM awards")).scalar_one()
+    assert tender_count == 2
+    assert award_count == 2
+
+    geo = db_connection.execute(
+        text(
+            """
+            SELECT state_code, fiscal_year, meta->>'source_kind' AS source_kind
+            FROM tenders
+            WHERE ocid = 'ocds-xwwr9a-051595-OS/WT/01-NG'
+            """
+        )
+    ).one()
+    assert geo.state_code == "OS"
+    assert geo.fiscal_year == 2026
+    assert geo.source_kind == "live_portal"
+
+    award_meta = db_connection.execute(
+        text(
+            """
+            SELECT meta->>'ocds_award_id' AS ocds_award_id, meta->>'source_kind' AS source_kind
+            FROM awards
+            WHERE meta->>'ocds_award_id' = 'ocds-xwwr9a-051595-OS/WT/01-NG:award:0'
+            """
+        )
+    ).one()
+    assert award_meta.ocds_award_id == "ocds-xwwr9a-051595-OS/WT/01-NG:award:0"
+    assert award_meta.source_kind == "live_portal"
+
+    second = run_normalize_load_for_document(
+        db_connection,
+        document_id,
+        minio_client=object(),
+        bucket="unused",
+        max_rows=10,
+        data_override=html,
+    )
+    assert second["release_count"] == 2
+    assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == tender_count
+    assert db_connection.execute(text("SELECT count(*) FROM awards")).scalar_one() == award_count
+
+
+def test_osun_ocp_identity_supplier_drift_does_not_double_count(db_connection) -> None:
+    """Award lookup under identity=ocp is (tender, ocds_award_id) — not supplier."""
+    ocid = "ocds-xwwr9a-051595-OS/WT/01-NG"
+    award_id = f"{ocid}:award:0"
+    first = NormalizedRelease(
+        ocid=ocid,
+        parties={
+            "agency": NormalizedParty(party_type="agency", canonical_name="MINISTRY OF WORKS"),
+            "supplier-a": NormalizedParty(
+                party_type="company", canonical_name="GREAT ENYORK TECHNOLOGY LIMITED"
+            ),
+        },
+        tender=NormalizedTender(
+            ocid=ocid,
+            agency_ref="agency",
+            title="LOT 1",
+            method=None,
+            value_amount=100,
+            currency="NGN",
+            state_code="OS",
+            meta={"source_kind": "live_portal"},
+        ),
+        awards=[
+            NormalizedAward(
+                ocds_award_id=award_id,
+                supplier_ref="supplier-a",
+                value_amount=100,
+                currency="NGN",
+                meta={"source_kind": "live_portal"},
+            )
+        ],
+    )
+    load_normalized_release(db_connection, first, identity="ocp")
+    drifted = NormalizedRelease(
+        ocid=ocid,
+        parties={
+            "agency": NormalizedParty(party_type="agency", canonical_name="MINISTRY OF WORKS"),
+            "supplier-b": NormalizedParty(
+                party_type="company",
+                canonical_name="GREAT ENYORK TECHNOLOGY LTD",  # slight string drift
+            ),
+        },
+        tender=NormalizedTender(
+            ocid=ocid,
+            agency_ref="agency",
+            title="LOT 1",
+            method=None,
+            value_amount=100,
+            currency="NGN",
+            state_code="OS",
+            meta={"source_kind": "live_portal"},
+        ),
+        awards=[
+            NormalizedAward(
+                ocds_award_id=award_id,
+                supplier_ref="supplier-b",
+                value_amount=100,
+                currency="NGN",
+                meta={"source_kind": "live_portal"},
+            )
+        ],
+    )
+    load_normalized_release(db_connection, drifted, identity="ocp")
+    assert db_connection.execute(text("SELECT count(*) FROM tenders")).scalar_one() == 1
+    assert (
+        db_connection.execute(
+            text(
+                """
+                SELECT count(*) FROM awards
+                WHERE meta->>'ocds_award_id' = :award_id
+                """
+            ),
+            {"award_id": award_id},
+        ).scalar_one()
+        == 1
+    )

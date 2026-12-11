@@ -14,15 +14,32 @@ from naijaledger.config import Settings, load_settings
 from naijaledger.documents.service import get_document
 from naijaledger.extractions.models import ExtractionCreate
 from naijaledger.extractions.service import create_extraction
-from naijaledger.finance.adapters import adapter_for_source
+from naijaledger.finance.adapters import LoadIdentity, adapter_for_source
 from naijaledger.finance.budget_load import load_budget_lines
 from naijaledger.finance.budget_map import infer_fiscal_year, map_docling_dict_to_budget_lines
 from naijaledger.finance.ocds import normalize_ocds_document
 from naijaledger.finance.ocds_load import load_normalized_release
-from naijaledger.finance.ocds_models import ProvenanceContext
+from naijaledger.finance.ocds_models import NormalizedRelease, ProvenanceContext
 from naijaledger.sources.service import get_source
 
 logger = logging.getLogger("naijaledger.finance.normalize_load")
+
+
+def _stamp_live_portal_source_kind(releases: list[NormalizedRelease]) -> None:
+    """Mark OCP-identity live portal loads so archive cannot demote fresher rows."""
+    for release in releases:
+        if release.tender is not None:
+            tender_meta = dict(release.tender.meta or {})
+            tender_meta["source_kind"] = "live_portal"
+            release.tender.meta = tender_meta
+        for award in release.awards:
+            award_meta = dict(award.meta or {})
+            award_meta["source_kind"] = "live_portal"
+            award.meta = award_meta
+        for contract in release.contracts:
+            contract_meta = dict(contract.meta or {})
+            contract_meta["source_kind"] = "live_portal"
+            contract.meta = contract_meta
 
 
 def load_ocds_package(
@@ -31,6 +48,7 @@ def load_ocds_package(
     *,
     document_id: UUID,
     method_version: str,
+    identity: LoadIdentity = "legacy",
 ) -> dict[str, Any]:
     extraction = create_extraction(
         connection,
@@ -55,6 +73,8 @@ def load_ocds_package(
         confidence=1.0,
     )
     releases = normalize_ocds_document(package)
+    if identity == "ocp":
+        _stamp_live_portal_source_kind(releases)
     tenders = 0
     parties = 0
     awards = 0
@@ -62,7 +82,9 @@ def load_ocds_package(
     awards_skipped = 0
     contracts_skipped = 0
     for release in releases:
-        result = load_normalized_release(connection, release, provenance=provenance)
+        result = load_normalized_release(
+            connection, release, provenance=provenance, identity=identity
+        )
         tenders += result.tenders_upserted
         parties += result.parties_upserted
         awards += len(result.award_ids)
@@ -230,6 +252,7 @@ def run_normalize_load_for_document(
         package,
         document_id=document.id,
         method_version=adapter.method_version,
+        identity=adapter.identity,
     )
     return {
         "skipped": False,

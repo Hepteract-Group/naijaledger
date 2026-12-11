@@ -65,6 +65,7 @@ make demo-load                        # opt-in after docker-up / bootstrap
 # Equivalent pieces (still available):
 # make portal-load-ekiti MAX_ROWS=100
 # make graph-rebuild
+make portal-load-osun MAX_ROWS=100    # Osun awarded-contracts HTML (identity=ocp; converges with OCP archive)
 # optional denser load (skips states without an open licence record):
 # make ocp-load MAX_RELEASES=20
 # make graph-rebuild
@@ -80,7 +81,7 @@ curl -s 'http://localhost:8000/v1/map/states'               # ≥1 state with te
 curl -s 'http://localhost:8000/v1/graph/subgraph?limit=10'  # available=true, nodes non-empty
 ```
 
-Re-running `demo-load` / `portal-load-ekiti` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
+Re-running `demo-load` / `portal-load-ekiti` / `portal-load-osun` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
 
 Copy `.env.example` to `.env` for local overrides. OpenAPI → TS types: `make generate-api` (engine must be running).
 

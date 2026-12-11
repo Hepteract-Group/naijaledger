@@ -6,14 +6,16 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from naijaledger.finance.html_portal import ekiti_html_to_ocds_package
+from naijaledger.finance.html_portal import ekiti_html_to_ocds_package, osun_html_to_ocds_package
 from naijaledger.finance.ocds import OcdsNormalizeError, normalize_ocds_document
 from naijaledger.sources.types import SourceFormat
 
 ToPackageFn = Callable[..., dict[str, Any]]
 LoadKind = Literal["ocds", "budget"]
+LoadIdentity = Literal["legacy", "ocp"]
 
 EKITI_URL = "https://ocdsportal.azurewebsites.net/Home/Procurements"
+OSUN_URL = "https://egp.osunstate.gov.ng/awarded_contracts.php"
 BUDGET_OFFICE_URL = (
     "https://budgetoffice.gov.ng/index.php/resources/internal-resources/budget-documents"
 )
@@ -25,6 +27,7 @@ class AdapterSpec:
     method_version: str
     formats: frozenset[SourceFormat]
     load_kind: LoadKind = "ocds"
+    identity: LoadIdentity = "legacy"
     to_package: ToPackageFn | None = None
 
 
@@ -48,13 +51,26 @@ def _ekiti_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str, 
     return ekiti_html_to_ocds_package(data, max_rows=max_rows)
 
 
+def _osun_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str, Any]:
+    return osun_html_to_ocds_package(data, max_rows=max_rows)
+
+
 ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
     EKITI_URL.rstrip("/"): AdapterSpec(
         adapter_id="ekiti-html-table",
         method_version="ekiti-html-table-2",
         formats=frozenset({"html"}),
         load_kind="ocds",
+        identity="legacy",
         to_package=_ekiti_to_package,
+    ),
+    OSUN_URL.rstrip("/"): AdapterSpec(
+        adapter_id="osun-html-awarded-contracts",
+        method_version="osun-html-awarded-contracts-1",
+        formats=frozenset({"html"}),
+        load_kind="ocds",
+        identity="ocp",
+        to_package=_osun_to_package,
     ),
     BUDGET_OFFICE_URL.rstrip("/"): AdapterSpec(
         adapter_id="budget-office-appropriation",

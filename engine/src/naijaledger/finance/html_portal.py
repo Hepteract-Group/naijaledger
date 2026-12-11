@@ -1,4 +1,4 @@
-"""Parse Ekiti-style OCDS portal HTML award tables into release packages."""
+"""Parse state OCDS portal HTML award tables into release packages."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ _NAIRA_AMOUNT = re.compile(
     re.IGNORECASE,
 )
 _OCID = re.compile(r"^ocds-[a-z0-9]+-.+", re.IGNORECASE)
+_YEAR_IN_TEXT = re.compile(r"\b((?:19|20)\d{2})\b")
 
 # Ekiti Procurements table column layout (sampled 2026-07-11).
 _COL_TITLE = 1
@@ -24,34 +25,56 @@ _COL_CONTRACTOR = 5
 _COL_YEAR = 9
 _COL_AWARD_DATE = 12
 _COL_LOCATION = 14
-_DEFAULT_STATE_CODE = "EK"
+_EKITI_STATE_CODE = "EK"
+
+# Osun awarded_contracts.php header labels (versioned map; fixture 2026-12-11).
+# Seed leaf: https://egp.osunstate.gov.ng/awarded_contracts.php
+# award_publication.php is a separate page with broken markup, not an alias.
+_OSUN_METHOD_VERSION = "osun-html-awarded-contracts-1"
+_OSUN_STATE_CODE = "OS"
+_OSUN_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
+    "ocid": ("ocid id", "ocid", "contract ref no.", "contract ref no"),
+    "title": ("project title", "contract description", "project name"),
+    "entity": ("procuring entity",),
+    "contractor": (
+        "contractor/supplier",
+        "contractor’s name",
+        "contractor's name",
+        "successful bidder",
+        "contractor",
+    ),
+    "amount": ("contract amount", "contract price", "project cost"),
+    "award_date": ("award date", "date of award"),
+    "year": ("budget year", "year"),
+}
 
 
 class _TableExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__()
-        self._in_td = False
+        self._in_cell = False
         self._cell = ""
         self._row: list[str] = []
         self.rows: list[list[str]] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        if tag.lower() == "tr":
+        lowered = tag.lower()
+        if lowered == "tr":
             self._row = []
-        elif tag.lower() == "td":
-            self._in_td = True
+        elif lowered in {"td", "th"}:
+            self._in_cell = True
             self._cell = ""
 
     def handle_endtag(self, tag: str) -> None:
         lowered = tag.lower()
-        if lowered == "td" and self._in_td:
-            self._in_td = False
+        if lowered in {"td", "th"} and self._in_cell:
+            self._in_cell = False
             self._row.append(re.sub(r"\s+", " ", self._cell).strip())
         elif lowered == "tr" and self._row:
             self.rows.append(self._row)
 
     def handle_data(self, data: str) -> None:
-        if self._in_td:
+        if self._in_cell:
             self._cell += data
 
 
@@ -67,11 +90,19 @@ def parse_naira_amount(raw: str) -> float | None:
 
 
 def parse_portal_date(raw: str) -> str | None:
-    """Return ISO date (YYYY-MM-DD) from Ekiti 'Weekday, Month D, YYYY' strings."""
+    """Return ISO date (YYYY-MM-DD) from common portal date strings."""
     text = raw.strip()
     if not text:
         return None
-    for fmt in ("%A, %B %d, %Y", "%B %d, %Y", "%Y-%m-%d"):
+    # Drop fractional seconds / timezone suffixes for strptime variants below.
+    for fmt in (
+        "%A, %B %d, %Y",
+        "%B %d, %Y",
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d",
+    ):
         try:
             return datetime.strptime(text, fmt).date().isoformat()
         except ValueError:
@@ -90,12 +121,48 @@ def extract_table_rows(html: bytes) -> list[list[str]]:
 
 def _looks_like_header_row(row: list[str]) -> bool:
     joined = " ".join(cell.lower() for cell in row)
-    return "ocid" in joined and "project" in joined
+    return ("ocid" in joined and "project" in joined) or (
+        "ocid id" in joined and "procuring" in joined
+    )
 
 
 def _party_id(prefix: str, name: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:48] or "unknown"
     return f"{prefix}-{slug}"
+
+
+def _normalize_header(cell: str) -> str:
+    return re.sub(r"\s+", " ", cell.strip().lower())
+
+
+def _header_column_map(header_row: list[str]) -> dict[str, int] | None:
+    """Map logical fields → column indices from an Osun/Anambra-style header row."""
+    normalized = [_normalize_header(cell) for cell in header_row]
+    found: dict[str, int] = {}
+    for field, aliases in _OSUN_HEADER_ALIASES.items():
+        for index, label in enumerate(normalized):
+            if label in aliases:
+                found[field] = index
+                break
+    if "ocid" not in found:
+        return None
+    return found
+
+
+def _cell(row: list[str], index: int | None) -> str:
+    if index is None or index >= len(row):
+        return ""
+    return row[index].strip()
+
+
+def _year_from_text(raw: str) -> int | None:
+    fiscal = parse_fiscal_year(raw)
+    if fiscal is not None:
+        return fiscal
+    match = _YEAR_IN_TEXT.search(raw.strip())
+    if match is None:
+        return None
+    return int(match.group(1))
 
 
 def row_to_ocds_release(row: list[str]) -> dict[str, Any] | None:
@@ -129,7 +196,7 @@ def row_to_ocds_release(row: list[str]) -> dict[str, Any] | None:
         "title": title or ocid,
         "procuringEntity": {"id": buyer_id, "name": entity} if entity else None,
         # NaijaLedger extension fields (read by ocds._normalize_tender).
-        "nlStateCode": _DEFAULT_STATE_CODE,
+        "nlStateCode": _EKITI_STATE_CODE,
         "nlLga": lga,
         "nlFiscalYear": fiscal_year,
     }
@@ -188,6 +255,114 @@ def ekiti_html_to_ocds_package(
         "releases": releases,
         "meta": {
             "converter": "ekiti_html_to_ocds_package",
+            "release_count": len(releases),
+        },
+    }
+
+
+def osun_row_to_ocds_release(
+    row: list[str],
+    columns: dict[str, int],
+) -> dict[str, Any] | None:
+    """Map one Osun awarded-contracts row using a header-derived column map."""
+    ocid = _cell(row, columns.get("ocid"))
+    if not _OCID.match(ocid):
+        return None
+    title = _cell(row, columns.get("title"))
+    entity = _cell(row, columns.get("entity"))
+    contractor = _cell(row, columns.get("contractor"))
+    cost_raw = _cell(row, columns.get("amount"))
+    award_raw = _cell(row, columns.get("award_date"))
+    year_raw = _cell(row, columns.get("year"))
+    amount = parse_naira_amount(cost_raw)
+    award_date = parse_portal_date(award_raw)
+    fiscal_year = _year_from_text(year_raw)
+
+    buyer_id = _party_id("buyer", entity or "unknown-agency")
+    supplier_id = _party_id("supplier", contractor or "unknown-supplier")
+    parties: list[dict[str, Any]] = []
+    if entity:
+        parties.append({"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]})
+    if contractor:
+        parties.append({"id": supplier_id, "name": contractor, "roles": ["supplier"]})
+
+    tender: dict[str, Any] = {
+        "id": ocid,
+        "title": title or ocid,
+        "procuringEntity": {"id": buyer_id, "name": entity} if entity else None,
+        "nlStateCode": _OSUN_STATE_CODE,
+        "nlFiscalYear": fiscal_year,
+    }
+    if amount is not None:
+        tender["value"] = {"amount": amount, "currency": "NGN"}
+
+    awards: list[dict[str, Any]] = []
+    if contractor:
+        # OCP identity: single-award HTML row → {ocid}:award:0 (spec 0041 / 0044).
+        # source_kind=live_portal is stamped after normalize in load_ocds_package.
+        award: dict[str, Any] = {
+            "id": f"{ocid}:award:0",
+            "suppliers": [{"id": supplier_id, "name": contractor}],
+        }
+        if amount is not None:
+            award["value"] = {"amount": amount, "currency": "NGN"}
+        if award_date is not None:
+            award["date"] = f"{award_date}T00:00:00Z"
+        awards.append(award)
+
+    release: dict[str, Any] = {
+        "ocid": ocid,
+        "parties": parties,
+        "tender": {k: v for k, v in tender.items() if v is not None},
+        "awards": awards,
+        "meta": {
+            "portal": "osun-html-awarded-contracts",
+            "method_version": _OSUN_METHOD_VERSION,
+            "source_columns": len(row),
+        },
+    }
+    if entity:
+        release["buyer"] = {"id": buyer_id, "name": entity}
+    return release
+
+
+def osun_html_to_ocds_package(
+    html: bytes,
+    *,
+    max_rows: int | None = None,
+) -> dict[str, Any]:
+    """Convert Osun awarded-contracts HTML into an OCDS release package."""
+    releases: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    columns: dict[str, int] | None = None
+    for row in extract_table_rows(html):
+        if columns is None:
+            maybe = _header_column_map(row)
+            if maybe is not None:
+                columns = maybe
+                continue
+        if columns is None:
+            continue
+        if _looks_like_header_row(row):
+            continue
+        release = osun_row_to_ocds_release(row, columns)
+        if release is None:
+            continue
+        ocid = str(release["ocid"])
+        if ocid in seen:
+            continue
+        seen.add(ocid)
+        releases.append(release)
+        if max_rows is not None and len(releases) >= max_rows:
+            break
+    return {
+        "uri": "naijaledger:osun-html-awarded-contracts",
+        "version": "1.1",
+        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": releases,
+        "meta": {
+            "converter": "osun_html_to_ocds_package",
+            "method_version": _OSUN_METHOD_VERSION,
             "release_count": len(releases),
         },
     }
