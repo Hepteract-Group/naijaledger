@@ -1,4 +1,4 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti ocp-load graph-rebuild
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra ocp-load graph-rebuild
 
 DATABASE_URL ?= postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
 export DATABASE_URL
@@ -87,9 +87,12 @@ jobs-enqueue: migrate
 jobs-work: archive-init
 	cd engine && uv run naijaledger-jobs work --once
 
-# Vertical slice ops wrapper (prefer jobs: fetch_source → normalize_load).
+# Vertical slice ops wrappers (prefer jobs: fetch_source → normalize_load).
 portal-load-ekiti: seed-sources archive-init
-	cd engine && uv run naijaledger-portal-load --max-rows $${MAX_ROWS:-100}
+	cd engine && uv run naijaledger-portal-load --source ekiti --max-rows $${MAX_ROWS:-100}
+
+portal-load-anambra: seed-sources archive-init
+	cd engine && uv run naijaledger-portal-load --source anambra --max-rows $${MAX_ROWS:-100}
 
 # OCP Data Registry state bulk awards (spec 0041). Requires signed docs/licences/ocp-state-*.md.
 # Optional: MAX_RELEASES=N make ocp-load

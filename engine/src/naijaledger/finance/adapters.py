@@ -6,7 +6,10 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from naijaledger.finance.html_portal import ekiti_html_to_ocds_package
+from naijaledger.finance.html_portal import (
+    anambra_html_to_ocds_package,
+    ekiti_html_to_ocds_package,
+)
 from naijaledger.finance.ocds import OcdsNormalizeError, normalize_ocds_document
 from naijaledger.sources.types import SourceFormat
 
@@ -14,6 +17,7 @@ ToPackageFn = Callable[..., dict[str, Any]]
 LoadKind = Literal["ocds", "budget"]
 
 EKITI_URL = "https://ocdsportal.azurewebsites.net/Home/Procurements"
+ANAMBRA_URL = "https://eprocure.bpp.an.gov.ng/awarded_contracts.php"
 BUDGET_OFFICE_URL = (
     "https://budgetoffice.gov.ng/index.php/resources/internal-resources/budget-documents"
 )
@@ -48,6 +52,10 @@ def _ekiti_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str, 
     return ekiti_html_to_ocds_package(data, max_rows=max_rows)
 
 
+def _anambra_to_package(data: bytes, *, max_rows: int | None = None) -> dict[str, Any]:
+    return anambra_html_to_ocds_package(data, max_rows=max_rows)
+
+
 ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
     EKITI_URL.rstrip("/"): AdapterSpec(
         adapter_id="ekiti-html-table",
@@ -55,6 +63,13 @@ ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
         formats=frozenset({"html"}),
         load_kind="ocds",
         to_package=_ekiti_to_package,
+    ),
+    ANAMBRA_URL.rstrip("/"): AdapterSpec(
+        adapter_id="anambra-html-table",
+        method_version="anambra-html-table-1",
+        formats=frozenset({"html"}),
+        load_kind="ocds",
+        to_package=_anambra_to_package,
     ),
     BUDGET_OFFICE_URL.rstrip("/"): AdapterSpec(
         adapter_id="budget-office-appropriation",

@@ -58,8 +58,9 @@ make lint typecheck test
 Seed alone leaves tenders/map/graph empty. After `docker-up`, `migrate`, and `archive-init`:
 
 ```bash
-make portal-load-ekiti MAX_ROWS=100   # fetch + normalize Ekiti HTML portal (idempotent upsert)
-make graph-rebuild                    # project Postgres → Memgraph
+make portal-load-ekiti MAX_ROWS=100     # fetch + normalize Ekiti HTML portal (idempotent upsert)
+make portal-load-anambra MAX_ROWS=100   # Anambra awarded_contracts HTML (spec 0043 / #189)
+make graph-rebuild                      # project Postgres → Memgraph
 # optional denser load (skips states without an open licence record):
 # make ocp-load MAX_RELEASES=20
 # make graph-rebuild
@@ -73,7 +74,9 @@ curl -s 'http://localhost:8000/v1/map/states'               # ≥1 state with te
 curl -s 'http://localhost:8000/v1/graph/subgraph?limit=10'  # available=true, nodes non-empty
 ```
 
-Re-running `portal-load-ekiti` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
+Re-running `portal-load-ekiti` / `portal-load-anambra` / `graph-rebuild` is safe (upsert + wipe/rebuild). Do not seed trap-host paths.
+
+Note: Anambra’s live `awarded_contracts.php` page fills its table via DataTables AJAX; static scrapling archives the shell. Prefer `--html-path` with a saved table (or a follow-up dynamic fetch) when you need live rows. Fixture tests cover the mapper without network.
 
 Copy `.env.example` to `.env` for local overrides. OpenAPI → TS types: `make generate-api` (engine must be running).
 

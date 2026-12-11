@@ -1,7 +1,7 @@
 # Spec 0043 — Anambra awarded-contracts HTML → finance load
 
 - **Epic / Issue**: E5 / #189
-- **Status**: Approved
+- **Status**: Implemented
 - **Author**: product-manager agent
 - **Needs human decision?**: no
 
@@ -69,13 +69,21 @@ Reuse `parse_naira_amount`, OCID regex, and table extraction from
 
 ## 5. Acceptance criteria (testable)
 
-- [ ] Fixture HTML (no live network in unit tests) yields ≥2 OCIDs → release package →
+- [x] Fixture HTML (no live network in unit tests) yields ≥2 OCIDs → release package →
       normalized tenders/awards with non-null provenance edges.
-- [ ] Re-load is idempotent on `ocid` (no duplicate tenders).
-- [ ] Unparseable amounts become null; loader never writes fabricated naira values.
-- [ ] CLI or make target documented for Anambra load (capped rows OK for first run).
-- [ ] Column map documented in code (header names or versioned indices) for Anambra only;
+- [x] Re-load is idempotent on `ocid` (no duplicate tenders).
+- [x] Unparseable amounts become null; loader never writes fabricated naira values.
+- [x] CLI or make target documented for Anambra load (capped rows OK for first run).
+- [x] Column map documented in code (header names or versioned indices) for Anambra only;
       Ekiti map remains valid for Ekiti fixtures.
+
+### Implementer note (2026-12-11)
+
+Live `awarded_contracts.php` serves an empty `<tbody>` and fills rows via DataTables AJAX
+(`AwardContract.fetchAwardedContracts`). Static scrapling archives the shell; fixture HTML
+embeds the probed header row plus real public OCIDs/amounts from the same portal family.
+Ops: `make portal-load-anambra` / `naijaledger-portal-load --source anambra` (use
+`--html-path` for a saved populated table until a dynamic-fetch follow-up). Follow-up: #246.
 
 ## 6. Risks & mitigations
 
