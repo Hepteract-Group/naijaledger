@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import text
 
 from naijaledger.archive.types import ArchiveStoreResult
+from naijaledger.documents.service import get_document
 from naijaledger.finance.anambra_awarded_fetch import (
     ANAMBRA_AWARD_PUBLICATION_URL,
     ANAMBRA_DATATABLES_API_URL,
@@ -42,6 +43,8 @@ def test_award_publication_reshape_feeds_existing_mapper() -> None:
     # Published CONTRACT PRICE from award_publication — not nested bid prices.
     assert lands["tender"]["value"]["amount"] == 134_375_000.0
     assert lands["awards"][0]["date"] == "2026-06-29T00:00:00Z"
+    # No budget-year column on publication → fiscal year stays absent.
+    assert "nlFiscalYear" not in lands["tender"]
 
 
 def test_datatables_payload_to_html_feeds_existing_mapper() -> None:
@@ -70,6 +73,8 @@ def test_fetch_prefers_datatables_api_when_authorized(
     assert result["strategy"] == "datatables_api"
     assert result["source_url"] == ANAMBRA_DATATABLES_API_URL
     assert result["row_count"] == 2
+    assert result["raw_body"] == json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    assert "json" in result["raw_content_type"]
     package = anambra_html_to_ocds_package(result["html"])
     assert package["meta"]["release_count"] == 2
 
@@ -89,6 +94,7 @@ def test_fetch_falls_back_to_award_publication(
     class _FakeResponse:
         status_code = 200
         content = publication
+        headers = {"content-type": "text/html; charset=UTF-8"}
 
         def raise_for_status(self) -> None:
             return None
@@ -110,11 +116,12 @@ def test_fetch_falls_back_to_award_publication(
     assert result["source_url"] == ANAMBRA_AWARD_PUBLICATION_URL
     assert result["api_status_code"] == 403
     assert result["row_count"] == 2
+    assert result["raw_body"] == publication
     package = anambra_html_to_ocds_package(result["html"])
     assert package["meta"]["release_count"] == 2
 
 
-def test_anambra_awarded_fetch_source_archives(
+def test_anambra_awarded_fetch_source_archives_raw_and_derived(
     db_connection,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -139,6 +146,9 @@ def test_anambra_awarded_fetch_source_archives(
         "naijaledger.finance.anambra_awarded_fetch.fetch_anambra_awarded_contracts_html",
         lambda **kwargs: {  # noqa: ARG005
             "html": html,
+            "raw_body": publication,
+            "raw_content_type": "text/html; charset=UTF-8",
+            "raw_status_code": 200,
             "strategy": "award_publication_reshape",
             "source_url": ANAMBRA_AWARD_PUBLICATION_URL,
             "api_status_code": 403,
@@ -146,14 +156,28 @@ def test_anambra_awarded_fetch_source_archives(
             "row_count": 2,
         },
     )
-    monkeypatch.setattr(
-        "naijaledger.fetch.capture.store_raw_bytes",
-        lambda *args, **kwargs: ArchiveStoreResult(  # noqa: ARG005
-            archive_key="sha256/anambra-populated",
-            content_hash="anambra-populated",
-            byte_count=len(html),
+
+    stored: dict[str, bytes] = {}
+
+    def fake_store(
+        _client: object,
+        _bucket: str,
+        data: bytes,
+        **kwargs: object,
+    ) -> ArchiveStoreResult:
+        digest = f"hash-{len(stored)}-{len(data)}"
+        stored[digest] = data
+        return ArchiveStoreResult(
+            archive_key=f"sha256/{digest}",
+            content_hash=digest,
+            byte_count=len(data),
             created=True,
-        ),
+        )
+
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", fake_store)
+    monkeypatch.setattr(
+        "naijaledger.finance.anambra_awarded_fetch.store_raw_bytes",
+        fake_store,
     )
 
     result = anambra_awarded_fetch_source(
@@ -165,8 +189,21 @@ def test_anambra_awarded_fetch_source_archives(
     assert result["ok"] is True
     assert result["document_id"] is not None
 
-    fetch_url = db_connection.execute(
-        text("SELECT url FROM fetch_records WHERE id = :id"),
+    fetch_row = db_connection.execute(
+        text("SELECT url, sha256 FROM fetch_records WHERE id = :id"),
         {"id": result["fetch_record_id"]},
-    ).scalar_one()
-    assert fetch_url == ANAMBRA_AWARD_PUBLICATION_URL
+    ).one()
+    assert fetch_row.url == ANAMBRA_AWARD_PUBLICATION_URL
+    # Fetch sha must be the unmodified upstream publication bytes.
+    assert stored[fetch_row.sha256] == publication
+
+    document = get_document(db_connection, result["document_id"])
+    assert stored[document.sha256] == html
+    assert document.sha256 != fetch_row.sha256
+    meta = document.meta or {}
+    fetch_meta = meta.get("anambra_awarded_fetch") or {}
+    assert fetch_meta.get("raw_sha256") == fetch_row.sha256
+    assert fetch_meta.get("raw_archive_key") == f"sha256/{fetch_row.sha256}"
+
+    package = anambra_html_to_ocds_package(stored[document.sha256])
+    assert package["meta"]["release_count"] == 2

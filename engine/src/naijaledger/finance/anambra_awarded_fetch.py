@@ -15,14 +15,15 @@ Discovery (2026-12-11, lawful public awards only — no credential stuffing):
    (malformed tags + nested bidder table — flatten before parse). Same portal
    family used for the #189 fixture amounts; we never invent naira values.
 
-Fetch strategy for ``portal-load-anambra``:
+Fetch strategy for ``portal-load-anambra`` / Anambra scrapling jobs:
 
 - Try the DataTables API first (correct ``/api/api-request.php`` path). On
-  success, render an ``awarded_contracts``-shaped HTML table for the existing
-  ``anambra-html-table`` adapter (no second parser).
-- Otherwise reshape ``award_publication.php`` into that same table shape and
-  archive it. Catalog leaf URL stays ``awarded_contracts.php`` for adapter
-  routing; fetch_record URL records the URL that actually supplied the bytes.
+  success, archive the JSON as the fetch body and render an
+  ``awarded_contracts``-shaped HTML document for ``anambra-html-table``.
+- Otherwise fetch ``award_publication.php``, archive that HTML unmodified, and
+  store a derived awarded_contracts table document (meta links
+  ``raw_archive_key`` / ``raw_sha256``). Catalog leaf stays
+  ``awarded_contracts.php`` for adapter routing.
 """
 
 from __future__ import annotations
@@ -39,13 +40,16 @@ import httpx
 from minio import Minio
 from sqlalchemy.engine import Connection
 
+from naijaledger.archive.storage import store_raw_bytes
 from naijaledger.config import Settings, load_settings
+from naijaledger.documents.service import upsert_document_from_fetch
 from naijaledger.fetch.capture import FetchCaptureResult, now_utc, persist_fetch_capture
 from naijaledger.finance.adapters import ANAMBRA_URL
 from naijaledger.finance.html_portal import parse_portal_date
 from naijaledger.http.client import create_http_client
 from naijaledger.sources.health import validate_probe_url
 from naijaledger.sources.models import SourceRecord
+from naijaledger.sources.service import record_fetch_success
 
 logger = logging.getLogger("naijaledger.finance.anambra_awarded_fetch")
 
@@ -85,16 +89,20 @@ _PUBLICATION_FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "entity": ("procuring entity",),
     "title": ("contract description", "project title"),
     "ocid": ("contract ref no.", "contract ref no", "ocid id", "ocid"),
+    # Prefer successful bidder over contractor's name (alias order = priority).
     "contractor": ("successful bidder", "contractor’s name", "contractor's name", "contractor"),
     "amount": ("contract price", "contract amount"),
     "release_date": ("date of bid opening", "release date"),
     "award_date": ("date of award", "award date"),
-    "status": ("summary of scope", "status"),
+    "budget_year": ("budget year", "year"),
 }
 
 
 class AnambraAwardedFetchResult(TypedDict):
     html: bytes
+    raw_body: bytes
+    raw_content_type: str
+    raw_status_code: int
     strategy: FetchStrategy
     source_url: str
     api_status_code: int | None
@@ -123,12 +131,16 @@ def _normalize_label(cell: str) -> str:
 
 
 def _publication_column_map(header_cells: list[str]) -> dict[str, int] | None:
+    """Map fields → indices; alias tuples are priority order (first match wins)."""
     normalized = [_normalize_label(cell) for cell in header_cells]
     found: dict[str, int] = {}
     for field, aliases in _PUBLICATION_FIELD_ALIASES.items():
-        for index, label in enumerate(normalized):
-            if label in aliases:
-                found[field] = index
+        for alias in aliases:
+            for index, label in enumerate(normalized):
+                if label == alias:
+                    found[field] = index
+                    break
+            if field in found:
                 break
     required = ("ocid", "title", "entity", "contractor", "amount")
     if any(field not in found for field in required):
@@ -244,9 +256,11 @@ def award_publication_html_to_awarded_contracts_html(
                 "title": _cell(cells, columns.get("title")),
                 "amount": _cell(cells, columns.get("amount")),
                 "release_date": _release_date_cell(release_raw),
-                "status": _cell(cells, columns.get("status")),
+                # Publication has no status column — leave blank (do not reuse scope text).
+                "status": "",
                 "contractor": _cell(cells, columns.get("contractor")),
-                "budget_year": _budget_year(award_raw, release_raw),
+                # Only use an explicit budget-year cell; do not invent from award date.
+                "budget_year": _cell(cells, columns.get("budget_year")),
                 "award_date": award_raw,
             }
         )
@@ -405,7 +419,11 @@ def fetch_anambra_awarded_contracts_html(
     settings: Settings | None = None,
     max_rows: int | None = 100,
 ) -> AnambraAwardedFetchResult:
-    """Return populated awarded_contracts-shaped HTML from the Anambra portal."""
+    """Fetch portal bytes and build awarded_contracts-shaped HTML for the mapper.
+
+    ``raw_body`` is the unmodified upstream response (API JSON or publication HTML).
+    ``html`` is the derived table the ``anambra-html-table`` adapter consumes.
+    """
     config = settings or load_settings()
     owns_client = client is None
     http_client = client or create_http_client(config)
@@ -423,8 +441,12 @@ def fetch_anambra_awarded_contracts_html(
                 max_rows=max_rows,
             )
             if row_count > 0:
+                raw_body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
                 return AnambraAwardedFetchResult(
                     html=html_bytes,
+                    raw_body=raw_body,
+                    raw_content_type="application/json; charset=utf-8",
+                    raw_status_code=api_status or 200,
                     strategy="datatables_api",
                     source_url=ANAMBRA_DATATABLES_API_URL,
                     api_status_code=api_status,
@@ -440,18 +462,20 @@ def fetch_anambra_awarded_contracts_html(
             follow_redirects=True,
         )
         publication.raise_for_status()
+        raw_body = publication.content
         html_bytes, row_count = award_publication_html_to_awarded_contracts_html(
-            publication.content,
+            raw_body,
             max_rows=max_rows,
         )
-        if row_count < 1:
-            msg = (
-                "Anambra awarded fetch produced 0 OCID rows "
-                f"(api_status={api_status}, api_error={api_error!r})"
-            )
-            raise RuntimeError(msg)
+        content_type = publication.headers.get(
+            "content-type",
+            "text/html; charset=utf-8",
+        )
         return AnambraAwardedFetchResult(
             html=html_bytes,
+            raw_body=raw_body,
+            raw_content_type=content_type,
+            raw_status_code=publication.status_code,
             strategy="award_publication_reshape",
             source_url=ANAMBRA_AWARD_PUBLICATION_URL,
             api_status_code=api_status,
@@ -474,7 +498,12 @@ def anambra_awarded_fetch_source(
     http_client: httpx.Client | None = None,
     max_rows: int | None = 100,
 ) -> FetchCaptureResult:
-    """Fetch populated Anambra awards HTML and archive it for normalize_load."""
+    """Archive unmodified portal bytes; expose derived HTML as the load document.
+
+    Fetch-record / raw MinIO object = upstream response (replayable).
+    Document archive = awarded_contracts-shaped HTML for ``anambra-html-table``.
+    Document meta links ``raw_archive_key`` / ``raw_sha256``.
+    """
     config = settings or load_settings()
     when = requested_at or now_utc()
     try:
@@ -498,8 +527,56 @@ def anambra_awarded_fetch_source(
             bucket=bucket,
         )
 
+    # Always archive the unmodified upstream body first (even if reshape is empty).
+    raw_capture = persist_fetch_capture(
+        connection,
+        source,
+        url=fetched["source_url"],
+        requested_at=when,
+        status_code=fetched["raw_status_code"],
+        body=fetched["raw_body"],
+        headers={"content-type": fetched["raw_content_type"]},
+        error=None,
+        minio_client=minio_client,
+        bucket=bucket,
+        document_title="Anambra awards upstream capture",
+        document_meta={
+            "anambra_awarded_fetch": {
+                "role": "raw_upstream",
+                "strategy": fetched["strategy"],
+                "catalog_leaf": ANAMBRA_URL,
+                "datatables_admin_path_broken": ANAMBRA_DATATABLES_ADMIN_API_PATH,
+                "api_status_code": fetched["api_status_code"],
+                "api_error": fetched["api_error"],
+                "row_count": fetched["row_count"],
+            }
+        },
+    )
+    if not raw_capture["ok"] or raw_capture["archive_key"] is None:
+        return raw_capture
+
+    if fetched["row_count"] < 1:
+        logger.warning(
+            "anambra awarded fetch archived raw body but found 0 OCID rows (%s)",
+            fetched["api_error"],
+        )
+        return FetchCaptureResult(
+            fetch_record_id=raw_capture["fetch_record_id"],
+            ok=False,
+            archive_key=raw_capture["archive_key"],
+            content_hash=raw_capture["content_hash"],
+            document_id=raw_capture["document_id"],
+        )
+
+    derived = store_raw_bytes(
+        minio_client,
+        bucket,
+        fetched["html"],
+        content_type="text/html; charset=utf-8",
+    )
     meta = {
         "anambra_awarded_fetch": {
+            "role": "derived_awarded_contracts_table",
             "strategy": fetched["strategy"],
             "source_url": fetched["source_url"],
             "api_status_code": fetched["api_status_code"],
@@ -507,19 +584,31 @@ def anambra_awarded_fetch_source(
             "row_count": fetched["row_count"],
             "catalog_leaf": ANAMBRA_URL,
             "datatables_admin_path_broken": ANAMBRA_DATATABLES_ADMIN_API_PATH,
+            "raw_archive_key": raw_capture["archive_key"],
+            "raw_sha256": raw_capture["content_hash"],
+            "raw_fetch_record_id": str(raw_capture["fetch_record_id"]),
         }
     }
-    return persist_fetch_capture(
+    upsert = upsert_document_from_fetch(
         connection,
-        source,
-        url=fetched["source_url"],
-        requested_at=when,
-        status_code=200,
-        body=fetched["html"],
-        headers={"content-type": "text/html; charset=utf-8"},
-        error=None,
-        minio_client=minio_client,
-        bucket=bucket,
-        document_meta=meta,
-        document_title="Anambra awarded contracts (populated)",
+        source_id=source.id,
+        first_fetch_id=raw_capture["fetch_record_id"],
+        sha256=derived["content_hash"],
+        archive_key=derived["archive_key"],
+        format="html",
+        title="Anambra awarded contracts (populated)",
+        meta=meta,
+    )
+    record_fetch_success(
+        connection,
+        source.id,
+        fetched_at=when,
+        content_hash=derived["content_hash"],
+    )
+    return FetchCaptureResult(
+        fetch_record_id=raw_capture["fetch_record_id"],
+        ok=True,
+        archive_key=derived["archive_key"],
+        content_hash=derived["content_hash"],
+        document_id=upsert["document_id"],
     )

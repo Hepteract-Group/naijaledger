@@ -33,9 +33,10 @@ strategy.
 2. Else reshape `award_publication.php` into that HTML shape (published fields only).
 3. Archive via existing fetch → document → `anambra-html-table` adapter. No second parser.
 
-Mac ops: Playwright Chromium is optional for this path (HTTP client is enough). If you later
-get a portal-issued access code under the same ToS, the API branch activates without mapper
-changes.
+Mac ops: Playwright Chromium is optional for this path (HTTP client is enough). A portal-issued
+access code still needs an explicit, ToS-scoped send path in `try_fetch_datatables_payload`
+(header/form field) — the current POST does not attach one, so the API branch only runs if the
+server stops requiring a code or that send path is added.
 
 ## Lawful / ToS
 

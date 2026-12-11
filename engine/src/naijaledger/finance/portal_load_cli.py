@@ -108,8 +108,9 @@ def run_portal_vertical_slice(
             if not result["ok"] or result["document_id"] is None:
                 msg = f"{source} fetch failed: {result}"
                 raise RuntimeError(msg)
-
-        document = _latest_html_document(connection, portal.id)
+            document: Document | None = get_document(connection, result["document_id"])
+        else:
+            document = _latest_html_document(connection, portal.id)
         if document is None:
             msg = f"no HTML document archived for {source} source"
             raise RuntimeError(msg)
