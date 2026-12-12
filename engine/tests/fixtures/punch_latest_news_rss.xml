@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/">
+  <channel>
+    <title>Punch Newspapers - Latest News</title>
+    <item>
+      <title>Off-allowlist syndicated copy</title>
+      <link>https://example.com/stolen-copy</link>
+      <pubDate>Sat, 12 Dec 2026 00:00:00 +0000</pubDate>
+      <description>Should be skipped by the host allowlist.</description>
+    </item>
+    <item>
+      <title>Loopback bait</title>
+      <link>http://127.0.0.1/secret</link>
+    </item>
+    <item>
+      <title>Link-local bait</title>
+      <link>http://169.254.0.1/secret</link>
+    </item>
+    <item>
+      <title>File bait</title>
+      <link>file:///tmp/x</link>
+    </item>
+    <item>
+      <title>Senate clears budget adjustment</title>
+      <link>https://punchng.com/senate-budget/?utm_source=rss.punchng.com&amp;utm_medium=web</link>
+      <pubDate>Sat, 15 Jun 2024 09:00:00 +0000</pubDate>
+      <dc:creator>Ada Reporter</dc:creator>
+      <description>Lawmakers debated a mid-year budget adjustment without inventing contract awards.</description>
+    </item>
+    <item>
+      <title>Undated oversight note</title>
+      <link>https://punchng.com/undated-note/</link>
+      <pubDate>not-a-date</pubDate>
+      <description>A public note with no parseable date.</description>
+    </item>
+  </channel>
+</rss>

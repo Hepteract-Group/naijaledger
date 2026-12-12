@@ -160,3 +160,6 @@ def ingest_punch_or_vanguard_article(...) -> EnhancerIngestResult: ...  # thin w
   counsel/founder marks a legal block.
 - Whether business vs politics RSS is the better default seed — implementer picks
   one cited feed above and notes it; both remain allowlisted.
+  **Implement note (2026-12-12):** Punch business RSS returned 0 items. Seed URL
+  is `https://rss.punchng.com/v1/category/latest_news`. Vanguard seed stays
+  `https://www.vanguardngr.com/feed/`. See `docs/learnings/2026-12-12-punch-vanguard-news-enhancers.md`.
