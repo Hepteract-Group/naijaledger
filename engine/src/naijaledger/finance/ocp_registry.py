@@ -46,10 +46,13 @@ _TAG = re.compile(r"<[^>]+>")
 _MD_FIELD = re.compile(r"^(?:[-*]\s+)?\*\*(.+?)\*\*:\s*(.+)$", re.MULTILINE)
 # OCP live pages put this sentence plus reuse-warning copy in the same licence <dd>.
 _UNDECLARED_LICENCE = "the publisher has not declared a license"
-_NAMED_OTHER_LICENCE = (
-    "creative commons",
-    "all rights reserved",
-    "public domain dedication",
+# Only this warning, after whitespace collapse, may follow the signed sentence.
+# Any other remainder is a different licence value and must fail the gate.
+_OCP_UNDECLARED_WARNING = (
+    "without one, you cannot assume permission to reuse this dataset . "
+    "what the law allows by default varies by jurisdiction . "
+    "check the publication policy for terms of use, or contact the publisher "
+    "to ask what reuse is permitted."
 )
 
 ATTRIBUTION = "Open Contracting Partnership Data Registry (https://data.open-contracting.org/)"
@@ -154,12 +157,19 @@ def parse_licence_field(html: str) -> str | None:
     value = re.sub(r"\s+", " ", text).strip()
     if not value:
         return None
-    folded = value.casefold()
-    # Keep the publisher sentence. The extra OCP copy is a reuse warning, not a
-    # different licence, and must not fail the founder-override exact match.
-    if folded == _UNDECLARED_LICENCE or folded.startswith(_UNDECLARED_LICENCE + "."):
+    # Collapse only the signed sentence plus the known OCP warning. A remainder
+    # that names another licence stays intact so the gate can reject it.
+    if _is_undeclared_licence_field(value):
         return "The publisher has not declared a license"
     return value
+
+
+def _is_undeclared_licence_field(field: str) -> bool:
+    folded = re.sub(r"\s+", " ", field).strip().casefold()
+    if folded == _UNDECLARED_LICENCE:
+        return True
+    prefix = _UNDECLARED_LICENCE + ". "
+    return folded.startswith(prefix) and folded[len(prefix) :] == _OCP_UNDECLARED_WARNING
 
 
 def licence_field_is_pddl(field: str) -> bool:
@@ -181,11 +191,8 @@ def licence_matches_record(field: str, record: LicenceRecord) -> bool:
         # Exact phrase match only — substring would let "http" or "license" open.
         if page == expected:
             return True
-        # Live Plateau <dd> appends OCP reuse-warning copy after the signed sentence.
-        if expected == _UNDECLARED_LICENCE and page.startswith(_UNDECLARED_LICENCE + "."):
-            remainder = page[len(_UNDECLARED_LICENCE) :]
-            return not any(token in remainder for token in _NAMED_OTHER_LICENCE)
-        return False
+        # Live Plateau <dd> appends only the known OCP reuse-warning copy.
+        return expected == _UNDECLARED_LICENCE and _is_undeclared_licence_field(field)
     if not licence_field_is_pddl(field):
         return False
     # Short-form PDDL on the page is enough when the signed record is also PDDL.
