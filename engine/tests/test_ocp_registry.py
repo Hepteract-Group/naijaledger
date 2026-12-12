@@ -170,6 +170,26 @@ def test_licence_ingest_override_matches_non_pddl_phrase() -> None:
     assert not licence_matches_record("http", record)
     assert not licence_matches_record("http://oyostate.gov.ng (all rights reserved)", record)
     assert not licence_matches_record("Open Data Commons Public Domain Dedication", record)
+    plateau = parse_licence_record(
+        "**Licence phrase as read**: The publisher has not declared a license\n"
+        "**Publication URL**: https://example.test\n"
+        "**Date read**: 2026-12-12\n"
+        "**Signed by**: human:founder-2026-12-11\n"
+        "**Ingest override**: founder-directed-2026-12-11\n"
+    )
+    assert plateau is not None
+    live_plateau = (
+        "The publisher has not declared a license. Without one, you cannot assume "
+        "permission to reuse this dataset . What the law allows by default varies "
+        "by jurisdiction . Check the publication policy for terms of use, or contact "
+        "the publisher to ask what reuse is permitted."
+    )
+    assert licence_matches_record(live_plateau, plateau)
+    assert licence_matches_record("The publisher has not declared a license", plateau)
+    assert not licence_matches_record(
+        "The publisher has not declared a license. Creative Commons Attribution 4.0",
+        plateau,
+    )
     yes_only = parse_licence_record(
         "**Licence phrase as read**: http://oyostate.gov.ng\n"
         "**Publication URL**: https://example.test\n"
@@ -1457,3 +1477,31 @@ def test_oyo_plateau_approved_with_ingest_override(db_connection, monkeypatch, t
         assert record is not None
         assert record.ingest_override is True
         assert retrieved is not None
+
+
+def test_plateau_live_undeclared_licence_html_passes_gate(tmp_path) -> None:
+    """Live OCP Plateau <dd> appends reuse-warning copy after the signed sentence."""
+    html = (_FIXTURES / "ocp_page_plateau_no_license.html").read_text(encoding="utf-8")
+    field = parse_licence_field(html)
+    assert field == "The publisher has not declared a license"
+    (tmp_path / "ocp-state-plateau.md").write_text(
+        "**Licence phrase as read**: The publisher has not declared a license\n"
+        "**Publication URL**: https://data.open-contracting.org/en/publication/125\n"
+        "**Date read**: 2026-12-12\n"
+        "**Signed by**: human:founder-2026-12-11\n"
+        "**Ingest override**: founder-directed-2026-12-11\n",
+        encoding="utf-8",
+    )
+    record, retrieved, skip = _gate_publication(
+        OcpPublication("plateau", "Plateau", "125", "PL"),
+        licences_dir=tmp_path,
+        hooks=LoadHooks(
+            http_get=_http_factory({publication_page_url("125"): (200, html)}),
+            sleep=lambda _: None,
+        ),
+        client=None,
+    )
+    assert skip == ""
+    assert record is not None
+    assert record.ingest_override is True
+    assert retrieved == date(2025, 11, 12)

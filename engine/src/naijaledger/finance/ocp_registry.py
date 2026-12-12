@@ -44,6 +44,13 @@ _LAST_RETRIEVED_DATE = re.compile(
 )
 _TAG = re.compile(r"<[^>]+>")
 _MD_FIELD = re.compile(r"^(?:[-*]\s+)?\*\*(.+?)\*\*:\s*(.+)$", re.MULTILINE)
+# OCP live pages put this sentence plus reuse-warning copy in the same licence <dd>.
+_UNDECLARED_LICENCE = "the publisher has not declared a license"
+_NAMED_OTHER_LICENCE = (
+    "creative commons",
+    "all rights reserved",
+    "public domain dedication",
+)
 
 ATTRIBUTION = "Open Contracting Partnership Data Registry (https://data.open-contracting.org/)"
 SOURCE_KIND = "ocp_registry"
@@ -145,7 +152,14 @@ def parse_licence_field(html: str) -> str | None:
         return None
     text = _TAG.sub(" ", match.group(1))
     value = re.sub(r"\s+", " ", text).strip()
-    return value or None
+    if not value:
+        return None
+    folded = value.casefold()
+    # Keep the publisher sentence. The extra OCP copy is a reuse warning, not a
+    # different licence, and must not fail the founder-override exact match.
+    if folded == _UNDECLARED_LICENCE or folded.startswith(_UNDECLARED_LICENCE + "."):
+        return "The publisher has not declared a license"
+    return value
 
 
 def licence_field_is_pddl(field: str) -> bool:
@@ -162,8 +176,16 @@ def licence_matches_record(field: str, record: LicenceRecord) -> bool:
     page = field.strip().casefold()
     expected = record.phrase.strip().casefold()
     if record.ingest_override:
+        if not page or not expected:
+            return False
         # Exact phrase match only — substring would let "http" or "license" open.
-        return bool(page) and bool(expected) and page == expected
+        if page == expected:
+            return True
+        # Live Plateau <dd> appends OCP reuse-warning copy after the signed sentence.
+        if expected == _UNDECLARED_LICENCE and page.startswith(_UNDECLARED_LICENCE + "."):
+            remainder = page[len(_UNDECLARED_LICENCE) :]
+            return not any(token in remainder for token in _NAMED_OTHER_LICENCE)
+        return False
     if not licence_field_is_pddl(field):
         return False
     # Short-form PDDL on the page is enough when the signed record is also PDDL.

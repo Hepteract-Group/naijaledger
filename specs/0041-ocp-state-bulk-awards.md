@@ -40,7 +40,7 @@ for each publication in the table below:
   GET the publication HTML page (timeout 30s)
   parse the licence field (fail closed if that field is missing)
   if signed record has Ingest override: founder-directed-…:
-      require exact casefolded match to the signed non-PDDL phrase (§3.3)
+      require a casefolded match to the signed non-PDDL phrase (§3.3)
       else → skip_reason=licence_mismatch / licence_not_pddl as applicable
   else if the licence field is not PDDL (Open Data Commons Public Domain Dedication and Licence):
       record skip_reason=no_open_licence / licence_not_pddl and do not download
@@ -159,7 +159,7 @@ Do not search the whole HTML document for the phrase. Parse the publication page
 
 The signed licence record phrase must be PDDL (contain "public domain dedication" after case folding), **unless** the record sets `Ingest override: founder-directed-…`. Non-PDDL signed records without that founder token produce `skip_reason=licence_not_pddl` and do not download.
 
-A field matches the signed PDDL record when, after trimming and case-folding, it equals the signed phrase or contains `public domain dedication` (short form). Founder-override records require **exact** casefolded equality with the signed non-PDDL phrase (no substring match). `licence_mismatch` is only for a located licence field that names a **different** licence (for example Creative Commons or “All rights reserved”). A page that only mentions PDDL in a nav link or related-publications block must produce `skip_reason=no_open_licence`.
+A field matches the signed PDDL record when, after trimming and case-folding, it equals the signed phrase or contains `public domain dedication` (short form). Founder-override records require casefolded equality with the signed non-PDDL phrase (no substring match such as `http` or `license`). When the labelled licence `<dd>` is the OCP undeclared-licence block, the licence value is the sentence `The publisher has not declared a license`. Extra reuse-warning copy in that same `<dd>` is not a different licence and must not produce `licence_mismatch`. `licence_mismatch` is only for a located licence field that names a **different** licence (for example Creative Commons or “All rights reserved”). A page that only mentions PDDL in a nav link or related-publications block must produce `skip_reason=no_open_licence`.
 
 ### 3.4 Oyo and Plateau
 
@@ -182,7 +182,7 @@ Oyo’s first release has a tender title and no `awards` array — the loader ma
 | Gombe | 103 | GO | PDDL | 2023-07-19 | load |
 | Osun | 118 | OS | PDDL | 2026-10-05 | load |
 | Oyo | 106 | OY | `http://oyostate.gov.ng` (non-PDDL) | 2024-04-07 | load under founder ingest override |
-| Plateau | 125 | PL | undeclared licence (non-PDDL) | 2025-11-12 | load under founder ingest override |
+| Plateau | 125 | PL | undeclared licence (non-PDDL); live `<dd>` adds OCP reuse-warning copy after that sentence | 2025-11-12 | load under founder ingest override |
 
 Page URL: `https://data.open-contracting.org/en/publication/{id}`.
 
@@ -260,7 +260,7 @@ state publication_id retrieved_on releases awards_written awards_positive_amount
 - [ ] An award with a missing `id` still writes once, with `meta.ocds_award_id = "{ocid}:award:0"`, and a second load does not insert another award.
 - [ ] A tender-only release writes a tender and zero awards.
 - [ ] Missing `docs/licences/ocp-state-{slug}.md` produces `skip_reason=no_licence_record` and does not call the downloader.
-- [ ] A signed licence record whose phrase is not PDDL and which lacks `Ingest override: founder-directed-…` produces `skip_reason=licence_not_pddl` and does not call the downloader. With the founder token and an exact page-phrase match, Oyo/Plateau download.
+- [ ] A signed licence record whose phrase is not PDDL and which lacks `Ingest override: founder-directed-…` produces `skip_reason=licence_not_pddl` and does not call the downloader. With the founder token and a matching page phrase, Oyo/Plateau download. A Plateau page fixture whose licence `<dd>` is the undeclared-licence sentence plus the OCP reuse-warning copy must pass the gate.
 - [ ] A publication page fixture whose licence field is empty or absent produces `skip_reason=no_open_licence` and does not call the downloader.
 - [ ] A publication page fixture that mentions “Public Domain Dedication” only outside the licence field produces `skip_reason=no_open_licence` and does not call the downloader.
 - [ ] A page whose licence field names a different licence (not PDDL / not containing “public domain dedication”) produces `skip_reason=licence_mismatch` and does not call the downloader.
