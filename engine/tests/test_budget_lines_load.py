@@ -16,7 +16,10 @@ from naijaledger.finance.budget_map import (
     NormalizedBudgetLine,
     infer_fiscal_year,
     map_docling_dict_to_budget_lines,
+    map_docling_dict_to_budget_result,
     map_table_grid_to_budget_lines,
+    map_table_grid_to_budget_result,
+    parse_budget_amount_cell,
 )
 from naijaledger.finance.normalize_load import run_normalize_load_for_document
 from naijaledger.finance.ocds_models import ProvenanceContext
@@ -36,6 +39,59 @@ def test_map_table_grid_and_amount_kobo() -> None:
     assert lines[0].agency_name == "Ministry of Works"
     assert lines[0].allocated_amount == 100_000_000
     assert lines[1].allocated_amount == 25_000_000
+
+
+def test_repeated_identical_amount_tokens_keep_the_stated_figure() -> None:
+    # Page 267 of the 2026 bill details states 1,151,758,571. Docling joined
+    # that same figure twice. The joined integer is not the source amount.
+    amount, reason = parse_budget_amount_cell("1,151,758,571 1,151,758,571")
+    assert reason is None
+    assert amount == 115_175_857_100
+    assert amount != 1_151_758_571_115_175_857_100
+
+    grid = [
+        ["Code", "MDA", "Description", "Amount"],
+        [
+            "210201 21020102",
+            "Foreign Mission : Lome",
+            "ALLOWANCES FOREIGN SERVICE",
+            "1,151,758,571 1,151,758,571",
+        ],
+        [
+            "21020212",
+            "Foreign Mission : Lome",
+            "EMPLOYEES' COMPENSATION SCHEME (ECS)",
+            "11,517,586",
+        ],
+    ]
+    mapped = map_table_grid_to_budget_result(grid, fiscal_year=2026)
+    assert mapped.skipped == []
+    assert len(mapped.lines) == 2
+    assert mapped.lines[0].allocated_amount == 115_175_857_100
+    assert mapped.lines[1].allocated_amount == 1_151_758_600
+
+
+def test_different_amount_tokens_are_skipped_and_later_rows_still_map() -> None:
+    grid = [
+        ["Code", "MDA", "Description", "Amount"],
+        ["01", "Works", "Bridges", "1,000 2,000"],
+        ["02", "Works", "Roads", "500"],
+    ]
+    mapped = map_table_grid_to_budget_result(grid, fiscal_year=2026, page=4)
+    assert len(mapped.lines) == 1
+    assert mapped.lines[0].code == "02"
+    assert mapped.lines[0].allocated_amount == 50_000
+    assert len(mapped.skipped) == 1
+    assert mapped.skipped[0].reason == "amount_unreadable"
+    assert mapped.skipped[0].raw_amount == "1,000 2,000"
+    assert mapped.skipped[0].code == "01"
+    assert mapped.skipped[0].page == 4
+
+
+def test_amount_outside_bigint_is_skipped() -> None:
+    amount, reason = parse_budget_amount_cell("92233720368547759")
+    assert amount is None
+    assert reason == "amount_out_of_range"
 
 
 def test_thousands_header_scales_amount() -> None:
@@ -265,3 +321,67 @@ def test_normalize_load_budget_with_docling_override(db_connection: Connection) 
     ).first()
     assert row is not None
     assert row.allocated_amount == 100_000
+
+
+def test_normalize_load_skips_unreadable_amount_and_loads_the_next_row(
+    db_connection: Connection,
+) -> None:
+    _source_id, document = _budget_source_and_pdf(db_connection)
+    docling = {
+        "tables": [
+            {
+                "data": {
+                    "grid": [
+                        [
+                            {"text": "Code"},
+                            {"text": "MDA"},
+                            {"text": "Description"},
+                            {"text": "Amount"},
+                        ],
+                        [
+                            {"text": "2001"},
+                            {"text": "Works"},
+                            {"text": "Joined figures"},
+                            {"text": "1,000 2,000"},
+                        ],
+                        [
+                            {"text": "2002"},
+                            {"text": "Works"},
+                            {"text": "Readable figure"},
+                            {"text": "1,151,758,571 1,151,758,571"},
+                        ],
+                    ]
+                },
+                "prov": [{"page_no": 267}],
+            }
+        ]
+    }
+    result = run_normalize_load_for_document(
+        db_connection,
+        document.id,
+        minio_client=None,  # type: ignore[arg-type]
+        bucket="unused",
+        data_override=b"%PDF-1.4 tiny",
+        docling_override=docling,
+        fiscal_year_override=2026,
+        max_rows=10,
+    )
+    assert result["skipped"] is False
+    assert result["budget_lines_upserted"] == 1
+    assert result["budget_lines_skipped"] == 1
+    assert result["skipped_rows"][0]["reason"] == "amount_unreadable"
+    assert result["skipped_rows"][0]["raw_amount"] == "1,000 2,000"
+    loaded = db_connection.execute(
+        text("SELECT allocated_amount FROM budget_lines WHERE code = '2002'")
+    ).scalar_one()
+    assert loaded == 115_175_857_100
+    missing = db_connection.execute(
+        text("SELECT count(*) FROM budget_lines WHERE code = '2001'")
+    ).scalar_one()
+    assert missing == 0
+    payload = db_connection.execute(
+        text("SELECT payload FROM extractions WHERE id = :id"),
+        {"id": result["extraction_id"]},
+    ).scalar_one()
+    assert payload["skipped_rows"][0]["reason"] == "amount_unreadable"
+    assert map_docling_dict_to_budget_result(docling, fiscal_year=2026).skipped[0].page == 267

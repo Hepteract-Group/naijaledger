@@ -18,7 +18,7 @@ from naijaledger.extractions.models import ExtractionCreate
 from naijaledger.extractions.service import create_extraction
 from naijaledger.finance.adapters import LoadIdentity, adapter_for_source
 from naijaledger.finance.budget_load import load_budget_lines
-from naijaledger.finance.budget_map import infer_fiscal_year, map_docling_dict_to_budget_lines
+from naijaledger.finance.budget_map import infer_fiscal_year, map_docling_dict_to_budget_result
 from naijaledger.finance.ocds import normalize_ocds_document
 from naijaledger.finance.ocds_load import load_normalized_release
 from naijaledger.finance.ocds_models import NormalizedRelease, ProvenanceContext
@@ -174,11 +174,19 @@ def load_budget_pdf(
             converted = DocumentConverter().convert(tmp.name)
             docling_dict = converted.document.export_to_dict()
 
-    lines = map_docling_dict_to_budget_lines(
+    mapped = map_docling_dict_to_budget_result(
         docling_dict,
         fiscal_year=fiscal_year,
         max_rows=max_rows,
     )
+    lines = mapped.lines
+    skipped_rows = [item.model_dump() for item in mapped.skipped]
+    if skipped_rows:
+        logger.info(
+            "budget amount rows skipped document_id=%s count=%s",
+            document_id,
+            len(skipped_rows),
+        )
     extraction = create_extraction(
         connection,
         ExtractionCreate(
@@ -188,7 +196,11 @@ def load_budget_pdf(
             derivation="extracted",
             confidence=1.0,
             ok=True,
-            payload={"fiscal_year": fiscal_year, "line_count": len(lines)},
+            payload={
+                "fiscal_year": fiscal_year,
+                "line_count": len(lines),
+                "skipped_rows": skipped_rows,
+            },
             content_type="application/pdf",
             content_type_conf=1.0,
             status="parsed",
@@ -205,6 +217,8 @@ def load_budget_pdf(
     return {
         "extraction_id": str(extraction.id),
         "fiscal_year": fiscal_year,
+        "budget_lines_skipped": len(skipped_rows),
+        "skipped_rows": skipped_rows,
         **loaded,
     }
 
