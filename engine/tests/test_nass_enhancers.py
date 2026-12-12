@@ -1,0 +1,252 @@
+"""NASS Senate/House loan and budget enhancers (spec 0053 / #253)."""
+
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import MagicMock
+from zoneinfo import ZoneInfo
+
+import pytest
+from sqlalchemy import text
+from sqlalchemy.engine import Connection
+
+from naijaledger.archive.storage import ArchiveStoreResult
+from naijaledger.enhancers.narrative import enqueue_enhancer_for_review
+from naijaledger.enhancers.nass import (
+    NASS_ALLOWED_HOSTS,
+    extract_nass_news_html,
+    extract_nass_votes_pdf,
+    ingest_nass_enhancer_captured,
+)
+from naijaledger.enhancers.service import get_enhancer_document
+from naijaledger.enhancers.url_guard import assert_enhancer_url_allowed
+from naijaledger.seeds.catalog import SEED_CATALOG
+from naijaledger.sources.models import SourceCreate
+from naijaledger.sources.service import approve_source, create_source
+
+FIXTURES = Path(__file__).parent / "fixtures"
+SENATE_VOTES = FIXTURES / "nass_senate_votes_11040.pdf"
+HOUSE_ORDER = FIXTURES / "nass_house_order_paper_11165.pdf"
+MISSING_AMOUNT = FIXTURES / "nass_votes_missing_amount.pdf"
+NEWS = FIXTURES / "nass_news_1594.html"
+LAGOS = ZoneInfo("Africa/Lagos")
+
+
+@pytest.fixture(autouse=True)
+def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _fake_resolve(hostname: str) -> list[str]:
+        host = hostname.lower().rstrip(".")
+        if host in {"localhost", "127.0.0.1"}:
+            return ["127.0.0.1"]
+        return ["93.184.216.34"]
+
+    monkeypatch.setattr(
+        "naijaledger.enhancers.url_guard._resolve_host_addresses",
+        _fake_resolve,
+    )
+
+
+def _fake_store(
+    _client: object,
+    _bucket: str,
+    data: bytes,
+    **_kwargs: object,
+) -> ArchiveStoreResult:
+    return ArchiveStoreResult(
+        archive_key="sha256/nassfixture",
+        content_hash="nassfixture",
+        byte_count=len(data),
+        created=True,
+    )
+
+
+def _approved(db_connection: Connection, *, name: str, url: str):
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name=name,
+            jurisdiction="federal",
+            category="other",
+            url=url,
+            fetch_method="http",
+            format="pdf",
+            added_by="seed:stories-enhancer-0053",
+        ),
+    )
+    return approve_source(db_connection, source.id, approved_by="human:test")
+
+
+def test_seed_nass_sources_are_other_not_budget() -> None:
+    nass = [entry for entry in SEED_CATALOG if entry.name.startswith("NASS ")]
+    assert len(nass) == 2
+    chambers = {entry.name for entry in nass}
+    assert any("Senate" in name for name in chambers)
+    assert any("House" in name for name in chambers)
+    for entry in nass:
+        assert entry.category == "other"
+        assert entry.url.startswith("https://nass.gov.ng/")
+        assert "budgetoffice" not in entry.url
+
+
+def test_news_extract_uses_heading_and_byline() -> None:
+    extracted = extract_nass_news_html(
+        NEWS.read_bytes(),
+        outbound_url="https://nass.gov.ng/news/item/1594",
+    )
+    assert "Senate approves" in extracted["title"]
+    assert extracted["published_at"] == datetime(2021, 12, 16, 12, 0, tzinfo=LAGOS)
+    assert extracted["chamber_label"] == "senate"
+    assert "amount" not in extracted
+
+
+def test_senate_votes_pdf_uses_cover_date_not_creation_date() -> None:
+    pdf = SENATE_VOTES.read_bytes()
+    assert b"CreationDate(D:20220117" in pdf
+    extracted = extract_nass_votes_pdf(
+        pdf,
+        outbound_url="https://nass.gov.ng/documents/download/11040",
+    )
+    assert extracted["published_at"] == datetime(2021, 12, 15, 12, 0, tzinfo=LAGOS)
+    assert extracted["published_at"].date().isoformat() != "2022-01-17"
+    assert extracted["chamber_label"] == "senate"
+    assert "VOTES AND PROCEEDINGS" in extracted["title"].upper()
+
+
+def test_house_order_paper_extracts_printed_date() -> None:
+    extracted = extract_nass_votes_pdf(
+        HOUSE_ORDER.read_bytes(),
+        outbound_url="https://nass.gov.ng/documents/download/11165",
+    )
+    assert extracted["chamber_label"] == "house"
+    assert extracted["published_at"] == datetime(2024, 11, 21, 12, 0, tzinfo=LAGOS)
+
+
+def test_missing_amount_fixture_omits_fabricated_fields() -> None:
+    extracted = extract_nass_votes_pdf(
+        MISSING_AMOUNT.read_bytes(),
+        outbound_url="https://nass.gov.ng/documents/download/11040",
+    )
+    blob = " ".join(
+        part for part in (extracted["title"], extracted["lede"] or "", extracted["excerpt"] or "")
+    )
+    assert "vote_count" not in extracted
+    assert "$" not in blob
+    assert "₦" not in blob
+
+
+def test_nass_ingest_senate_pdf_archives_and_records_pages(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved(
+        db_connection,
+        name="NASS Senate (Stories enhancer — loans/budgets)",
+        url="https://nass.gov.ng/documents/download/11040",
+    )
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    before_awards = db_connection.execute(text("SELECT count(*) FROM awards")).scalar_one()
+    before_budget = db_connection.execute(text("SELECT count(*) FROM budget_lines")).scalar_one()
+    result = ingest_nass_enhancer_captured(
+        db_connection,
+        source,
+        url="https://nass.gov.ng/documents/download/11040",
+        body=SENATE_VOTES.read_bytes(),
+        headers={"content-type": "application/pdf"},
+        status_code=200,
+        category="loan",
+        chamber="senate",
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert result["ok"] is True
+    enhancer = get_enhancer_document(db_connection, result["enhancer_id"])
+    assert enhancer.chamber == "senate"
+    assert enhancer.category == "loan"
+    assert enhancer.outbound_url.endswith("/11040")
+    assert enhancer.fetch_record_id == result["fetch_record_id"]
+    assert enhancer.document_id is not None
+    assert enhancer.published_at == datetime(2021, 12, 15, 12, 0, tzinfo=LAGOS)
+    assert enhancer.raw_extract is not None
+    for key in ("amount", "vote_count", "loan_total", "budget_total"):
+        assert key not in enhancer.raw_extract
+    pages = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM provenance_edges
+            WHERE document_id = :document_id AND page IS NOT NULL
+            """
+        ),
+        {"document_id": enhancer.document_id},
+    ).scalar_one()
+    assert pages > 0
+    after_awards = db_connection.execute(text("SELECT count(*) FROM awards")).scalar_one()
+    after_budget = db_connection.execute(text("SELECT count(*) FROM budget_lines")).scalar_one()
+    assert after_awards == before_awards
+    assert after_budget == before_budget
+
+    pending = enqueue_enhancer_for_review(db_connection, enhancer.id)
+    assert pending.decision == "pending"
+    assert pending.subject_id == enhancer.id
+
+
+def test_nass_ingest_house_pdf(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved(
+        db_connection,
+        name="NASS House (Stories enhancer — loans/budgets)",
+        url="https://nass.gov.ng/documents/download/11165",
+    )
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    result = ingest_nass_enhancer_captured(
+        db_connection,
+        source,
+        url="https://nass.gov.ng/documents/download/11165",
+        body=HOUSE_ORDER.read_bytes(),
+        headers={"content-type": "application/pdf"},
+        status_code=200,
+        category="loan",
+        chamber="house",
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert result["ok"] is True
+    enhancer = get_enhancer_document(db_connection, result["enhancer_id"])
+    assert enhancer.chamber == "house"
+    assert enhancer.category == "loan"
+    assert enhancer.document_id is not None
+
+
+def test_nass_ssrf_rejects_localhost_before_archive(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved(
+        db_connection,
+        name="NASS Senate (Stories enhancer — loans/budgets)",
+        url="https://nass.gov.ng/documents/download/11040",
+    )
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    result = ingest_nass_enhancer_captured(
+        db_connection,
+        source,
+        url="http://127.0.0.1/secret.pdf",
+        body=b"%PDF-1.4",
+        headers={"content-type": "application/pdf"},
+        status_code=200,
+        category="loan",
+        chamber="senate",
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert result["ok"] is False
+    assert result["fetch_record_id"] is None
+    with pytest.raises(ValueError):
+        assert_enhancer_url_allowed("file:///etc/passwd", allowed_hosts=NASS_ALLOWED_HOSTS)
+    with pytest.raises(ValueError):
+        assert_enhancer_url_allowed(
+            "https://evil.example/doc.pdf",
+            allowed_hosts=NASS_ALLOWED_HOSTS,
+        )

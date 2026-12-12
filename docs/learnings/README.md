@@ -9,3 +9,4 @@ Reusable lessons from closed work. Prefer short notes. Link the originating issu
 | 2026-10-01 | [Lawful routes to award data for the 30 missing states](2026-10-01-missing-state-procurement.md) | #198, #199, #200, #201, #202, #203, #204 |
 | 2026-12-11 | [Anambra awarded_contracts DataTables / AJAX fetch](2026-12-11-anambra-datatables-ajax-fetch.md) | #246 |
 | 2026-12-11 | [Weak portal re-probe — no leaf → no loader](2026-12-11-weak-portal-reprobe.md) | #190 / NAI-50 |
+| 2026-12-12 | [NASS Senate/House loan and budget probe](2026-12-12-nass-loan-budget-probe.md) | #253 |

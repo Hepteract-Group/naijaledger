@@ -12,6 +12,12 @@ from naijaledger.enhancers.narrative import (
     build_enhancer_narrative_draft,
     enqueue_enhancer_for_review,
 )
+from naijaledger.enhancers.nass import (
+    NASS_ALLOWED_HOSTS,
+    extract_nass_news_html,
+    extract_nass_votes_pdf,
+    ingest_nass_enhancer_captured,
+)
 from naijaledger.enhancers.service import (
     get_enhancer_document,
     ingest_enhancer_captured,
@@ -30,4 +36,8 @@ __all__ = [
     "get_enhancer_document",
     "ingest_enhancer_captured",
     "ingest_enhancer_leaf",
+    "NASS_ALLOWED_HOSTS",
+    "extract_nass_news_html",
+    "extract_nass_votes_pdf",
+    "ingest_nass_enhancer_captured",
 ]

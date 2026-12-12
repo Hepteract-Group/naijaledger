@@ -357,6 +357,33 @@ _OCP_STATE_BULK_SOURCES: list[SourceCreate] = [
     ),
 ]
 
+# Stories enhancer seeds (spec 0053). sources.category stays "other".
+# These URLs are cited public leaves, not Budget Office finance sources.
+_NASS_ENHANCER_SOURCES: list[SourceCreate] = [
+    SourceCreate(
+        name="NASS Senate (Stories enhancer — loans/budgets)",
+        jurisdiction="federal",
+        category="other",
+        url="https://nass.gov.ng/documents/download/11040",
+        fetch_method="http",
+        format="pdf",
+        expected_cadence=timedelta(days=7),
+        added_by="seed:stories-enhancer-0053",
+        ingest_role="leaf",
+    ),
+    SourceCreate(
+        name="NASS House (Stories enhancer — loans/budgets)",
+        jurisdiction="federal",
+        category="other",
+        url="https://nass.gov.ng/documents/download/11165",
+        fetch_method="http",
+        format="pdf",
+        expected_cadence=timedelta(days=7),
+        added_by="seed:stories-enhancer-0053",
+        ingest_role="leaf",
+    ),
+]
+
 SEED_CATALOG: list[SourceCreate] = (
-    _FEDERAL_SOURCES + _STATE_PROCUREMENT_SOURCES + _OCP_STATE_BULK_SOURCES
+    _FEDERAL_SOURCES + _STATE_PROCUREMENT_SOURCES + _OCP_STATE_BULK_SOURCES + _NASS_ENHANCER_SOURCES
 )
