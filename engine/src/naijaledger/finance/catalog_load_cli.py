@@ -380,6 +380,12 @@ def run(argv: list[str] | None = None) -> None:
         print(
             f"  doc={item['document_id']}\tskipped={item.get('skipped')}\ttitle={item.get('title')}"
         )
+        for row in item.get("skipped_rows") or []:
+            print(
+                f"  amount_skip={item['document_id']}\treason={row.get('reason')}\t"
+                f"code={row.get('code')}\traw_amount={row.get('raw_amount')}\t"
+                f"page={row.get('page')}"
+            )
     for item in summary.get("normalize_skipped") or []:
         print(
             f"  skip={item['document_id']}\treason={item.get('reason')}\ttitle={item.get('title')}"
