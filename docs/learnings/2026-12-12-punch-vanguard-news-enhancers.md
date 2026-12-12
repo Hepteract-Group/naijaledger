@@ -34,4 +34,4 @@ Seed URLs used: Punch latest_news (business feed empty today); Vanguard site fee
 
 ## Product rules kept
 
-Archive RSS, then archive the article HTML, then extract. Cite `outbound_url`. Human `approve_publish` before any story is public. News amounts are not written to tenders, awards, or budget_lines. This loader is **not** on `make demo-load`.
+Archive RSS, then archive the article HTML, then extract. Cite `outbound_url`. Human `approve_publish` before any story is public. News amounts are not written to tenders, awards, or budget_lines. This loader is **not** on `make demo-load`. Seed rows use `fetch_method=manual` and null cadence so `make fetch-sources` and due-job enqueue do not walk the feeds with unrestricted redirects.

@@ -56,11 +56,26 @@ _BLOCKED_MARKERS = (
     "sign in to read",
     "this content is for subscribers",
     "paywall",
+    "page not found",
+    "article not found",
 )
 _CATEGORY_KEYWORDS: tuple[tuple[EnhancerCategory, tuple[str, ...]], ...] = (
     ("loan", ("loan", "borrowing", "debt relief", "external debt")),
     ("budget", ("budget", "appropriation", "fiscal")),
-    ("procurement", ("procurement", "tender", "contract", "contractor", "award")),
+    (
+        "procurement",
+        (
+            "procurement",
+            "tender",
+            "tenders",
+            "contract",
+            "contracts",
+            "contractor",
+            "contractors",
+            "award",
+            "awards",
+        ),
+    ),
     ("oversight", ("oversight", "probe", "hearing", "audit", "pac")),
 )
 
@@ -130,9 +145,12 @@ def _parse_rss_date(raw: str | None) -> datetime | None:
     if not raw or not raw.strip():
         return None
     try:
-        return parsedate_to_datetime(raw.strip())
+        parsed = parsedate_to_datetime(raw.strip())
     except (TypeError, ValueError, IndexError):
         return None
+    if parsed.tzinfo is None:
+        return None
+    return parsed
 
 
 def parse_rss_items(xml: bytes | str) -> list[RssItem]:
@@ -170,10 +188,15 @@ def article_url_is_allowed(url: str, *, allowed_hosts: frozenset[str]) -> bool:
     return True
 
 
+def _keyword_matches(haystack: str, keyword: str) -> bool:
+    pattern = rf"(?<!\w){re.escape(keyword.lower())}(?!\w)"
+    return re.search(pattern, haystack) is not None
+
+
 def category_from_text(text: str) -> EnhancerCategory | None:
     haystack = text.lower()
     for category, keywords in _CATEGORY_KEYWORDS:
-        if any(keyword in haystack for keyword in keywords):
+        if any(_keyword_matches(haystack, keyword) for keyword in keywords):
             return category
     return None
 
@@ -183,15 +206,14 @@ def pick_rss_item(
     *,
     allowed_hosts: frozenset[str],
 ) -> RssItem | None:
-    """Prefer a keyword match; any allowlisted public item is valid."""
-    allowed = [
-        item for item in items if article_url_is_allowed(item.link, allowed_hosts=allowed_hosts)
-    ]
-    for item in allowed:
+    """First allowlisted item whose title or description matches a Stories keyword."""
+    for item in items:
+        if not article_url_is_allowed(item.link, allowed_hosts=allowed_hosts):
+            continue
         blob = f"{item.title} {item.description or ''}"
         if category_from_text(blob) is not None:
             return item
-    return allowed[0] if allowed else None
+    return None
 
 
 def looks_like_blocked_article(html: bytes | str) -> bool:
@@ -322,7 +344,13 @@ def ingest_news_article_captured(
     authors = extracted.get("authors")
     published_at = extracted.get("published_at")
     blob = f"{title} {lede or ''} {rss_item.description if rss_item else ''}"
-    category = category_from_text(blob) or "oversight"
+    category = category_from_text(blob)
+    if category is None:
+        return _failure(
+            "article text has no budget, loan, procurement, or oversight keyword",
+            fetch_record_id=capture["fetch_record_id"],
+            document_id=capture["document_id"],
+        )
     try:
         created = insert_enhancer_document(
             connection,
@@ -377,6 +405,8 @@ def ingest_news_from_rss_captured(
 ) -> EnhancerIngestResult:
     """Archive RSS, require the article link to come from that feed, then archive the article."""
     hosts = normalize_allowed_hosts(allowed_hosts)
+    if source.status != "approved":
+        return _failure(f"source {source.id} is not approved (status={source.status!r})")
     try:
         assert_enhancer_url_allowed(rss_url, allowed_hosts=hosts)
     except ValueError as exc:
@@ -457,6 +487,12 @@ def ingest_punch_or_vanguard_article(
     source = get_source(connection, source_id)
     hosts = config.allowed_hosts
     requested_at = now or now_utc()
+    if source.status != "approved":
+        return _failure(f"source {source.id} is not approved (status={source.status!r})")
+    if source.url != config.seed_url:
+        return _failure(
+            f"source url {source.url!r} does not match {outlet} seed {config.seed_url!r}"
+        )
     try:
         rss_response = _follow_redirects_safely(
             http_client,

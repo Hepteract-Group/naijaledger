@@ -66,18 +66,24 @@ def _strip_tags(html_fragment: str) -> str:
     return unescape(_TAG_RE.sub(" ", html_fragment))
 
 
+def _aware_or_none(parsed: datetime | None) -> datetime | None:
+    if parsed is None or parsed.tzinfo is None:
+        return None
+    return parsed
+
+
 def _parse_published_at(raw: str | None) -> datetime | None:
     if not raw:
         return None
     text = raw.strip()
     try:
         if text.endswith("Z"):
-            return datetime.fromisoformat(text.replace("Z", "+00:00"))
-        return datetime.fromisoformat(text)
+            return _aware_or_none(datetime.fromisoformat(text.replace("Z", "+00:00")))
+        return _aware_or_none(datetime.fromisoformat(text))
     except ValueError:
         pass
     try:
-        return parsedate_to_datetime(text)
+        return _aware_or_none(parsedate_to_datetime(text))
     except (TypeError, ValueError, IndexError):
         return None
 

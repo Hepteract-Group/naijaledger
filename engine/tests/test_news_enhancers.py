@@ -14,7 +14,7 @@ from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from naijaledger.archive.storage import ArchiveStoreResult
-from naijaledger.enhancers.extract import EXCERPT_MAX_CHARS
+from naijaledger.enhancers.extract import EXCERPT_MAX_CHARS, _parse_published_at
 from naijaledger.enhancers.models import EnhancerIngestResult
 from naijaledger.enhancers.news import (
     PUNCH_HOSTS,
@@ -22,6 +22,7 @@ from naijaledger.enhancers.news import (
     VANGUARD_HOSTS,
     VANGUARD_SEED_URL,
     canonical_article_url,
+    category_from_text,
     ingest_news_article_captured,
     ingest_news_from_rss_captured,
     ingest_punch_or_vanguard_article,
@@ -29,10 +30,15 @@ from naijaledger.enhancers.news import (
     pick_rss_item,
 )
 from naijaledger.enhancers.service import get_enhancer_document
+from naijaledger.jobs.service import enqueue_due_fetch_jobs
 from naijaledger.seeds.catalog import SEED_ADDED_BY, SEED_CATALOG
 from naijaledger.seeds.run import apply_seed_catalog
 from naijaledger.sources.models import SourceCreate
-from naijaledger.sources.service import approve_source, create_source, get_source_by_url_and_format
+from naijaledger.sources.service import (
+    approve_source,
+    create_source,
+    get_source_by_url_and_format,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PUNCH_RSS = FIXTURES / "punch_latest_news_rss.xml"
@@ -41,6 +47,7 @@ VANGUARD_RSS = FIXTURES / "vanguard_feed_rss.xml"
 VANGUARD_ARTICLE = FIXTURES / "vanguard_article.html"
 PAYWALL = FIXTURES / "paywall_article.html"
 UNDATED = FIXTURES / "undated_article.html"
+SOFT404 = FIXTURES / "soft404_article.html"
 
 
 @pytest.fixture(autouse=True)
@@ -86,7 +93,7 @@ def _approved_news_source(db_connection: Connection, *, outlet: str):
             jurisdiction="federal",
             category="other",
             url=url,
-            fetch_method="http",
+            fetch_method="manual",
             format="html",
             added_by=SEED_ADDED_BY,
             ingest_role="catalog",
@@ -105,6 +112,10 @@ def test_seed_catalog_includes_punch_and_vanguard() -> None:
     assert vanguard.url == VANGUARD_SEED_URL
     assert punch.jurisdiction == "federal"
     assert vanguard.format == "html"
+    assert punch.fetch_method == "manual"
+    assert vanguard.fetch_method == "manual"
+    assert punch.expected_cadence is None
+    assert vanguard.expected_cadence is None
 
 
 def test_seed_apply_creates_news_sources(db_connection: Connection) -> None:
@@ -113,6 +124,19 @@ def test_seed_apply_creates_news_sources(db_connection: Connection) -> None:
     vanguard = get_source_by_url_and_format(db_connection, VANGUARD_SEED_URL, "html")
     assert punch is not None and punch.status == "approved" and punch.category == "other"
     assert vanguard is not None and vanguard.status == "approved" and vanguard.category == "other"
+    assert punch.fetch_method == "manual" and punch.expected_cadence is None
+    assert vanguard.fetch_method == "manual" and vanguard.expected_cadence is None
+    summary = enqueue_due_fetch_jobs(
+        db_connection,
+        now=datetime(2026, 12, 12, 12, 0, tzinfo=UTC),
+    )
+    queued = db_connection.execute(
+        text("SELECT subject_id FROM jobs WHERE kind = 'fetch_source'")
+    ).all()
+    queued_ids = {row.subject_id for row in queued}
+    assert punch.id not in queued_ids
+    assert vanguard.id not in queued_ids
+    assert summary["attempted"] >= 0
 
 
 def test_parse_rss_and_pick_skips_off_allowlist() -> None:
@@ -121,6 +145,14 @@ def test_parse_rss_and_pick_skips_off_allowlist() -> None:
     assert picked is not None
     assert "punchng.com" in picked.link
     assert canonical_article_url(picked.link) == "https://punchng.com/senate-budget/"
+
+
+def test_category_keywords_are_whole_words() -> None:
+    assert category_from_text("space capacity impact") is None
+    assert category_from_text("Senate budget hearing") == "budget"
+    assert category_from_text("PAC oversight hearing") == "oversight"
+    assert _parse_published_at("2024-06-15T10:00:00") is None
+    assert _parse_published_at("2024-06-15T10:00:00+01:00") is not None
 
 
 def test_fixture_rss_and_article_archives_enhancer(
@@ -252,6 +284,84 @@ def test_paywall_html_skips_enhancer_insert(
     assert result["error"] and "paywall" in result["error"]
     assert result["fetch_record_id"] is not None
     assert db_connection.execute(text("SELECT COUNT(*) FROM enhancer_documents")).scalar_one() == 0
+
+
+def test_soft404_html_skips_enhancer_insert(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved_news_source(db_connection, outlet="punch")
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    result = ingest_news_article_captured(
+        db_connection,
+        source,
+        url="https://punchng.com/missing-budget/",
+        body=SOFT404.read_bytes(),
+        headers={"content-type": "text/html"},
+        status_code=200,
+        allowed_hosts=PUNCH_HOSTS,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert result["ok"] is False
+    assert result["enhancer_id"] is None
+    assert result["error"] and "paywall" in result["error"]
+    assert result["fetch_record_id"] is not None
+    assert db_connection.execute(text("SELECT COUNT(*) FROM enhancer_documents")).scalar_one() == 0
+
+
+def test_unapproved_live_ingest_does_not_fetch(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="Punch Newspapers (Stories enhancer)",
+            jurisdiction="federal",
+            category="other",
+            url=PUNCH_SEED_URL,
+            fetch_method="manual",
+            format="html",
+            added_by=SEED_ADDED_BY,
+            ingest_role="catalog",
+        ),
+    )
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    http_client = MagicMock()
+    result = ingest_punch_or_vanguard_article(
+        db_connection,
+        source_id=source.id,
+        outlet="punch",
+        http_client=http_client,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert result["ok"] is False
+    assert result["enhancer_id"] is None
+    http_client.get.assert_not_called()
+    assert db_connection.execute(text("SELECT COUNT(*) FROM fetch_records")).scalar_one() == 0
+
+
+def test_mismatched_source_url_does_not_fetch(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved_news_source(db_connection, outlet="vanguard")
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    http_client = MagicMock()
+    result = ingest_punch_or_vanguard_article(
+        db_connection,
+        source_id=source.id,
+        outlet="punch",
+        http_client=http_client,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert result["ok"] is False
+    assert "does not match" in (result["error"] or "")
+    http_client.get.assert_not_called()
+    assert db_connection.execute(text("SELECT COUNT(*) FROM fetch_records")).scalar_one() == 0
 
 
 @pytest.mark.parametrize(
