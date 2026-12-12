@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
+import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
@@ -261,22 +262,75 @@ def test_upsert_budget_line_idempotent(db_connection: Connection) -> None:
     assert edges == 1
 
 
-def test_normalize_load_budget_oversize_skip(db_connection: Connection) -> None:
-    from naijaledger.config import Settings
-
+def test_normalize_load_budget_above_old_size_gate_still_loads(
+    db_connection: Connection,
+) -> None:
     _source_id, document = _budget_source_and_pdf(db_connection)
-    settings = Settings(budget_pdf_max_bytes=5)
+    docling = {
+        "tables": [
+            {
+                "data": {
+                    "grid": [
+                        [
+                            {"text": "Code"},
+                            {"text": "MDA"},
+                            {"text": "Description"},
+                            {"text": "Amount"},
+                        ],
+                        [
+                            {"text": "3001"},
+                            {"text": "Works"},
+                            {"text": "Large act line"},
+                            {"text": "2500"},
+                        ],
+                    ]
+                },
+                "prov": [{"page_no": 1}],
+            }
+        ]
+    }
     result = run_normalize_load_for_document(
         db_connection,
         document.id,
         minio_client=None,  # type: ignore[arg-type]
         bucket="unused",
-        settings=settings,
-        data_override=b"%PDF-1.4 oversized-bytes",
+        data_override=b"%PDF-1.4 " + (b"x" * 25_000_001),
+        docling_override=docling,
+        fiscal_year_override=2025,
+    )
+    assert result["skipped"] is False
+    assert result["budget_lines_upserted"] == 1
+    row = db_connection.execute(
+        text("SELECT allocated_amount FROM budget_lines WHERE code = '3001'")
+    ).first()
+    assert row is not None
+    assert row.allocated_amount == 250_000
+
+
+def test_normalize_load_budget_conversion_failure_skips(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _source_id, document = _budget_source_and_pdf(db_connection)
+
+    def fail_convert(_data: bytes) -> dict[str, object]:
+        raise RuntimeError("docling could not open the pdf")
+
+    monkeypatch.setattr(
+        "naijaledger.finance.normalize_load.convert_budget_pdf",
+        fail_convert,
+    )
+    result = run_normalize_load_for_document(
+        db_connection,
+        document.id,
+        minio_client=None,  # type: ignore[arg-type]
+        bucket="unused",
+        data_override=b"%PDF-1.4 broken",
         fiscal_year_override=2025,
     )
     assert result["skipped"] is True
-    assert result["reason"] == "pdf_too_large"
+    assert result["reason"] == "pdf_processing_failed"
+    assert result["error"] == "docling could not open the pdf"
 
 
 def test_normalize_load_budget_with_docling_override(db_connection: Connection) -> None:

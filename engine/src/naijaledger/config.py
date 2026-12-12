@@ -49,7 +49,6 @@ class Settings(BaseSettings):
     catalog_subdir_max: int = 3
     # None = uncapped product default. Optional positive int is a smoke-test cap only.
     normalize_load_max_rows: int | None = None
-    budget_pdf_max_bytes: int = 25_000_000
     magika_min_confidence: float = 0.5
     ocr_max_pages: int = 20
     vision_llm_enabled: bool = False
