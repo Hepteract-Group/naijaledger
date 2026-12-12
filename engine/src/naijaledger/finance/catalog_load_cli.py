@@ -17,15 +17,19 @@ from dataclasses import dataclass
 from typing import Any, Literal
 from uuid import UUID
 
+import httpx
+from minio import Minio
 from sqlalchemy import text
 from sqlalchemy.engine import Connection, Engine
 
 from naijaledger.archive.storage import create_minio_client
-from naijaledger.config import load_settings
+from naijaledger.config import Settings, load_settings
 from naijaledger.db.connection import create_db_engine
 from naijaledger.documents.models import Document
 from naijaledger.documents.service import get_document
+from naijaledger.fetch.capture import FetchCaptureResult
 from naijaledger.fetch.scrapling_fetch import scrapling_fetch_source
+from naijaledger.fetch.static import static_fetch_source
 from naijaledger.finance.adapters import (
     BUDGET_OFFICE_URL,
     JIGAWA_URL,
@@ -95,6 +99,41 @@ _CATALOG_SPECS: dict[CatalogSource, CatalogSpec] = {
 }
 
 assert set(CATALOG_SOURCES) == set(_CATALOG_SPECS)
+
+
+def fetch_catalog_index(
+    connection: Connection,
+    catalog: SourceRecord,
+    *,
+    minio_client: Minio,
+    bucket: str,
+    settings: Settings,
+    http_client: httpx.Client,
+) -> FetchCaptureResult:
+    """Fetch a catalog index with the source's seeded method.
+
+    Lagos/Jigawa are scrapling. Budget Office is HTTP. The worker already
+    splits those methods; catalog-load must do the same or HTTP catalogs crash.
+    """
+    if catalog.fetch_method == "http":
+        return static_fetch_source(
+            connection,
+            catalog,
+            http_client=http_client,
+            minio_client=minio_client,
+            bucket=bucket,
+        )
+    if catalog.fetch_method == "scrapling":
+        return scrapling_fetch_source(
+            connection,
+            catalog,
+            minio_client=minio_client,
+            bucket=bucket,
+            settings=settings,
+            http_client=http_client,
+        )
+    msg = f"catalog fetch supports http and scrapling sources (got {catalog.fetch_method})"
+    raise ValueError(msg)
 
 
 def find_catalog_source(connection: Connection, source: CatalogSource) -> SourceRecord:
@@ -208,7 +247,7 @@ def run_catalog_load(
             catalog = find_catalog_source(connection, source)
             minio = create_minio_client(settings)
             with create_http_client(settings) as http_client:
-                result = scrapling_fetch_source(
+                result = fetch_catalog_index(
                     connection,
                     catalog,
                     minio_client=minio,
