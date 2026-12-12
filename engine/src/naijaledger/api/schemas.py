@@ -212,7 +212,12 @@ class PublicContract(BaseModel):
 
 
 class PublicPayment(BaseModel):
-    """Public payment row for journey embeds (no meta / source_ref)."""
+    """Public payment row (journey embeds + `/v1/payments` list).
+
+    Omits ``meta``. ``source_ref`` is optional so tender-journey embeds that
+    never selected it stay valid; list/detail routes include it when present
+    (e.g. ``govspend:{payment_no}``).
+    """
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -232,6 +237,10 @@ class PublicPayment(BaseModel):
     currency: str
     paid_at: datetime | None
     purpose: str | None
+    source_ref: str | None = Field(
+        default=None,
+        description="Stable upsert key when known (e.g. govspend:{payment_no}).",
+    )
     created_at: datetime
     updated_at: datetime
 
@@ -306,7 +315,7 @@ class PublicJourneyProvenance(BaseModel):
 
 
 class PublicSubjectProvenance(PublicJourneyProvenance):
-    """Subject-scoped provenance (tender / award / party). Never invents edges."""
+    """Subject-scoped provenance (tender / award / party / payment). Never invents edges."""
 
     subject_type: str
     subject_id: UUID
