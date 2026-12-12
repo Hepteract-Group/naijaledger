@@ -12,6 +12,10 @@ from naijaledger.enhancers.narrative import (
     build_enhancer_narrative_draft,
     enqueue_enhancer_for_review,
 )
+from naijaledger.enhancers.news import (
+    extract_news_article_html,
+    ingest_punch_or_vanguard_article,
+)
 from naijaledger.enhancers.service import (
     get_enhancer_document,
     ingest_enhancer_captured,
@@ -27,7 +31,9 @@ __all__ = [
     "EnhancerTextPolicy",
     "build_enhancer_narrative_draft",
     "enqueue_enhancer_for_review",
+    "extract_news_article_html",
     "get_enhancer_document",
     "ingest_enhancer_captured",
     "ingest_enhancer_leaf",
+    "ingest_punch_or_vanguard_article",
 ]
