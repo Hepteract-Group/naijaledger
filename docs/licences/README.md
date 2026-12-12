@@ -8,3 +8,5 @@ Open Contracting Partnership (OCP) state bulk files: `ocp-state-*.md` (spec 0041
 
 Punch + Vanguard news enhancers (spec 0052 / #252): `punch-vanguard-news.md`. Default is metadata + outbound link until a later note clears a short excerpt.
 
+National Assembly Stories enhancers (spec 0053 / #253): `nass-loan-budget.md`. Records the 2026-12-12 copyright line and missing terms. No reuse-licence phrase was found.
+

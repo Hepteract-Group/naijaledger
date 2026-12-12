@@ -2,7 +2,7 @@
 
 - **Epic / Issue**: E8 / E10.2 / NAI-19 /
   [#253](https://github.com/Hepteract-Group/naijaledger/issues/253)
-- **Status**: Draft
+- **Status**: Implemented (probe 2026-12-12; House leaf pinned)
 - **Author**: agent (NAI-29)
 - **Needs human decision?**: no — public HTML/PDF only; FOI if leaves close.
   Official host drift is recorded at probe time (implement), not a product fork.
@@ -50,15 +50,21 @@ of Nigeria — public HTML).
 | NASS news — Senate approves external borrowing request | senate | loan | https://nass.gov.ng/news/item/1594 | Public press/news HTML summarizing the same approval |
 | Portal home / legislation entry | both | — | https://nass.gov.ng/ | Host allowlist + discovery of Order Papers, Votes & Proceedings, Hansard, Bills Tracker (follow only public links) |
 
-**House leaf (v0):** at implement, probe public House Votes & Proceedings /
-budget or loan items under `nass.gov.ng` (same host, separate `source_id`). If
-no stable House loan/budget PDF is reachable without login, document the probe
-in `docs/learnings/` with date and open an FOI/access draft — **do not** scrape
-authenticated member areas. A shared gallery that clearly labels House vs Senate
-artifacts may feed both `source_id`s when provenance can set `chamber`
-correctly.
+**House leaf (probe 2026-12-12):** public Order Papers gallery
+`https://nass.gov.ng/documents/order_papers` loads
+`https://nass.gov.ng/documents/order_paper_track/`. Tracker row
+`ORDER PAPER - 21ST NOV., 2024` is labeled `House of Representatives` and
+downloads as `https://nass.gov.ng/documents/download/11165`. The PDF cover
+reads House of Representatives, Order Paper, Thursday, 21 November 2024, and
+lists a Committee on Aids, Loans and Debt Management borrowing item. House
+Votes gallery `https://nass.gov.ng/documents/votes_and_proceedings` is also
+public; its tracker’s newest House Votes row on this probe was
+`https://nass.gov.ng/documents/download/11002` (18 March 2020). That Votes PDF
+is reachable and is not the loan seed. Probe note:
+`docs/learnings/2026-12-12-nass-loan-budget-probe.md`. FOI was not required.
 
-Do **not** invent document IDs or URLs beyond the cited rows above.
+Do **not** invent document IDs. The House URL above was read from the public
+tracker, then downloaded.
 
 ### 3.2 Pipeline
 
@@ -70,6 +76,8 @@ seed source (nass-senate | nass-house) approved
   → if PDF: Pass-1 extract (0009) with page/region provenance_edges on documents
      if HTML news: title/date/lede extract (same shape as 0052 news extract)
   → enhancer_documents (0051) document_id NOT NULL + chamber + story category + outbound_url
+     a later fetch of the same source URL with the same archived bytes reuses that
+     enhancer row and its pending review
   → text_policy:
         official public record → prefer excerpt of non-copyright-risk headings
           / resolution lines when short (≤ EXCERPT_MAX_CHARS); else paraphrase|metadata_only + link
@@ -115,12 +123,20 @@ SourceSeed(name="NASS Senate (Stories enhancer — loans/budgets)",
            jurisdiction="federal", category="other",
            fetch_method="http", format="pdf", …)
 SourceSeed(name="NASS House (Stories enhancer — loans/budgets)",
-           url="https://nass.gov.ng/",  # discovery leaf until House artifact pinned
+           url="https://nass.gov.ng/documents/download/11165",
            jurisdiction="federal", category="other",
-           fetch_method="http", format="html", …)
+           fetch_method="http", format="pdf", …)
 ```
 
 Allowlist: `nass.gov.ng` and `www.nass.gov.ng` if redirects require it.
+
+Live fetch uses the 0051 per-hop redirect guard. The 2026-12-12 founder
+decision is recorded in `docs/licences/nass-loan-budget.md`. That note
+records the observed copyright line and that no reuse-licence phrase was
+found. Seed apply approves these two rows for Stories enhancer ingest.
+Generic `static_fetch_source` is not the NASS path. The fetch job calls
+the NASS enhancer ingest and enqueues review. Public stories still need a
+human `review_decisions` approval. Reported amounts stay citations.
 
 ```python
 def extract_nass_news_html(html: bytes, *, outbound_url: str) -> NassNewsExtract: ...
@@ -160,7 +176,7 @@ def ingest_nass_enhancer_leaf(...) -> EnhancerIngestResult: ...
 
 ## 7. Open questions
 
-- Stable House loan/budget document URL — resolve at implement probe; if none,
-  FOI draft (not `needs-human` for product direction).
+- Stable House loan/budget document URL — resolved 2026-12-12 as
+  `https://nass.gov.ng/documents/download/11165`. FOI draft not opened.
 - Whether Budget Office appropriation acts should be cross-linked as related
   enhancers later — out of scope here; do not mix into NASS `source_id`s.

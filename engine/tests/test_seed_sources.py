@@ -1,6 +1,10 @@
 from sqlalchemy import text
 
-from naijaledger.seeds.catalog import SEED_AUTO_APPROVE_ROLES, SEED_CATALOG
+from naijaledger.seeds.catalog import (
+    SEED_AUTO_APPROVE_ROLES,
+    SEED_CATALOG,
+    seed_entry_stays_proposed,
+)
 from naijaledger.seeds.run import apply_seed_catalog
 from naijaledger.sources.models import SourceCreate
 from naijaledger.sources.service import approve_source, create_source, get_source
@@ -12,8 +16,7 @@ def test_seed_catalog_is_idempotent(db_connection) -> None:
     auto_approve_count = sum(
         1
         for entry in SEED_CATALOG
-        if entry.ingest_role in SEED_AUTO_APPROVE_ROLES
-        and not (entry.approved_by is None and entry.name.startswith("OCP Data Registry"))
+        if entry.ingest_role in SEED_AUTO_APPROVE_ROLES and not seed_entry_stays_proposed(entry)
     )
 
     assert first["created"] == len(SEED_CATALOG)
@@ -28,14 +31,12 @@ def test_seed_catalog_entries_are_approved(db_connection) -> None:
     auto_approve_urls = {
         entry.url
         for entry in SEED_CATALOG
-        if entry.ingest_role in SEED_AUTO_APPROVE_ROLES
-        and not (entry.approved_by is None and entry.name.startswith("OCP Data Registry"))
+        if entry.ingest_role in SEED_AUTO_APPROVE_ROLES and not seed_entry_stays_proposed(entry)
     }
     proposed_urls = {
         entry.url
         for entry in SEED_CATALOG
-        if entry.ingest_role not in SEED_AUTO_APPROVE_ROLES
-        or (entry.approved_by is None and entry.name.startswith("OCP Data Registry"))
+        if entry.ingest_role not in SEED_AUTO_APPROVE_ROLES or seed_entry_stays_proposed(entry)
     }
 
     rows = db_connection.execute(text("SELECT url, status, ingest_role FROM sources")).all()
