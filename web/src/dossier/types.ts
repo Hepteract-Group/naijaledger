@@ -47,7 +47,7 @@ export function dossierToMarkdown(dossier: Dossier): string {
     `# ${dossier.title}`,
     "",
     `Generated: ${dossier.generated_at}`,
-    dossier.demo ? "Status: illustrative demo — not a published evidence pack." : "Status: export",
+    dossier.demo ? "Status: guided sample — not a published evidence pack." : "Status: export",
     "",
     "## Citations",
     "",

@@ -24,6 +24,7 @@ export type NarrativeStory = {
   title: string;
   lede: string;
   demo: boolean;
+  category?: "budget" | "loan" | "procurement" | "oversight" | null;
   steps: StoryStep[];
   next: { label: string; to: string };
 };

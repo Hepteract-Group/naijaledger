@@ -3,13 +3,12 @@ import { Link } from "react-router-dom";
 import { demoFallbackReason } from "../api/failureMessage";
 import { fetchStories } from "../api/stories";
 import { DataModeBanner } from "../components/DataModeBanner";
-import { listStories } from "../stories/fixtures";
 import type { NarrativeStory } from "../stories/types";
 
 type LoadState =
   | { kind: "loading" }
   | { kind: "live"; stories: NarrativeStory[] }
-  | { kind: "demo"; stories: NarrativeStory[]; reason: string };
+  | { kind: "empty"; stories: NarrativeStory[]; reason: string };
 
 export function StoriesIndexPage() {
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
@@ -24,8 +23,8 @@ export function StoriesIndexPage() {
         }
         if (page.items.length === 0) {
           setLoad({
-            kind: "demo",
-            stories: listStories(),
+            kind: "empty",
+            stories: [],
             reason: "No published stories yet",
           });
           return;
@@ -37,6 +36,7 @@ export function StoriesIndexPage() {
             title: item.title,
             lede: item.lede,
             demo: false,
+            category: item.category ?? null,
             steps: item.steps,
             next: item.next,
           })),
@@ -46,7 +46,7 @@ export function StoriesIndexPage() {
         if (cancelled) {
           return;
         }
-        setLoad({ kind: "demo", stories: listStories(), reason: demoFallbackReason(error) });
+        setLoad({ kind: "empty", stories: [], reason: demoFallbackReason(error) });
       });
     return () => {
       cancelled = true;
@@ -59,11 +59,18 @@ export function StoriesIndexPage() {
     <div className="page">
       <h1 className="page__title">Stories</h1>
       <p className="page__lede">
-        Investigations you can scroll — every claim points at a source. Demo pieces stay labelled
-        until a human clears them for publication.
+        Investigations you can scroll. Every claim points at a source. A human clears each story
+        before it is published.
       </p>
-      {load.kind === "demo" ? (
-        <DataModeBanner mode="demo" message={`Showing demo narratives (${load.reason}).`} />
+      {load.kind === "empty" ? (
+        <DataModeBanner
+          mode="empty"
+          message={
+            load.reason === "No published stories yet"
+              ? "No published stories yet. Cleared stories appear here after human review."
+              : `Stories could not load (${load.reason}).`
+          }
+        />
       ) : null}
       {load.kind === "live" ? (
         <DataModeBanner mode="live" message="Published narratives from the public API." />
@@ -74,7 +81,7 @@ export function StoriesIndexPage() {
           <li key={story.slug} className="story-index__item">
             <Link className="story-index__link" to={`/stories/${story.slug}`}>
               <span className="story-index__title">{story.title}</span>
-              {story.demo ? <span className="story-index__badge">Demo</span> : null}
+              {story.category ? <span className="story-index__badge">{story.category}</span> : null}
             </Link>
             <p className="story-index__lede">{story.lede}</p>
           </li>

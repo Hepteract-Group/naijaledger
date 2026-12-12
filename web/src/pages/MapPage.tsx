@@ -299,7 +299,7 @@ export function MapPage() {
           ) : (
             <>
               Height and colour encode <strong>{metricLabel(metric).toLowerCase()}</strong>
-              {load.kind === "live" ? " (tender value / open-flag density)" : " (demo scale)"}
+              {load.kind === "live" ? " (tender value / open-flag density)" : " (sample scale)"}
               {focusId ? " · map focused on selected state" : ""}.
             </>
           )}
@@ -371,7 +371,7 @@ export function MapPage() {
                     <p className="map-fact__value">{formatMetricValue(selected, metric)}</p>
                     <p className="map-fact__label">
                       {metricLabel(metric)}
-                      {selected.source === "live" ? "" : " (demo)"}
+                      {selected.source === "live" ? "" : " (sample)"}
                     </p>
                   </>
                 )}

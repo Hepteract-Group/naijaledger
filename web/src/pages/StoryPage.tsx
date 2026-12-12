@@ -2,14 +2,10 @@ import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { fetchStoryBySlug, toNarrativeStory } from "../api/stories";
 import { ScrollyStory } from "../components/ScrollyStory";
-import { getStory } from "../stories/fixtures";
 import type { NarrativeStory } from "../stories/types";
 
 type LoadState =
-  | { kind: "loading" }
-  | { kind: "live"; story: NarrativeStory }
-  | { kind: "demo"; story: NarrativeStory }
-  | { kind: "missing" };
+  { kind: "loading" } | { kind: "live"; story: NarrativeStory } | { kind: "missing" };
 
 export function StoryPage() {
   const { slug = "" } = useParams();
@@ -26,11 +22,6 @@ export function StoryPage() {
       })
       .catch(() => {
         if (cancelled) {
-          return;
-        }
-        const demo = getStory(slug);
-        if (demo) {
-          setLoad({ kind: "demo", story: demo });
           return;
         }
         setLoad({ kind: "missing" });
@@ -52,7 +43,7 @@ export function StoryPage() {
     return (
       <div className="page">
         <h1 className="page__title">Story not found</h1>
-        <p className="page__lede">No narrative is registered for “{slug}”.</p>
+        <p className="page__lede">No published narrative is registered for “{slug}”.</p>
         <Link className="btn btn--ghost" to="/stories">
           Back to stories
         </Link>

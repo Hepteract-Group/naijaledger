@@ -434,7 +434,7 @@ export function ExplorePage() {
             </Link>
             <Link className="explore-path-card" to="/stories">
               <strong>2. Read a cited story</strong>
-              <span>A walkthrough that never pretends demo data is fact.</span>
+              <span>A cited walkthrough. Only human-cleared stories are published.</span>
             </Link>
             <Link className="explore-path-card" to="/map">
               <strong>3. Watch the map fill</strong>

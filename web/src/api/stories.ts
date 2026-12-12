@@ -38,6 +38,7 @@ export function toNarrativeStory(story: PublicStory): NarrativeStory {
     title: story.title,
     lede: story.lede,
     demo: false,
+    category: story.category ?? null,
     steps: story.steps,
     next: story.next,
   };

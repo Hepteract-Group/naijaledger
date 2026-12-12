@@ -238,7 +238,7 @@ describe("App routes", () => {
     expect(screen.queryByText(/Could not reach the API/i)).toBeNull();
   });
 
-  it("uses plain-language rate-limit reason on Map DEMO banner", async () => {
+  it("uses plain-language rate-limit reason on Map sample banner", async () => {
     stubMatchMedia(false);
     stubObservers();
     vi.stubGlobal(
@@ -638,7 +638,7 @@ describe("App routes", () => {
     expect(screen.getByText("https://example.test/treasury")).toBeTruthy();
   });
 
-  it("lists stories and opens the demo scrollytelling narrative", async () => {
+  it("lists published stories and does not fall back to sample narratives", async () => {
     stubMatchMedia(false);
     stubObservers();
     vi.stubGlobal(
@@ -646,8 +646,99 @@ describe("App routes", () => {
       vi.fn().mockImplementation((input: RequestInfo) => {
         const url = String(input);
         if (url.includes("/v1/stories/by-slug/")) {
-          return Promise.resolve({ ok: false, status: 404 });
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({
+              id: "11111111-1111-1111-1111-111111111111",
+              slug: "nelfund-student-loan",
+              title: "NELFUND dismisses political influence claims in student loan approvals",
+              lede: "Punch reports NELFUND’s statement on student loan approvals.",
+              demo: false,
+              category: "loan",
+              published_at: "2026-12-12T07:32:41Z",
+              steps: [
+                {
+                  id: "source",
+                  headline:
+                    "NELFUND dismisses political influence claims in student loan approvals",
+                  body: "Punch reports NELFUND’s statement on student loan approvals.",
+                  visual: { kind: "placeholder", title: "Source enhancer", detail: "loan" },
+                  citations: [
+                    {
+                      id: "fa3627f8-b933-4e6d-a2ae-1f55be66716b",
+                      label: "Punch",
+                      href: "https://punchng.com/nelfund-dismisses-political-influence-claims-in-student-loan-approvals/",
+                    },
+                  ],
+                },
+              ],
+              next: { label: "Explore the ledger", to: "/explore" },
+            }),
+          });
         }
+        if (url.includes("/v1/stories")) {
+          return Promise.resolve({
+            ok: true,
+            json: async () => ({
+              items: [
+                {
+                  id: "11111111-1111-1111-1111-111111111111",
+                  slug: "nelfund-student-loan",
+                  title: "NELFUND dismisses political influence claims in student loan approvals",
+                  lede: "Punch reports NELFUND’s statement on student loan approvals.",
+                  demo: false,
+                  category: "loan",
+                  published_at: "2026-12-12T07:32:41Z",
+                  steps: [],
+                  next: { label: "Explore the ledger", to: "/explore" },
+                },
+              ],
+              limit: 50,
+              offset: 0,
+              count: 1,
+            }),
+          });
+        }
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }),
+        });
+      }),
+    );
+
+    render(<App />);
+    clickNav("Stories");
+    expect(await screen.findByRole("heading", { name: "Stories" })).toBeTruthy();
+    expect(
+      await screen.findByText(
+        "NELFUND dismisses political influence claims in student loan approvals",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("loan")).toBeTruthy();
+    expect(screen.queryByText(/demo narrative/i)).toBeNull();
+    expect(screen.queryByText("Follow the ledger")).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole("link", {
+        name: /nelfund dismisses political influence claims in student loan approvals/i,
+      }),
+    );
+    expect(
+      await screen.findAllByRole("heading", {
+        name: "NELFUND dismisses political influence claims in student loan approvals",
+      }),
+    ).not.toHaveLength(0);
+    expect(screen.queryByText(/not a published claim/i)).toBeNull();
+    expect(screen.getByRole("link", { name: "Punch" })).toBeTruthy();
+  });
+
+  it("shows a civic empty state when no stories are published", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo) => {
+        const url = String(input);
         if (url.includes("/v1/stories")) {
           return Promise.resolve({
             ok: true,
@@ -664,20 +755,9 @@ describe("App routes", () => {
     render(<App />);
     clickNav("Stories");
     expect(await screen.findByRole("heading", { name: "Stories" })).toBeTruthy();
-    expect(await screen.findByText("Follow the ledger")).toBeTruthy();
-    expect(screen.getByText(/showing demo narratives/i)).toBeTruthy();
-
-    fireEvent.click(screen.getByRole("link", { name: /follow the ledger/i }));
-    expect(await screen.findByRole("heading", { name: "Follow the ledger" })).toBeTruthy();
-    expect(screen.getByText(/illustrative demo — not a published claim/i)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: /start from a public source/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Browse sources" })).toBeTruthy();
-    expect(screen.getByText("Export dossier")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Download JSON" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Download Markdown" })).toBeTruthy();
-    expect(screen.getAllByRole("link", { name: "Explore parties" }).length).toBeGreaterThanOrEqual(
-      1,
-    );
+    expect(await screen.findByText(/no published stories yet/i)).toBeTruthy();
+    expect(screen.queryByText("Follow the ledger")).toBeNull();
+    expect(screen.queryByText(/demo/i)).toBeNull();
   });
 
   it("shows not-found for unknown story slugs", async () => {

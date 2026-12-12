@@ -1,4 +1,4 @@
-"""Opt-in Punch/Vanguard news enhancer ingest (spec 0052). Not part of demo-load."""
+"""Opt-in Punch/Vanguard news enhancer ingest (spec 0052). Not part of startup load."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import logging
 from naijaledger.archive.storage import create_minio_client, ensure_archive_bucket
 from naijaledger.config import load_settings
 from naijaledger.db.connection import create_db_engine
+from naijaledger.enhancers.narrative import enqueue_enhancer_for_review
 from naijaledger.enhancers.news import OUTLETS, NewsOutlet, ingest_punch_or_vanguard_article
 from naijaledger.http.client import create_http_client
 from naijaledger.seeds.run import apply_seed_catalog
@@ -53,6 +54,8 @@ def main(argv: list[str] | None = None) -> int:
                 minio_client=minio_client,
                 bucket=settings.minio_bucket,
             )
+            if result["ok"] and result["enhancer_id"] is not None:
+                enqueue_enhancer_for_review(connection, result["enhancer_id"])
     if not result["ok"]:
         print(f"news enhancer failed: {result['error']}", flush=True)
         return 1

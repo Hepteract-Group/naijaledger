@@ -44,7 +44,7 @@ Prerequisites: [uv](https://docs.astral.sh/uv/), [pnpm](https://pnpm.io/), Make.
 
 ```bash
 make install          # uv sync + pnpm install
-make local-up         # docker-up + bootstrap (migrate/seed/archive + all-sources demo-load)
+make local-up         # docker-up + bootstrap (migrate/seed/archive + all-sources startup load)
 # Equivalent pieces: make docker-up && make bootstrap
 # Escape hatch: SKIP_DEMO_LOAD=1 make bootstrap
 make demo-load        # re-run registry load (alias: bootstrap-demo)
@@ -54,7 +54,7 @@ make dev-web          # UI on http://localhost:5173 (or next free port)
 make lint typecheck test
 ```
 
-### Demo data (Explore / Map / Graph non-empty)
+### Startup data (Explore / Map / Graph non-empty)
 
 **Local startup triggers the load.** `make bootstrap` (and `make local-up`) runs `demo-load` after migrate/seed/archive. Escape hatch: `SKIP_DEMO_LOAD=1 make bootstrap`.
 

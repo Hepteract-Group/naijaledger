@@ -28,9 +28,7 @@ export function DossierExport({
     <div className="dossier-export">
       <p className="dossier-export__label">Export dossier</p>
       {demo ? (
-        <p className="dossier-export__note">
-          Illustrative demo pack — not a published evidence file.
-        </p>
+        <p className="dossier-export__note">Guided sample pack — not a published evidence file.</p>
       ) : null}
       <div className="dossier-export__actions">
         <button type="button" className="btn btn--ghost" onClick={exportJson}>

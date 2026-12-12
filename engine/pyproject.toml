@@ -49,6 +49,7 @@ naijaledger-govspend-load = "naijaledger.finance.govspend_load_cli:run"
 naijaledger-demo-load = "naijaledger.finance.demo_load_cli:run"
 naijaledger-site-evidence-demo = "naijaledger.finance.site_evidence_demo_cli:run"
 naijaledger-news-enhancer = "naijaledger.enhancers.news_cli:run"
+naijaledger-nass-enhancer = "naijaledger.enhancers.nass_cli:run"
 naijaledger-graph-rebuild = "naijaledger.graph.rebuild_cli:run"
 
 [build-system]
