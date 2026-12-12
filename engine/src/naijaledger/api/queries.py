@@ -683,10 +683,7 @@ def list_public_payments(
     if source_ref_prefix is not None and source_ref_prefix.strip():
         # Escape LIKE metacharacters so the filter is a literal prefix match.
         literal = (
-            source_ref_prefix.strip()
-            .replace("\\", "\\\\")
-            .replace("%", "\\%")
-            .replace("_", "\\_")
+            source_ref_prefix.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         )
         clauses.append("source_ref LIKE :source_ref_prefix ESCAPE '\\'")
         params["source_ref_prefix"] = f"{literal}%"
