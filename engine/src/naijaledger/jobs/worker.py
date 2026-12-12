@@ -7,6 +7,7 @@ from sqlalchemy.engine import Connection
 
 from naijaledger.config import Settings, load_settings
 from naijaledger.documents.service import get_document
+from naijaledger.enhancers.nass import fetch_nass_enhancer_source
 from naijaledger.fetch.capture import FetchCaptureResult
 from naijaledger.fetch.playwright_fetch import playwright_fetch_source
 from naijaledger.fetch.scrapling_fetch import scrapling_fetch_source
@@ -22,6 +23,7 @@ from naijaledger.jobs.service import (
     fail_job,
     get_job,
 )
+from naijaledger.seeds.catalog import NASS_SEED_ADDED_BY
 from naijaledger.sources.service import get_source
 
 FetchSourceFn = Callable[..., FetchCaptureResult]
@@ -75,13 +77,22 @@ def run_fetch_source_job(
         )
     elif source.fetch_method == "http":
         with create_http_client() as http_client:
-            result = static_fetch_source(
-                connection,
-                source,
-                http_client=http_client,
-                minio_client=minio_client,
-                bucket=bucket,
-            )
+            if source.added_by == NASS_SEED_ADDED_BY:
+                result = fetch_nass_enhancer_source(
+                    connection,
+                    source,
+                    http_client=http_client,
+                    minio_client=minio_client,
+                    bucket=bucket,
+                )
+            else:
+                result = static_fetch_source(
+                    connection,
+                    source,
+                    http_client=http_client,
+                    minio_client=minio_client,
+                    bucket=bucket,
+                )
     elif source.fetch_method == "scrapling":
         with create_http_client() as http_client:
             # Adamawa list is paginated; plain scrapling would archive page 1 only.
@@ -125,7 +136,7 @@ def run_fetch_source_job(
     if not result["ok"]:
         msg = f"fetch did not succeed for source {source.id}"
         raise RuntimeError(msg)
-    if result["document_id"] is not None:
+    if result["document_id"] is not None and source.added_by != NASS_SEED_ADDED_BY:
         summary["normalize_load_job_id"] = _maybe_enqueue_normalize_load(
             connection,
             document_id=result["document_id"],

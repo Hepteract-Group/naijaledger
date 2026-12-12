@@ -10,6 +10,7 @@ from typing import Any, TypedDict
 from uuid import UUID
 from zoneinfo import ZoneInfo
 
+import httpx
 from minio import Minio
 from sqlalchemy.engine import Connection
 
@@ -22,9 +23,11 @@ from naijaledger.enhancers.models import (
     EnhancerIngestResult,
     EnhancerTextPolicy,
 )
+from naijaledger.enhancers.narrative import enqueue_enhancer_for_review
 from naijaledger.enhancers.service import (
     EnhancerValidationError,
     _failure_result,
+    _follow_redirects_safely,
     _require_approved_source,
     _resolve_text_fields,
     insert_enhancer_document,
@@ -35,7 +38,9 @@ from naijaledger.enhancers.url_guard import (
 )
 from naijaledger.extract.parsers_pdf import parse_pdf
 from naijaledger.extract.pipeline import extract_document, persist_outcome
-from naijaledger.fetch.capture import now_utc, persist_fetch_capture
+from naijaledger.fetch.capture import FetchCaptureResult, now_utc, persist_fetch_capture
+from naijaledger.fetch.service import get_fetch_record
+from naijaledger.seeds.catalog import NASS_SEED_ADDED_BY
 from naijaledger.sources.models import SourceRecord
 from naijaledger.sources.service import get_source
 
@@ -92,8 +97,17 @@ def lagos_noon(year: int, month: int, day: int) -> datetime:
     return datetime(year, month, day, 12, 0, tzinfo=_LAGOS)
 
 
+def repair_portal_mojibake(text: str) -> str:
+    """Undo UTF-8 bytes that the portal stored as Windows-1252 text."""
+    try:
+        return text.encode("cp1252").decode("utf-8")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        return text
+
+
 def _clean(text: str) -> str:
-    return _WS_RE.sub(" ", unescape(_TAG_RE.sub(" ", text))).strip()
+    cleaned = _WS_RE.sub(" ", unescape(_TAG_RE.sub(" ", text))).strip()
+    return repair_portal_mojibake(cleaned)
 
 
 def parse_printed_date(text: str) -> datetime | None:
@@ -175,7 +189,7 @@ def extract_nass_votes_from_blocks(
     """Title and published_at from printed block text. Ignores PDF metadata."""
     lines: list[tuple[int | None, dict[str, Any] | None, str]] = []
     for block in blocks:
-        text = _block_text(block)
+        text = repair_portal_mojibake(_block_text(block))
         if text:
             lines.append((block.get("page"), block.get("region"), text))
     joined = "\n".join(item[2] for item in lines)
@@ -320,6 +334,13 @@ def ingest_nass_enhancer_captured(
             fetch_record_id=capture["fetch_record_id"],
             document_id=capture["document_id"],
         )
+    label = extracted["chamber_label"]
+    if label is not None and label != chamber:
+        return _failure_result(
+            error=f"extracted chamber {label!r} does not match source chamber {chamber!r}",
+            fetch_record_id=capture["fetch_record_id"],
+            document_id=capture["document_id"],
+        )
 
     excerpt = extracted["excerpt"] if text_policy == "excerpt" else None
     try:
@@ -370,6 +391,86 @@ def chamber_for_source_name(name: str) -> EnhancerChamber:
     if "senate" in lowered:
         return "senate"
     raise EnhancerValidationError(f"cannot infer NASS chamber from source name {name!r}")
+
+
+def ingest_nass_enhancer_leaf(
+    connection: Connection,
+    *,
+    source_id: UUID,
+    url: str,
+    category: EnhancerCategory,
+    http_client: httpx.Client,
+    minio_client: Minio,
+    bucket: str,
+    text_policy: EnhancerTextPolicy = "excerpt",
+    now: datetime | None = None,
+) -> EnhancerIngestResult:
+    """Fetch with per-hop NASS allowlist checks, then archive and extract."""
+    hosts = normalize_allowed_hosts(NASS_ALLOWED_HOSTS)
+    source = get_source(connection, source_id)
+    try:
+        _require_approved_source(source)
+        response = _follow_redirects_safely(http_client, url, allowed_hosts=hosts)
+    except (ValueError, EnhancerValidationError) as exc:
+        return _failure_result(error=str(exc))
+    except httpx.HTTPError as exc:
+        return _failure_result(error=f"http error: {exc}")
+
+    headers = {key.lower(): value for key, value in response.headers.items()}
+    chamber = chamber_for_source_name(source.name)
+    return ingest_nass_enhancer_captured(
+        connection,
+        source,
+        url=str(response.url),
+        body=response.content,
+        headers=headers,
+        status_code=response.status_code,
+        category=category,
+        chamber=chamber,
+        minio_client=minio_client,
+        bucket=bucket,
+        allowed_hosts=hosts,
+        text_policy=text_policy,
+        requested_at=now or now_utc(),
+    )
+
+
+def fetch_nass_enhancer_source(
+    connection: Connection,
+    source: SourceRecord,
+    *,
+    http_client: httpx.Client,
+    minio_client: Minio,
+    bucket: str,
+    requested_at: datetime | None = None,
+) -> FetchCaptureResult:
+    """Due-fetch path for NASS enhancer seeds: archive, extract, enqueue review."""
+    if source.added_by != NASS_SEED_ADDED_BY:
+        msg = f"not a NASS enhancer seed: {source.added_by!r}"
+        raise ValueError(msg)
+    result = ingest_nass_enhancer_leaf(
+        connection,
+        source_id=source.id,
+        url=source.url,
+        category="loan",
+        http_client=http_client,
+        minio_client=minio_client,
+        bucket=bucket,
+        now=requested_at,
+    )
+    if result["ok"] and result["enhancer_id"] is not None:
+        enqueue_enhancer_for_review(connection, result["enhancer_id"])
+    if result["fetch_record_id"] is None:
+        msg = result["error"] or "NASS enhancer fetch failed before archive"
+        raise ValueError(msg)
+    record = get_fetch_record(connection, result["fetch_record_id"])
+    return FetchCaptureResult(
+        fetch_record_id=record.id,
+        ok=result["ok"] and record.ok,
+        archive_key=record.archive_key,
+        content_hash=record.sha256,
+        document_id=result["document_id"],
+    )
 
 
 def ingest_nass_source_leaf(

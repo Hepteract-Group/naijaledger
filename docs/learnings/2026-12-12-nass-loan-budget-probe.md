@@ -22,8 +22,22 @@ Guessed path `/documents/votes-and-proceedings` redirected to `/default/error`. 
 
 The House enhancer seed points at the order paper `11165`, not at a guessed Votes id. That URL came from the public order-paper tracker and a direct download. Amounts printed on the order paper are citations only. They are not loaded into finance tables.
 
+## Fixture origin
+
+Fetched 2026-12-12 from the public URLs above. No login.
+
+| Fixture | Source URL | What the portal showed for reuse |
+| --- | --- | --- |
+| `engine/tests/fixtures/nass_senate_votes_11040.pdf` | https://nass.gov.ng/documents/download/11040 | Official Senate Votes PDF |
+| `engine/tests/fixtures/nass_house_order_paper_11165.pdf` | https://nass.gov.ng/documents/download/11165 | Official House Order Paper PDF |
+| `engine/tests/fixtures/nass_news_1594.html` | https://nass.gov.ng/news/item/1594 | Public news HTML. The live heading bytes are mojibake (`Buhariâ€™s`); extract repairs that to the curly apostrophe. |
+| `engine/tests/fixtures/nass_votes_missing_amount.pdf` | synthetic test PDF | Built for the missing-amount assertion. Not downloaded. |
+
+On 2026-12-12 the homepage footer read `© 2026 National Assembly of Nigeria`. The Privacy Policy and Terms links were `href="#"`. `https://nass.gov.ng/terms` and `https://nass.gov.ng/privacy` returned the portal shell, not a licence phrase. No signed `docs/licences/` record exists yet. CONTRIBUTING requires a maintainer signature before these sources are approved for ingest.
+
 ## What we did not do
 
 - No member login, email scrape, or paywalled hansard dump.
 - No Budget Office PDF treated as a NASS chamber source.
 - No public story published from these leaves. Narrative drafts still need `review_decisions`.
+- No auto-approve of the NASS seeds. Seed apply leaves them `proposed` until a maintainer signs the licence decision.

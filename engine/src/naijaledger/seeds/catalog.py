@@ -13,9 +13,20 @@ from naijaledger.sources.types import IngestRole
 
 SEED_ADDED_BY = "seed:e2.3"
 SEED_APPROVED_BY = "human:decision-brief-2026-07-07"
+NASS_SEED_ADDED_BY = "seed:stories-enhancer-0053"
 
 # Roles that may enter the approved fetch schedule (spec 0039).
 SEED_AUTO_APPROVE_ROLES: frozenset[IngestRole] = frozenset({"leaf", "catalog"})
+
+
+def seed_entry_stays_proposed(entry: SourceCreate) -> bool:
+    """OCP and Stories enhancer seeds wait for a maintainer approval."""
+    if entry.approved_by is not None:
+        return False
+    if entry.name.startswith("OCP Data Registry"):
+        return True
+    return entry.added_by == NASS_SEED_ADDED_BY
+
 
 _FEDERAL_SOURCES: list[SourceCreate] = [
     SourceCreate(
@@ -368,7 +379,7 @@ _NASS_ENHANCER_SOURCES: list[SourceCreate] = [
         fetch_method="http",
         format="pdf",
         expected_cadence=timedelta(days=7),
-        added_by="seed:stories-enhancer-0053",
+        added_by=NASS_SEED_ADDED_BY,
         ingest_role="leaf",
     ),
     SourceCreate(
@@ -379,7 +390,7 @@ _NASS_ENHANCER_SOURCES: list[SourceCreate] = [
         fetch_method="http",
         format="pdf",
         expected_cadence=timedelta(days=7),
-        added_by="seed:stories-enhancer-0053",
+        added_by=NASS_SEED_ADDED_BY,
         ingest_role="leaf",
     ),
 ]

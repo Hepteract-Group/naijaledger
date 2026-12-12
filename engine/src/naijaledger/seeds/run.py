@@ -2,7 +2,12 @@ from typing import TypedDict
 
 from sqlalchemy.engine import Connection
 
-from naijaledger.seeds.catalog import SEED_APPROVED_BY, SEED_AUTO_APPROVE_ROLES, SEED_CATALOG
+from naijaledger.seeds.catalog import (
+    SEED_APPROVED_BY,
+    SEED_AUTO_APPROVE_ROLES,
+    SEED_CATALOG,
+    seed_entry_stays_proposed,
+)
 from naijaledger.sources.models import SourceCreate, SourceUpdate
 from naijaledger.sources.service import (
     approve_source,
@@ -253,9 +258,7 @@ def apply_seed_catalog(
         existing = get_source_by_url_and_format(connection, entry.url, entry.format)
         auto_approve = entry.ingest_role in SEED_AUTO_APPROVE_ROLES
         entry_approved_by = entry.approved_by or approved_by
-        explicitly_proposed = entry.approved_by is None and entry.name.startswith(
-            "OCP Data Registry"
-        )
+        explicitly_proposed = seed_entry_stays_proposed(entry)
         if existing is not None:
             summary["skipped"] += 1
             if existing.ingest_role != entry.ingest_role:

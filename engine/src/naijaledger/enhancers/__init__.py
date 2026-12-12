@@ -16,7 +16,9 @@ from naijaledger.enhancers.nass import (
     NASS_ALLOWED_HOSTS,
     extract_nass_news_html,
     extract_nass_votes_pdf,
+    fetch_nass_enhancer_source,
     ingest_nass_enhancer_captured,
+    ingest_nass_enhancer_leaf,
 )
 from naijaledger.enhancers.service import (
     get_enhancer_document,
@@ -40,4 +42,6 @@ __all__ = [
     "extract_nass_news_html",
     "extract_nass_votes_pdf",
     "ingest_nass_enhancer_captured",
+    "ingest_nass_enhancer_leaf",
+    "fetch_nass_enhancer_source",
 ]
