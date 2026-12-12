@@ -35,7 +35,7 @@ export type PublicSubjectProvenance = PublicProvenance & {
   subject_id: string;
 };
 
-export type ProvenanceSubjectKind = "tender" | "award" | "party";
+export type ProvenanceSubjectKind = "tender" | "award" | "party" | "payment";
 
 export function fetchSubjectProvenance(
   kind: ProvenanceSubjectKind,
@@ -48,6 +48,8 @@ export function fetchSubjectProvenance(
       return apiGet<PublicSubjectProvenance>(`/v1/awards/${id}/provenance`);
     case "party":
       return apiGet<PublicSubjectProvenance>(`/v1/parties/${id}/provenance`);
+    case "payment":
+      return apiGet<PublicSubjectProvenance>(`/v1/payments/${id}/provenance`);
     default: {
       const _exhaustive: never = kind;
       throw new Error(`unsupported provenance subject: ${_exhaustive}`);
