@@ -107,13 +107,17 @@ Seed sketch (illustrative; ids allocated at implement):
 # jurisdiction="federal" = nationwide bucket only; not a finance source of record.
 # format="html" for RSS (0001 has no rss enum value).
 SourceSeed(name="Punch Newspapers (Stories enhancer)",
-           url="https://rss.punchng.com/v1/category/business",
+           url="https://rss.punchng.com/v1/category/latest_news",
            jurisdiction="federal", region=None, category="other",
-           fetch_method="http", format="html", …)
+           fetch_method="manual", format="html", expected_cadence=None, …)
 SourceSeed(name="Vanguard Newspapers (Stories enhancer)",
            url="https://www.vanguardngr.com/feed/",
            jurisdiction="federal", region=None, category="other",
-           fetch_method="http", format="html", …)
+           fetch_method="manual", format="html", expected_cadence=None, …)
+
+`fetch_method="manual"` and unset cadence keep these rows off `make fetch-sources`
+and `enqueue_due_fetch_jobs`. Those walkers follow redirects with no outlet
+allowlist. The news CLI fetches with the 0051 hop guard.
 ```
 
 Host allowlist helpers must include `rss.punchng.com`, `punchng.com`,
@@ -128,7 +132,9 @@ def ingest_punch_or_vanguard_article(...) -> EnhancerIngestResult: ...  # thin w
 
 - [ ] Seed catalog includes Punch + Vanguard enhancer sources with
       `category="other"` pointing at cited discovery URLs above (or a superseding
-      URL recorded in the implement PR learnings note with probe date).
+      URL recorded in the implement PR learnings note with probe date). Seeds use
+      `fetch_method="manual"` and null cadence so generic HTTP fetch and due-job
+      enqueue do not walk them.
 - [ ] Fixture RSS + fixture article HTML (no network) → enhancer row with
       non-empty `title`, `outbound_url`, non-null `document_id`, matching
       `fetch_records.sha256` / archive key.
@@ -160,3 +166,6 @@ def ingest_punch_or_vanguard_article(...) -> EnhancerIngestResult: ...  # thin w
   counsel/founder marks a legal block.
 - Whether business vs politics RSS is the better default seed — implementer picks
   one cited feed above and notes it; both remain allowlisted.
+  **Implement note (2026-12-12):** Punch business RSS returned 0 items. Seed URL
+  is `https://rss.punchng.com/v1/category/latest_news`. Vanguard seed stays
+  `https://www.vanguardngr.com/feed/`. See `docs/learnings/2026-12-12-punch-vanguard-news-enhancers.md`.

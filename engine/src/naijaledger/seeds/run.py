@@ -217,6 +217,31 @@ def _apply_seed_state_portal_corrections(connection: Connection) -> tuple[int, i
     return corrected, retired
 
 
+_NEWS_ENHANCER_SEED_URLS: frozenset[str] = frozenset(
+    {
+        "https://rss.punchng.com/v1/category/latest_news",
+        "https://www.vanguardngr.com/feed/",
+    }
+)
+
+
+def _apply_news_enhancer_fetch_corrections(connection: Connection) -> int:
+    """Keep news seeds off the generic HTTP walker if an older seed used http."""
+    corrected = 0
+    for source in list_sources(connection):
+        if source.url not in _NEWS_ENHANCER_SEED_URLS:
+            continue
+        if source.fetch_method == "manual" and source.expected_cadence is None:
+            continue
+        update_source(
+            connection,
+            source.id,
+            SourceUpdate(fetch_method="manual", expected_cadence=None),
+        )
+        corrected += 1
+    return corrected
+
+
 def _apply_seed_playwright_fetch_corrections(connection: Connection) -> int:
     corrected = 0
     for source in list_sources(connection):
@@ -245,6 +270,7 @@ def apply_seed_catalog(
     state_corrected, state_retired = _apply_seed_state_portal_corrections(connection)
     corrected += federal_corrected + state_corrected
     corrected += _apply_seed_playwright_fetch_corrections(connection)
+    corrected += _apply_news_enhancer_fetch_corrections(connection)
     retired += federal_retired + state_retired
     summary: SeedApplySummary = {
         "created": 0,

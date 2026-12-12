@@ -74,6 +74,31 @@ _FEDERAL_SOURCES: list[SourceCreate] = [
         ingest_role="discovery_ui",
     ),
     SourceCreate(
+        # Opt-in news CLI only. fetch_method=manual and cadence unset keep these
+        # off make fetch-sources and enqueue_due_fetch_jobs (generic HTTP follows
+        # redirects with no outlet allowlist).
+        name="Punch Newspapers (Stories enhancer)",
+        jurisdiction="federal",
+        category="other",
+        url="https://rss.punchng.com/v1/category/latest_news",
+        fetch_method="manual",
+        format="html",
+        expected_cadence=None,
+        added_by=SEED_ADDED_BY,
+        ingest_role="catalog",
+    ),
+    SourceCreate(
+        name="Vanguard Newspapers (Stories enhancer)",
+        jurisdiction="federal",
+        category="other",
+        url="https://www.vanguardngr.com/feed/",
+        fetch_method="manual",
+        format="html",
+        expected_cadence=None,
+        added_by=SEED_ADDED_BY,
+        ingest_role="catalog",
+    ),
+    SourceCreate(
         name="CAC Beneficial Ownership Register",
         jurisdiction="federal",
         category="company",

@@ -1,4 +1,4 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun portal-load-kogi portal-load-sokoto portal-load-benue portal-load-adamawa amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun catalog-load-lagos catalog-load-jigawa catalog-load-budget ocp-load govspend-load site-evidence-demo graph-rebuild demo-load-guard demo-load demo-load-list bootstrap-demo bootstrap local-up
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun portal-load-kogi portal-load-sokoto portal-load-benue portal-load-adamawa amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun catalog-load-lagos catalog-load-jigawa catalog-load-budget ocp-load govspend-load news-enhancer-ingest site-evidence-demo graph-rebuild demo-load-guard demo-load demo-load-list bootstrap-demo bootstrap local-up
 
 # Default when neither the caller nor .env provides DATABASE_URL.
 DATABASE_URL_DEFAULT := postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
@@ -202,6 +202,11 @@ demo-load-list:
 
 # Opt-in fixture sightings (spec 0054 / #278). Requires AWARD_ID with an existing place pin.
 # Never invents coordinates. Not part of demo-load/startup.
+news-enhancer-ingest:
+	@test -n "$(OUTLET)" || (echo "Usage: make news-enhancer-ingest OUTLET=punch|vanguard"; exit 1)
+	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-news-enhancer \
+		--outlet $(OUTLET)
+
 site-evidence-demo:
 	@test -n "$(AWARD_ID)" || (echo "Usage: make site-evidence-demo AWARD_ID=<uuid>"; exit 1)
 	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-site-evidence-demo \
