@@ -184,6 +184,13 @@ class PublicAward(BaseModel):
     currency: str
     awarded_at: datetime | None
     ocp_retrieved_on: str | None = None
+    place_lat: float | None = None
+    place_lng: float | None = None
+    place_address: str | None = None
+    place_confidence: str = "unknown"
+    community_sightings_devices: int = 0
+    corroborated_sightings: bool = False
+    community_sightings_label: str = "No community sightings yet"
     created_at: datetime
     updated_at: datetime
 
@@ -257,6 +264,10 @@ class PublicJourneyAward(BaseModel):
     awarded_at: datetime | None
     value_amount: ValueAmountKobo = None
     currency: str
+    place_lat: float | None = None
+    place_lng: float | None = None
+    place_address: str | None = None
+    place_confidence: str = "unknown"
     supplier: PublicPartySummary
 
 
@@ -362,7 +373,7 @@ class PublicStoryNext(BaseModel):
 
 
 class PublicStory(BaseModel):
-    """Published scrollytelling narrative (spec 0038). Always demo=false."""
+    """Published scrollytelling narrative (spec 0038 / 0051). Always demo=false."""
 
     id: UUID
     slug: str
@@ -372,3 +383,4 @@ class PublicStory(BaseModel):
     steps: list[PublicStoryStep]
     next: PublicStoryNext
     published_at: datetime
+    category: Literal["budget", "loan", "procurement", "oversight"] | None = None

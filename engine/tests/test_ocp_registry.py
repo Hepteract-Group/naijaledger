@@ -1368,16 +1368,18 @@ def test_seed_approved_by_and_no_enqueue(db_connection) -> None:
         text("SELECT url, name, approved_by, expected_cadence FROM sources WHERE url = ANY(:urls)"),
         {"urls": list(ocp_urls)},
     ).all()
-    assert len(rows) == 9
+    assert len(rows) == 10
     approved_count = 0
     for row in rows:
         assert row.expected_cadence is None
         if "Oyo" in row.name or "Plateau" in row.name:
             assert row.approved_by == "human:founder-2026-12-11"
+        elif "Anambra" in row.name:
+            assert row.approved_by == "human:issue-295"
         else:
             assert row.approved_by == "human:issue-203"
         approved_count += 1
-    assert approved_count == 9
+    assert approved_count == 10
     july = db_connection.execute(
         text("SELECT approved_by FROM sources WHERE url LIKE '%nocopo%' OR name LIKE 'Ekiti%'")
     ).all()

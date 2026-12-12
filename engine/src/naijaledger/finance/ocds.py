@@ -257,6 +257,10 @@ def _normalize_tender(
     publication_date = tender.get("nlPublicationDate")
     if isinstance(publication_date, str) and publication_date.strip():
         meta["publication_date"] = publication_date.strip()
+    list_date = tender.get("nlListDate")
+    if isinstance(list_date, str) and list_date.strip():
+        # Portal list-card calendar (not labeled Publication date in Explore).
+        meta["list_date"] = list_date.strip()
     portal_class = tender.get("nlPortalClass")
     if isinstance(portal_class, str) and portal_class.strip():
         # Portal-declared contractor class — not CAC / beneficial ownership.
@@ -415,6 +419,11 @@ def normalize_ocds_release(release: dict[str, Any]) -> NormalizedRelease:
             "amount_kobo",
             "portal",
             "method_version",
+            "ocid_synthetic",
+            "coverage",
+            "publisher_award_id",
+            "award_status",
+            "project_status",
         ):
             if key in release_meta and key not in tender_meta:
                 tender_meta[key] = release_meta[key]

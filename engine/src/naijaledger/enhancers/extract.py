@@ -1,0 +1,108 @@
+"""HTML extract helpers for Stories enhancers (spec 0051 / 0052)."""
+
+from __future__ import annotations
+
+import re
+from datetime import datetime
+from email.utils import parsedate_to_datetime
+from html import unescape
+from typing import Any
+
+from naijaledger.enhancers.models import EXCERPT_MAX_CHARS
+
+_TITLE_RE = re.compile(
+    r"<title[^>]*>(.*?)</title>",
+    re.IGNORECASE | re.DOTALL,
+)
+_OG_TITLE_RE = re.compile(
+    r'<meta[^>]+property=["\']og:title["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_META_DESC_RE = re.compile(
+    r'<meta[^>]+name=["\']description["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_OG_DESC_RE = re.compile(
+    r'<meta[^>]+property=["\']og:description["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_TIME_RE = re.compile(
+    r"<time[^>]+datetime=[\"']([^\"']+)[\"']",
+    re.IGNORECASE,
+)
+_P_RE = re.compile(r"<p[^>]*>(.*?)</p>", re.IGNORECASE | re.DOTALL)
+_TAG_RE = re.compile(r"<[^>]+>")
+_WS_RE = re.compile(r"\s+")
+
+
+def cap_text(value: str | None, *, max_chars: int = EXCERPT_MAX_CHARS) -> str | None:
+    if value is None:
+        return None
+    cleaned = _WS_RE.sub(" ", value).strip()
+    if not cleaned:
+        return None
+    if len(cleaned) <= max_chars:
+        return cleaned
+    return cleaned[:max_chars].rstrip()
+
+
+def _strip_tags(html_fragment: str) -> str:
+    return unescape(_TAG_RE.sub(" ", html_fragment))
+
+
+def _parse_published_at(raw: str | None) -> datetime | None:
+    if not raw:
+        return None
+    text = raw.strip()
+    try:
+        if text.endswith("Z"):
+            return datetime.fromisoformat(text.replace("Z", "+00:00"))
+        return datetime.fromisoformat(text)
+    except ValueError:
+        pass
+    try:
+        return parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
+def extract_html_article(
+    html: bytes | str,
+    *,
+    outbound_url: str,
+) -> dict[str, Any]:
+    """Deterministic title/lede/date extract — never invents missing fields."""
+    text = html.decode("utf-8", errors="replace") if isinstance(html, bytes) else html
+
+    title: str | None = None
+    og = _OG_TITLE_RE.search(text)
+    if og:
+        title = unescape(og.group(1)).strip()
+    if not title:
+        match = _TITLE_RE.search(text)
+        if match:
+            title = _strip_tags(match.group(1)).strip()
+
+    lede: str | None = None
+    for pattern in (_META_DESC_RE, _OG_DESC_RE):
+        found = pattern.search(text)
+        if found:
+            lede = unescape(found.group(1)).strip()
+            break
+    if not lede:
+        paragraph = _P_RE.search(text)
+        if paragraph:
+            lede = _strip_tags(paragraph.group(1)).strip()
+
+    published_at: datetime | None = None
+    time_match = _TIME_RE.search(text)
+    if time_match:
+        published_at = _parse_published_at(time_match.group(1))
+
+    return {
+        "outbound_url": outbound_url,
+        "title": title or "",
+        "lede": cap_text(lede),
+        "published_at": published_at,
+        "authors": None,
+    }

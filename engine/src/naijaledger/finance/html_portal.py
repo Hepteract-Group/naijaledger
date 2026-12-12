@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
 from datetime import UTC, datetime
+from html import unescape
 from html.parser import HTMLParser
 from typing import Any
 
@@ -81,6 +84,95 @@ _OSUN_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
     "employee_count": ("no of employee", "no of employees", "employees", "employee"),
 }
 
+# Kogi award_contract_.php (probed 2026-12-11). Header lists Status; live body
+# rows are mixed: most include Status (10 cells), some omit it (9 cells).
+_KOGI_METHOD_VERSION = "kogi-html-awarded-contracts-2"
+_KOGI_STATE_CODE = "KO"
+_KOGI_HEADER_MARKERS = ("ocid id", "procuring entity", "contract amount")
+# Shared leading columns (Status presence only shifts the tail).
+_KOGI_BODY_SHARED: dict[str, int] = {
+    "ocid": 1,
+    "entity": 2,
+    "title": 3,
+    "amount": 4,
+    "publication_date": 5,
+}
+# Status absent (9 cells): contractor/year/award start at 6.
+_KOGI_BODY_NO_STATUS: dict[str, int] = {
+    **_KOGI_BODY_SHARED,
+    "contractor": 6,
+    "year": 7,
+    "award_date": 8,
+}
+# Status present (10 cells): Status at 6; contractor/year/award shift by one.
+_KOGI_BODY_WITH_STATUS: dict[str, int] = {
+    **_KOGI_BODY_SHARED,
+    "status": 6,
+    "contractor": 7,
+    "year": 8,
+    "award_date": 9,
+}
+
+# Sokoto eprocure homepage contract-award publications (probed 2026-12-11).
+# No publisher OCID — synthetic ocds-nl-so-* (same honesty as Lagos). Homepage
+# table only; archive/pagination pages not verified this pass.
+_SOKOTO_METHOD_VERSION = "sokoto-html-award-publications-1"
+_SOKOTO_STATE_CODE = "SO"
+_SOKOTO_OCID_PREFIX = "ocds-nl-so-"
+_SOKOTO_HEADER_ALIASES: dict[str, tuple[str, ...]] = {
+    "title": ("project name",),
+    "entity": ("procuring entity",),
+    "contractor": ("contractor’s name", "contractor's name", "contractor"),
+    "amount": ("project price", "contract amount", "amount"),
+    "award_date": ("date of award", "award date"),
+    "duration": ("contract duration", "duration"),
+}
+_SOKOTO_REQUIRED = ("title", "entity", "contractor", "amount")
+
+# Benue all-awards Inertia page (probed 2026-12-11). Awards live in
+# data-page-data JSON (amounts present — Oct bake-off HTML table note is stale).
+_BENUE_METHOD_VERSION = "benue-data-page-awards-1"
+_BENUE_STATE_CODE = "BE"
+_BENUE_OCID_PREFIX = "ocds-nl-be-"
+
+# Adamawa projects list cards (probed 2026-12-11). Full OCID in href; display badge truncated.
+# List has no contractor — tender+amount only; ₦0 stored as 0 (publisher-recorded).
+_ADAMAWA_METHOD_VERSION = "adamawa-html-projects-1"
+_ADAMAWA_STATE_CODE = "AD"
+_ADAMAWA_CARD = re.compile(
+    r'<div class="card card-hover h-100 border-0">(.*?)</div>\s*</div>\s*</div>\s*</div>',
+    re.IGNORECASE | re.DOTALL,
+)
+_ADAMAWA_HREF = re.compile(
+    r'href=["\'][^"\']*/projects/(ocds-adamawa-[^"\'/]+)["\']',
+    re.IGNORECASE,
+)
+_ADAMAWA_TITLE = re.compile(
+    r"card-title[^>]*>\s*<a[^>]*>(.*?)</a>",
+    re.IGNORECASE | re.DOTALL,
+)
+_ADAMAWA_ENTITY = re.compile(
+    r"ti-building[\s\S]*?<small[^>]*>(.*?)</small>",
+    re.IGNORECASE | re.DOTALL,
+)
+_ADAMAWA_AMOUNT = re.compile(
+    r"fw-bold text-primary[^>]*>(.*?)</span>",
+    re.IGNORECASE | re.DOTALL,
+)
+_ADAMAWA_DATE = re.compile(
+    r"ti-calendar[^>]*>\s*</i>\s*([^<]+)",
+    re.IGNORECASE,
+)
+_ADAMAWA_STATUS = re.compile(
+    r"badge bg-soft-[^>]+>\s*([^<]*?)\s*</span>",
+    re.IGNORECASE | re.DOTALL,
+)
+
+_DATA_PAGE_ATTR = re.compile(
+    r"""data-page-data\s*=\s*["'](.*?)["']""",
+    re.IGNORECASE | re.DOTALL,
+)
+
 
 class _TableExtractor(HTMLParser):
     def __init__(self) -> None:
@@ -131,9 +223,13 @@ def parse_portal_date(raw: str) -> str | None:
     if re.match(r"^\d{1,2}-\d{1,2}-\d{4}\s+\d", text):
         text = text.split(None, 1)[0]
     # Drop fractional seconds / timezone suffixes for strptime variants below.
+    text = text.replace("\xa0", " ")
     for fmt in (
         "%A, %B %d, %Y",
         "%B %d, %Y",
+        "%b %d, %Y",  # Adamawa list cards: "Jul 14, 2020"
+        "%d %b %Y",  # Sokoto award pubs: "11 Dec 2024"
+        "%d %B %Y",
         "%Y-%m-%d %H:%M:%S",
         "%Y-%m-%dT%H:%M:%S",
         "%Y-%m-%dT%H:%M",
@@ -638,5 +734,498 @@ def anambra_html_to_ocds_package(
         "meta": {
             "converter": "anambra_html_to_ocds_package",
             "release_count": len(releases),
+        },
+    }
+
+
+def _looks_like_kogi_header(row: list[str]) -> bool:
+    joined = " ".join(_normalize_header(cell) for cell in row)
+    return all(marker in joined for marker in _KOGI_HEADER_MARKERS)
+
+
+def _kogi_body_columns(row: list[str]) -> dict[str, int]:
+    """Pick Status-present vs Status-absent index map from live row width."""
+    # Header is 10 cells. Body with Status has 10; body omitting Status has 9.
+    if len(row) >= 10:
+        return _KOGI_BODY_WITH_STATUS
+    return _KOGI_BODY_NO_STATUS
+
+
+def kogi_row_to_ocds_release(row: list[str]) -> dict[str, Any] | None:
+    """Map one Kogi award_contract_.php body row (9- or 10-cell Status variants)."""
+    columns = _kogi_body_columns(row)
+    ocid = _cell(row, columns["ocid"])
+    if not _OCID.match(ocid):
+        return None
+    title = _cell(row, columns["title"])
+    entity = _cell(row, columns["entity"])
+    contractor = _cell(row, columns["contractor"])
+    cost_raw = _cell(row, columns["amount"])
+    award_raw = _cell(row, columns["award_date"])
+    year_raw = _cell(row, columns["year"])
+    publication_raw = _cell(row, columns["publication_date"])
+    status_raw = _cell(row, columns.get("status"))
+    amount = parse_naira_amount(cost_raw)
+    award_date = parse_portal_date(award_raw)
+    fiscal_year = parse_fiscal_year(year_raw) or _year_from_text(year_raw)
+
+    buyer_id = _party_id("buyer", entity or "unknown-agency")
+    supplier_id = _party_id("supplier", contractor or "unknown-supplier")
+    parties: list[dict[str, Any]] = []
+    if entity:
+        parties.append({"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]})
+    if contractor:
+        parties.append({"id": supplier_id, "name": contractor, "roles": ["supplier"]})
+
+    tender: dict[str, Any] = {
+        "id": ocid,
+        "title": title or ocid,
+        "procuringEntity": {"id": buyer_id, "name": entity} if entity else None,
+        "nlStateCode": _KOGI_STATE_CODE,
+        "nlFiscalYear": fiscal_year,
+    }
+    _apply_portal_listing_fields(
+        tender,
+        status_raw=status_raw,  # blank only when Status cell is absent — never invent.
+        publication_raw=publication_raw,
+    )
+    if amount is not None:
+        tender["value"] = {"amount": amount, "currency": "NGN"}
+
+    awards: list[dict[str, Any]] = []
+    if contractor:
+        award: dict[str, Any] = {
+            "id": f"{ocid}:award:0",
+            "suppliers": [{"id": supplier_id, "name": contractor}],
+        }
+        if amount is not None:
+            award["value"] = {"amount": amount, "currency": "NGN"}
+        if award_date is not None:
+            award["date"] = f"{award_date}T00:00:00Z"
+        awards.append(award)
+
+    release: dict[str, Any] = {
+        "ocid": ocid,
+        "parties": parties,
+        "tender": {k: v for k, v in tender.items() if v is not None},
+        "awards": awards,
+        "meta": {
+            "portal": "kogi-html-awarded-contracts",
+            "method_version": _KOGI_METHOD_VERSION,
+            "source_columns": len(row),
+            "status_column_absent": "status" not in columns,
+        },
+    }
+    if entity:
+        release["buyer"] = {"id": buyer_id, "name": entity}
+    return release
+
+
+def kogi_html_to_ocds_package(
+    html: bytes,
+    *,
+    max_rows: int | None = None,
+) -> dict[str, Any]:
+    """Convert Kogi award_contract_.php HTML into an OCDS release package."""
+    releases: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    saw_header = False
+    for row in extract_table_rows(html):
+        if not saw_header:
+            if _looks_like_kogi_header(row):
+                saw_header = True
+            continue
+        if _looks_like_header_row(row) or _looks_like_kogi_header(row):
+            continue
+        release = kogi_row_to_ocds_release(row)
+        if release is None:
+            continue
+        ocid = str(release["ocid"])
+        if ocid in seen:
+            continue
+        seen.add(ocid)
+        releases.append(release)
+        if max_rows is not None and len(releases) >= max_rows:
+            break
+    return {
+        "uri": "naijaledger:kogi-html-awarded-contracts",
+        "version": "1.1",
+        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": releases,
+        "meta": {
+            "converter": "kogi_html_to_ocds_package",
+            "method_version": _KOGI_METHOD_VERSION,
+            "release_count": len(releases),
+        },
+    }
+
+
+def _stable_synthetic_ocid(prefix: str, *parts: str) -> str:
+    material = "|".join(part.strip() for part in parts)
+    digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:16]
+    return f"{prefix}{digest}"
+
+
+def resolve_sokoto_column_map(header_row: list[str]) -> dict[str, int] | None:
+    return _header_column_map(
+        header_row,
+        _SOKOTO_HEADER_ALIASES,
+        required=_SOKOTO_REQUIRED,
+    )
+
+
+def sokoto_row_to_ocds_release(
+    row: list[str],
+    columns: dict[str, int],
+) -> dict[str, Any] | None:
+    """Map one Sokoto contract-award publications row. Synthetic OCID; no invention."""
+    title = _cell(row, columns.get("title"))
+    entity = _cell(row, columns.get("entity"))
+    contractor = _cell(row, columns.get("contractor"))
+    cost_raw = _cell(row, columns.get("amount"))
+    if not title or not entity or not contractor:
+        return None
+    amount = parse_naira_amount(cost_raw)
+    award_raw = _cell(row, columns.get("award_date"))
+    duration_raw = _cell(row, columns.get("duration"))
+    award_date = parse_portal_date(award_raw)
+    fiscal_year = _year_from_text(award_raw) if award_raw else None
+    ocid = _stable_synthetic_ocid(
+        _SOKOTO_OCID_PREFIX,
+        entity,
+        title,
+        cost_raw,
+        award_raw,
+    )
+
+    buyer_id = _party_id("buyer", entity)
+    supplier_id = _party_id("supplier", contractor)
+    parties: list[dict[str, Any]] = [
+        {"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]},
+        {"id": supplier_id, "name": contractor, "roles": ["supplier"]},
+    ]
+
+    tender: dict[str, Any] = {
+        "id": ocid,
+        "title": title,
+        "procuringEntity": {"id": buyer_id, "name": entity},
+        "nlStateCode": _SOKOTO_STATE_CODE,
+        "nlFiscalYear": fiscal_year,
+    }
+    if amount is not None:
+        tender["value"] = {"amount": amount, "currency": "NGN"}
+
+    award: dict[str, Any] = {
+        "id": f"{ocid}:award:0",
+        "suppliers": [{"id": supplier_id, "name": contractor}],
+    }
+    if amount is not None:
+        award["value"] = {"amount": amount, "currency": "NGN"}
+    if award_date is not None:
+        award["date"] = f"{award_date}T00:00:00Z"
+
+    meta: dict[str, Any] = {
+        "portal": "sokoto-html-award-publications",
+        "method_version": _SOKOTO_METHOD_VERSION,
+        "source_columns": len(row),
+        "ocid_synthetic": True,
+        "coverage": "homepage-award-table-only",
+    }
+    # Persist real durations via the normalizer allowlist (same path as Lagos).
+    if duration_raw and duration_raw not in {"—", "-", "~", "n/a", "N/A"}:
+        meta["contract_duration"] = duration_raw
+
+    return {
+        "ocid": ocid,
+        "parties": parties,
+        "buyer": {"id": buyer_id, "name": entity},
+        "tender": {k: v for k, v in tender.items() if v is not None},
+        "awards": [award],
+        "meta": meta,
+    }
+
+
+def _looks_like_sokoto_notice_header(row: list[str]) -> bool:
+    joined = " ".join(_normalize_header(cell) for cell in row)
+    return "project name" in joined and "opening date" in joined
+
+
+def sokoto_html_to_ocds_package(
+    html: bytes,
+    *,
+    max_rows: int | None = None,
+) -> dict[str, Any]:
+    """Convert Sokoto homepage contract-award publications HTML → OCDS package.
+
+    Only rows under the award-publications header are parsed. A later non-award
+    header (e.g. tender notices) clears the column map so notice body rows never
+    become awards.
+    """
+    releases: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    columns: dict[str, int] | None = None
+    for row in extract_table_rows(html):
+        maybe = resolve_sokoto_column_map(row)
+        if maybe is not None:
+            columns = maybe
+            continue
+        # Leave the award section when another table header appears.
+        if _looks_like_sokoto_notice_header(row) or _looks_like_header_row(row):
+            columns = None
+            continue
+        if columns is None:
+            continue
+        release = sokoto_row_to_ocds_release(row, columns)
+        if release is None:
+            continue
+        ocid = str(release["ocid"])
+        if ocid in seen:
+            continue
+        seen.add(ocid)
+        releases.append(release)
+        if max_rows is not None and len(releases) >= max_rows:
+            break
+    return {
+        "uri": "naijaledger:sokoto-html-award-publications",
+        "version": "1.1",
+        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": releases,
+        "meta": {
+            "converter": "sokoto_html_to_ocds_package",
+            "method_version": _SOKOTO_METHOD_VERSION,
+            "release_count": len(releases),
+            "coverage": "homepage-award-table-only",
+        },
+    }
+
+
+def extract_benue_awards(html: bytes) -> list[dict[str, Any]]:
+    """Parse ``data-page-data`` awards array from Benue all-awards HTML."""
+    text = html.decode("utf-8", errors="replace")
+    match = _DATA_PAGE_ATTR.search(text)
+    if match is None:
+        return []
+    raw = unescape(match.group(1))
+    try:
+        payload: Any = json.loads(raw)
+    except json.JSONDecodeError:
+        return []
+
+    def _find(node: Any) -> list[dict[str, Any]] | None:
+        if isinstance(node, dict):
+            awards = node.get("awards")
+            if isinstance(awards, list):
+                return [row for row in awards if isinstance(row, dict)]
+            for value in node.values():
+                found = _find(value)
+                if found is not None:
+                    return found
+        elif isinstance(node, list):
+            for item in node:
+                found = _find(item)
+                if found is not None:
+                    return found
+        return None
+
+    found = _find(payload)
+    return found or []
+
+
+def benue_award_to_ocds_release(row: dict[str, Any]) -> dict[str, Any] | None:
+    """Map one Benue data-page-data award. Publisher id → synthetic OCID."""
+    raw_id = row.get("id")
+    title = str(row.get("title") or "").strip()
+    entity = str(row.get("ministry") or "").strip()
+    contractor = str(row.get("contractor") or "").strip()
+    # Ministry may be null on live rows that still have id/title/contractor/amount.
+    if raw_id is None or not title or not contractor:
+        return None
+    ocid = f"{_BENUE_OCID_PREFIX}{raw_id}"
+    amount = parse_naira_amount(str(row.get("amount") or ""))
+    year_raw = str(row.get("year") or "").strip()
+    fiscal_year = parse_fiscal_year(year_raw) or _year_from_text(year_raw)
+    award_status = str(row.get("award_status") or "").strip()
+    project_status = str(row.get("project_status") or "").strip()
+    status_raw = award_status or project_status
+    location_raw = str(row.get("project_location") or "").strip()
+    lga = normalize_lga(location_raw) if location_raw else None
+
+    # Live rows can omit ministry; keep the award with an explicit unknown buyer.
+    buyer_name = entity or "Unknown agency"
+    buyer_id = _party_id("buyer", buyer_name)
+    supplier_id = _party_id("supplier", contractor)
+    parties: list[dict[str, Any]] = [
+        {"id": buyer_id, "name": buyer_name, "roles": ["buyer", "procuringEntity"]},
+        {"id": supplier_id, "name": contractor, "roles": ["supplier"]},
+    ]
+
+    tender: dict[str, Any] = {
+        "id": ocid,
+        "title": title,
+        "procuringEntity": {"id": buyer_id, "name": buyer_name},
+        "nlStateCode": _BENUE_STATE_CODE,
+        "nlFiscalYear": fiscal_year,
+        "nlLga": lga,
+    }
+    _apply_portal_listing_fields(tender, status_raw=status_raw, publication_raw="")
+    if amount is not None:
+        tender["value"] = {"amount": amount, "currency": "NGN"}
+
+    award: dict[str, Any] = {
+        "id": f"{ocid}:award:0",
+        "suppliers": [{"id": supplier_id, "name": contractor}],
+    }
+    if amount is not None:
+        award["value"] = {"amount": amount, "currency": "NGN"}
+
+    meta: dict[str, Any] = {
+        "portal": "benue-data-page-awards",
+        "method_version": _BENUE_METHOD_VERSION,
+        "publisher_award_id": raw_id,
+        "ocid_synthetic": True,
+    }
+    if award_status:
+        meta["award_status"] = award_status
+    if project_status:
+        meta["project_status"] = project_status
+
+    return {
+        "ocid": ocid,
+        "parties": parties,
+        "buyer": {"id": buyer_id, "name": buyer_name},
+        "tender": {k: v for k, v in tender.items() if v is not None},
+        "awards": [award],
+        "meta": meta,
+    }
+
+
+def benue_html_to_ocds_package(
+    html: bytes,
+    *,
+    max_rows: int | None = None,
+) -> dict[str, Any]:
+    """Convert Benue all-awards ``data-page-data`` HTML into an OCDS package."""
+    releases: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for row in extract_benue_awards(html):
+        release = benue_award_to_ocds_release(row)
+        if release is None:
+            continue
+        ocid = str(release["ocid"])
+        if ocid in seen:
+            continue
+        seen.add(ocid)
+        releases.append(release)
+        if max_rows is not None and len(releases) >= max_rows:
+            break
+    return {
+        "uri": "naijaledger:benue-data-page-awards",
+        "version": "1.1",
+        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": releases,
+        "meta": {
+            "converter": "benue_html_to_ocds_package",
+            "method_version": _BENUE_METHOD_VERSION,
+            "release_count": len(releases),
+        },
+    }
+
+
+_HTML_TAG = re.compile(r"<[^>]+>")
+
+
+def _strip_tags(raw: str) -> str:
+    return re.sub(r"\s+", " ", _HTML_TAG.sub(" ", raw)).strip()
+
+
+def adamawa_card_to_ocds_release(card_html: str) -> dict[str, Any] | None:
+    """Map one Adamawa list card. ₦0 is stored as 0; contractor absent on list."""
+    href = _ADAMAWA_HREF.search(card_html)
+    if href is None:
+        return None
+    ocid = href.group(1).strip()
+    if not _OCID.match(ocid):
+        return None
+    title_m = _ADAMAWA_TITLE.search(card_html)
+    entity_m = _ADAMAWA_ENTITY.search(card_html)
+    amount_m = _ADAMAWA_AMOUNT.search(card_html)
+    date_m = _ADAMAWA_DATE.search(card_html)
+    status_m = _ADAMAWA_STATUS.search(card_html)
+    title = unescape(_strip_tags(title_m.group(1))) if title_m else ""
+    entity = unescape(_strip_tags(entity_m.group(1))) if entity_m else ""
+    cost_raw = _strip_tags(amount_m.group(1)) if amount_m else ""
+    amount = parse_naira_amount(cost_raw) if cost_raw else None
+    list_date = parse_portal_date(date_m.group(1).strip()) if date_m else None
+    status_raw = _strip_tags(status_m.group(1)) if status_m else ""
+    fiscal_year = _year_from_text(list_date or "") if list_date else None
+
+    buyer_id = _party_id("buyer", entity or "unknown-agency")
+    parties: list[dict[str, Any]] = []
+    if entity:
+        parties.append({"id": buyer_id, "name": entity, "roles": ["buyer", "procuringEntity"]})
+
+    tender: dict[str, Any] = {
+        "id": ocid,
+        "title": title or ocid,
+        "procuringEntity": {"id": buyer_id, "name": entity} if entity else None,
+        "nlStateCode": _ADAMAWA_STATE_CODE,
+        "nlFiscalYear": fiscal_year,
+    }
+    # Card calendar is a list date, not publication_date (Explore labels that field).
+    _apply_portal_listing_fields(tender, status_raw=status_raw, publication_raw="")
+    if list_date is not None:
+        tender["nlListDate"] = list_date
+    # Recorded zeros stay 0 — do not treat as missing (spec 0050 / #190).
+    if amount is not None:
+        tender["value"] = {"amount": amount, "currency": "NGN"}
+
+    release: dict[str, Any] = {
+        "ocid": ocid,
+        "parties": parties,
+        "tender": {k: v for k, v in tender.items() if v is not None},
+        # List page has no contractor — no invented award/supplier.
+        "awards": [],
+        "meta": {
+            "portal": "adamawa-html-projects",
+            "method_version": _ADAMAWA_METHOD_VERSION,
+            "list_page": True,
+            "contractor_absent_on_list": True,
+        },
+    }
+    if entity:
+        release["buyer"] = {"id": buyer_id, "name": entity}
+    return release
+
+
+def adamawa_html_to_ocds_package(
+    html: bytes,
+    *,
+    max_rows: int | None = None,
+) -> dict[str, Any]:
+    """Convert Adamawa projects list HTML (one or many pages concatenated) → OCDS."""
+    text = html.decode("utf-8", errors="replace")
+    releases: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for match in _ADAMAWA_CARD.finditer(text):
+        release = adamawa_card_to_ocds_release(match.group(0))
+        if release is None:
+            continue
+        ocid = str(release["ocid"])
+        if ocid in seen:
+            continue
+        seen.add(ocid)
+        releases.append(release)
+        if max_rows is not None and len(releases) >= max_rows:
+            break
+    return {
+        "uri": "naijaledger:adamawa-html-projects",
+        "version": "1.1",
+        "publishedDate": datetime.now(tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "releases": releases,
+        "meta": {
+            "converter": "adamawa_html_to_ocds_package",
+            "method_version": _ADAMAWA_METHOD_VERSION,
+            "release_count": len(releases),
+            "coverage": "projects-list-cards",
         },
     }
