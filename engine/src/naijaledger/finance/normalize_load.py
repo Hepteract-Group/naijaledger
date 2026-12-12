@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+from tempfile import NamedTemporaryFile
 from typing import Any
 from uuid import UUID
 
+from docling.document_converter import DocumentConverter
 from minio import Minio
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -151,6 +153,14 @@ def load_ocds_package(
     }
 
 
+def convert_budget_pdf(data: bytes) -> dict[str, Any]:
+    with NamedTemporaryFile(suffix=".pdf") as tmp:
+        tmp.write(data)
+        tmp.flush()
+        converted = DocumentConverter().convert(tmp.name)
+        return converted.document.export_to_dict()
+
+
 def load_budget_pdf(
     connection: Connection,
     data: bytes,
@@ -164,15 +174,7 @@ def load_budget_pdf(
     if docling_override is not None:
         docling_dict = docling_override
     else:
-        from tempfile import NamedTemporaryFile
-
-        from docling.document_converter import DocumentConverter
-
-        with NamedTemporaryFile(suffix=".pdf") as tmp:
-            tmp.write(data)
-            tmp.flush()
-            converted = DocumentConverter().convert(tmp.name)
-            docling_dict = converted.document.export_to_dict()
+        docling_dict = convert_budget_pdf(data)
 
     mapped = map_docling_dict_to_budget_result(
         docling_dict,
@@ -255,15 +257,6 @@ def run_normalize_load_for_document(
     )
 
     if adapter.load_kind == "budget":
-        if len(data) > config.budget_pdf_max_bytes:
-            return {
-                "skipped": True,
-                "reason": "pdf_too_large",
-                "document_id": str(document_id),
-                "source_id": str(source.id),
-                "byte_length": len(data),
-                "max_bytes": config.budget_pdf_max_bytes,
-            }
         year = fiscal_year_override or infer_fiscal_year(
             *_fiscal_year_candidates(connection, document, source)
         )
@@ -274,6 +267,24 @@ def run_normalize_load_for_document(
                 "document_id": str(document_id),
                 "source_id": str(source.id),
             }
+        converted = docling_override
+        if converted is None:
+            try:
+                converted = convert_budget_pdf(data)
+            except Exception as exc:
+                logger.warning(
+                    "budget pdf conversion failed document_id=%s error=%s",
+                    document_id,
+                    exc,
+                )
+                return {
+                    "skipped": True,
+                    "reason": "pdf_processing_failed",
+                    "document_id": str(document_id),
+                    "source_id": str(source.id),
+                    "byte_length": len(data),
+                    "error": str(exc),
+                }
         loaded = load_budget_pdf(
             connection,
             data,
@@ -281,7 +292,7 @@ def run_normalize_load_for_document(
             method_version=adapter.method_version,
             fiscal_year=year,
             max_rows=row_cap,
-            docling_override=docling_override,
+            docling_override=converted,
         )
         return {
             "skipped": False,

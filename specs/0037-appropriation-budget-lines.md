@@ -21,7 +21,9 @@ and federal budget transparency stay empty.
   - Adapter on Budget Office catalog source URL for `format=pdf`.
   - Field map: `fiscal_year`, agency (party upsert), `code`, `description`,
     `allocated_amount` (kobo), `jurisdiction=federal`.
-  - Size gate: skip PDFs above `budget_pdf_max_bytes` (default 25 MiB).
+  - Byte length alone does not skip a budget PDF. A file that fails during
+    conversion is skipped with reason `pdf_processing_failed` and the error
+    text, and later documents still load.
   - Amount cells: whitespace-separated tokens are separate figures. Identical
     tokens are one figure and are stored once, in kobo. Different tokens are
     not a single figure: skip that row with reason `amount_unreadable` and
@@ -45,8 +47,8 @@ and federal budget transparency stay empty.
 ```text
 Budget Office PDF document (archived)
   → adapter budget-office-appropriation (load_kind=budget)
-  → size gate
-  → Docling tables (or frozen table grids in tests)
+  → Docling tables (or frozen table grids in tests). Conversion failure skips
+    that file with `pdf_processing_failed`.
   → map rows → NormalizedBudgetLine
   → upsert_budget_line + provenance_edges (subject_type=budget_line)
 ```
@@ -72,14 +74,17 @@ NormalizedBudgetLine(
 AdapterSpec(..., load_kind: "ocds" | "budget" = "ocds")
 ```
 
-Settings: `budget_pdf_max_bytes: int = 25_000_000`.
+No `budget_pdf_max_bytes` skip. The earlier 25 MiB default came from issue
+#146, which asked for size or page gating because some Acts are about 300 MB.
+It was not a measured processing failure.
 
 ## 5. Acceptance criteria
 
 - [x] Table-grid mapper produces budget lines from a fixture grid.
 - [x] Upsert is idempotent on the natural key.
 - [x] Provenance edge written for `subject_type=budget_line`.
-- [x] Oversize PDF skips with a clear reason (not a hard crash).
+- [x] A PDF larger than 25,000,000 bytes is not skipped only for byte length.
+- [x] A PDF that fails conversion skips with `pdf_processing_failed` and the error text.
 - [x] A repeated identical amount token is stored as that one figure.
 - [x] A cell with different amount figures is skipped with a recorded reason, and later rows still load.
 - [x] An amount outside `bigint` is skipped. The load does not raise `bigint out of range`.
@@ -91,7 +96,8 @@ Settings: `budget_pdf_max_bytes: int = 25_000_000`.
 - Docling table quality varies by Act layout — v1 heuristics, bump
   `method_version` when mapping improves.
 - Amounts published as naira → always convert with `amount_to_kobo`.
-- Huge Acts — hard size skip until chunked/page-gated extract exists.
+- Huge or scanned Acts can take a long Docling run or fail conversion. Record
+  that failure and continue. Do not skip the file only because it is large.
 
 ## 7. Open questions
 

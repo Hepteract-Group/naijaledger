@@ -387,8 +387,11 @@ def run(argv: list[str] | None = None) -> None:
                 f"page={row.get('page')}"
             )
     for item in summary.get("normalize_skipped") or []:
+        error = item.get("error")
+        suffix = f"\terror={error}" if error else ""
         print(
-            f"  skip={item['document_id']}\treason={item.get('reason')}\ttitle={item.get('title')}"
+            f"  skip={item['document_id']}\treason={item.get('reason')}\t"
+            f"title={item.get('title')}{suffix}"
         )
 
 
