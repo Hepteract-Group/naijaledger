@@ -25,8 +25,9 @@ from naijaledger.enhancers.nass import (
 from naijaledger.enhancers.service import get_enhancer_document
 from naijaledger.enhancers.url_guard import assert_enhancer_url_allowed
 from naijaledger.seeds.catalog import NASS_SEED_ADDED_BY, SEED_CATALOG, seed_entry_stays_proposed
+from naijaledger.seeds.run import apply_seed_catalog
 from naijaledger.sources.models import SourceCreate
-from naijaledger.sources.service import approve_source, create_source
+from naijaledger.sources.service import approve_source, create_source, get_source_by_url_and_format
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SENATE_VOTES = FIXTURES / "nass_senate_votes_11040.pdf"
@@ -90,7 +91,21 @@ def test_seed_nass_sources_are_other_not_budget() -> None:
         assert entry.category == "other"
         assert entry.url.startswith("https://nass.gov.ng/")
         assert "budgetoffice" not in entry.url
-        assert seed_entry_stays_proposed(entry)
+        assert entry.approved_by == "human:founder-2026-12-12"
+        assert not seed_entry_stays_proposed(entry)
+
+
+def test_seed_apply_approves_nass_enhancer_sources(db_connection: Connection) -> None:
+    apply_seed_catalog(db_connection)
+    for url in (
+        "https://nass.gov.ng/documents/download/11040",
+        "https://nass.gov.ng/documents/download/11165",
+    ):
+        source = get_source_by_url_and_format(db_connection, url, "pdf")
+        assert source is not None
+        assert source.status == "approved"
+        assert source.approved_by == "human:founder-2026-12-12"
+        assert source.category == "other"
 
 
 def test_news_extract_uses_heading_and_byline() -> None:

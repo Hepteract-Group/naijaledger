@@ -33,11 +33,11 @@ Fetched 2026-12-12 from the public URLs above. No login.
 | `engine/tests/fixtures/nass_news_1594.html` | https://nass.gov.ng/news/item/1594 | Public news HTML. The live heading bytes are mojibake (`Buhariâ€™s`); extract repairs that to the curly apostrophe. |
 | `engine/tests/fixtures/nass_votes_missing_amount.pdf` | synthetic test PDF | Built for the missing-amount assertion. Not downloaded. |
 
-On 2026-12-12 the homepage footer read `© 2026 National Assembly of Nigeria`. The Privacy Policy and Terms links were `href="#"`. `https://nass.gov.ng/terms` and `https://nass.gov.ng/privacy` returned the portal shell, not a licence phrase. No signed `docs/licences/` record exists yet. CONTRIBUTING requires a maintainer signature before these sources are approved for ingest.
+On 2026-12-12 the homepage footer read `© 2026 National Assembly of Nigeria`. The Privacy Policy and Terms links were `href="#"`. `https://nass.gov.ng/terms` and `https://nass.gov.ng/privacy` returned the portal shell, not a licence phrase. The signed note is `docs/licences/nass-loan-budget.md`. It records those observations only. Wale decided on 2026-12-12 to approve these NASS records for Stories enhancer ingest. The note does not invent a reuse licence.
 
 ## What we did not do
 
 - No member login, email scrape, or paywalled hansard dump.
 - No Budget Office PDF treated as a NASS chamber source.
 - No public story published from these leaves. Narrative drafts still need `review_decisions`.
-- No auto-approve of the NASS seeds. Seed apply leaves them `proposed` until a maintainer signs the licence decision.
+- Seed apply approves the two NASS enhancer sources after the 2026-12-12 founder decision. Due-fetch still enqueues human review before any public story.

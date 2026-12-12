@@ -20,7 +20,8 @@ SEED_AUTO_APPROVE_ROLES: frozenset[IngestRole] = frozenset({"leaf", "catalog"})
 
 
 def seed_entry_stays_proposed(entry: SourceCreate) -> bool:
-    """OCP and Stories enhancer seeds wait for a maintainer approval."""
+    """OCP seeds without a signed approval stay proposed. NASS seeds stay
+    proposed until the founder approval recorded on the catalog entry."""
     if entry.approved_by is not None:
         return False
     if entry.name.startswith("OCP Data Registry"):
@@ -395,6 +396,7 @@ _OCP_STATE_BULK_SOURCES: list[SourceCreate] = [
 
 # Stories enhancer seeds (spec 0053). sources.category stays "other".
 # These URLs are cited public leaves, not Budget Office finance sources.
+# Founder approval 2026-12-12: docs/licences/nass-loan-budget.md
 _NASS_ENHANCER_SOURCES: list[SourceCreate] = [
     SourceCreate(
         name="NASS Senate (Stories enhancer — loans/budgets)",
@@ -406,6 +408,7 @@ _NASS_ENHANCER_SOURCES: list[SourceCreate] = [
         expected_cadence=timedelta(days=7),
         added_by=NASS_SEED_ADDED_BY,
         ingest_role="leaf",
+        approved_by="human:founder-2026-12-12",
     ),
     SourceCreate(
         name="NASS House (Stories enhancer — loans/budgets)",
@@ -417,6 +420,7 @@ _NASS_ENHANCER_SOURCES: list[SourceCreate] = [
         expected_cadence=timedelta(days=7),
         added_by=NASS_SEED_ADDED_BY,
         ingest_role="leaf",
+        approved_by="human:founder-2026-12-12",
     ),
 ]
 

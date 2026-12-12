@@ -128,10 +128,13 @@ SourceSeed(name="NASS House (Stories enhancer — loans/budgets)",
 
 Allowlist: `nass.gov.ng` and `www.nass.gov.ng` if redirects require it.
 
-Live fetch uses the 0051 per-hop redirect guard. Seed apply leaves these two
-rows `proposed` until a maintainer signs a licence record. Generic
-`static_fetch_source` is not the NASS path. When a NASS seed is approved, the
-fetch job calls the NASS enhancer ingest and enqueues review.
+Live fetch uses the 0051 per-hop redirect guard. The 2026-12-12 founder
+decision is recorded in `docs/licences/nass-loan-budget.md`. That note
+records the observed copyright line and that no reuse-licence phrase was
+found. Seed apply approves these two rows for Stories enhancer ingest.
+Generic `static_fetch_source` is not the NASS path. The fetch job calls
+the NASS enhancer ingest and enqueues review. Public stories still need a
+human `review_decisions` approval. Reported amounts stay citations.
 
 ```python
 def extract_nass_news_html(html: bytes, *, outbound_url: str) -> NassNewsExtract: ...
