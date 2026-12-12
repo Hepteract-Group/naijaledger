@@ -30,6 +30,7 @@ from naijaledger.enhancers.service import (
     _follow_redirects_safely,
     _require_approved_source,
     _resolve_text_fields,
+    find_latest_enhancer_for_source_url,
     insert_enhancer_document,
 )
 from naijaledger.enhancers.url_guard import (
@@ -390,6 +391,25 @@ def ingest_nass_enhancer_captured(
             fetch_record_id=capture["fetch_record_id"],
             document_id=capture["document_id"],
         )
+
+    # Weekly due-fetch archives a new fetch_record, but the same bytes at the
+    # same public URL must not open another pending story.
+    existing = find_latest_enhancer_for_source_url(
+        connection,
+        source_id=source.id,
+        outbound_url=url,
+    )
+    if existing is not None:
+        archived = get_document(connection, capture["document_id"])
+        previous = get_document(connection, existing.document_id)
+        if previous.sha256 == archived.sha256:
+            return EnhancerIngestResult(
+                enhancer_id=existing.id,
+                fetch_record_id=capture["fetch_record_id"],
+                document_id=capture["document_id"],
+                ok=True,
+                error=None,
+            )
 
     excerpt = extracted["excerpt"] if text_policy == "excerpt" else None
     try:

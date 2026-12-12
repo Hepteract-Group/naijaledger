@@ -76,6 +76,8 @@ seed source (nass-senate | nass-house) approved
   → if PDF: Pass-1 extract (0009) with page/region provenance_edges on documents
      if HTML news: title/date/lede extract (same shape as 0052 news extract)
   → enhancer_documents (0051) document_id NOT NULL + chamber + story category + outbound_url
+     a later fetch of the same source URL with the same archived bytes reuses that
+     enhancer row and its pending review
   → text_policy:
         official public record → prefer excerpt of non-copyright-risk headings
           / resolution lines when short (≤ EXCERPT_MAX_CHARS); else paraphrase|metadata_only + link

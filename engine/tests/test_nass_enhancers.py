@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import MagicMock
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import httpx
@@ -24,6 +25,8 @@ from naijaledger.enhancers.nass import (
 )
 from naijaledger.enhancers.service import get_enhancer_document
 from naijaledger.enhancers.url_guard import assert_enhancer_url_allowed
+from naijaledger.jobs.models import Job
+from naijaledger.jobs.worker import run_fetch_source_job
 from naijaledger.seeds.catalog import NASS_SEED_ADDED_BY, SEED_CATALOG, seed_entry_stays_proposed
 from naijaledger.seeds.run import apply_seed_catalog
 from naijaledger.sources.models import SourceCreate
@@ -410,3 +413,128 @@ def test_nass_due_fetch_enqueues_review(
     assert pending
     after_awards = db_connection.execute(text("SELECT count(*) FROM awards")).scalar_one()
     assert after_awards == before_awards
+
+
+def test_nass_refetch_same_bytes_keeps_one_pending_story(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved(
+        db_connection,
+        name="NASS Senate (Stories enhancer — loans/budgets)",
+        url="https://nass.gov.ng/documents/download/11040",
+    )
+    source = source.model_copy(update={"added_by": NASS_SEED_ADDED_BY})
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+
+    def _get(url: str, *, follow_redirects: bool = False) -> httpx.Response:
+        assert follow_redirects is False
+        return httpx.Response(
+            200,
+            content=SENATE_VOTES.read_bytes(),
+            headers={"content-type": "application/pdf"},
+            request=httpx.Request("GET", url),
+        )
+
+    http_client = MagicMock()
+    http_client.get.side_effect = _get
+    first = fetch_nass_enhancer_source(
+        db_connection,
+        source,
+        http_client=http_client,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    second = fetch_nass_enhancer_source(
+        db_connection,
+        source,
+        http_client=http_client,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert first["ok"] is True
+    assert second["ok"] is True
+    assert first["fetch_record_id"] != second["fetch_record_id"]
+    enhancers = db_connection.execute(
+        text("SELECT count(*) FROM enhancer_documents WHERE source_id = :source_id"),
+        {"source_id": source.id},
+    ).scalar_one()
+    pending = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM review_decisions
+            WHERE subject_type = 'story' AND decision = 'pending'
+            """
+        )
+    ).scalar_one()
+    assert enhancers == 1
+    assert pending == 1
+
+
+def test_nass_worker_fetch_enqueues_review_without_normalize(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved(
+        db_connection,
+        name="NASS Senate (Stories enhancer — loans/budgets)",
+        url="https://nass.gov.ng/documents/download/11040",
+    )
+    source = source.model_copy(update={"added_by": NASS_SEED_ADDED_BY})
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    before_awards = db_connection.execute(text("SELECT count(*) FROM awards")).scalar_one()
+    before_budget = db_connection.execute(text("SELECT count(*) FROM budget_lines")).scalar_one()
+
+    def _get(url: str, *, follow_redirects: bool = False) -> httpx.Response:
+        assert follow_redirects is False
+        return httpx.Response(
+            200,
+            content=SENATE_VOTES.read_bytes(),
+            headers={"content-type": "application/pdf"},
+            request=httpx.Request("GET", url),
+        )
+
+    http_client = MagicMock()
+    http_client.get.side_effect = _get
+    http_client.__enter__.return_value = http_client
+    http_client.__exit__.return_value = False
+    monkeypatch.setattr("naijaledger.jobs.worker.create_http_client", lambda: http_client)
+
+    now = datetime.now(UTC)
+    job = Job(
+        id=uuid4(),
+        kind="fetch_source",
+        subject_id=source.id,
+        status="running",
+        idempotency_key=f"fetch_source:{source.id}:test",
+        run_after=now,
+        attempts=1,
+        max_attempts=3,
+        locked_at=now,
+        locked_by="test",
+        last_error=None,
+        result=None,
+        created_at=now,
+        updated_at=now,
+    )
+    summary = run_fetch_source_job(
+        db_connection,
+        job,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert summary["ok"] is True
+    assert summary["normalize_load_job_id"] is None
+    pending = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM review_decisions
+            WHERE subject_type = 'story' AND decision = 'pending'
+            """
+        )
+    ).scalar_one()
+    assert pending == 1
+    after_awards = db_connection.execute(text("SELECT count(*) FROM awards")).scalar_one()
+    after_budget = db_connection.execute(text("SELECT count(*) FROM budget_lines")).scalar_one()
+    assert after_awards == before_awards
+    assert after_budget == before_budget

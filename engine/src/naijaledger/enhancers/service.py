@@ -181,6 +181,30 @@ def get_enhancer_document(connection: Connection, enhancer_id: UUID) -> Enhancer
     return _row_to_document(row)
 
 
+def find_latest_enhancer_for_source_url(
+    connection: Connection,
+    *,
+    source_id: UUID,
+    outbound_url: str,
+) -> EnhancerDocument | None:
+    """Return the newest enhancer for this source and public URL, if any."""
+    row = connection.execute(
+        text(
+            f"""
+            SELECT {_COLUMNS}
+            FROM enhancer_documents
+            WHERE source_id = :source_id AND outbound_url = :outbound_url
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """
+        ),
+        {"source_id": source_id, "outbound_url": outbound_url},
+    ).first()
+    if row is None:
+        return None
+    return _row_to_document(row)
+
+
 def _resolve_text_fields(
     *,
     text_policy: EnhancerTextPolicy,
