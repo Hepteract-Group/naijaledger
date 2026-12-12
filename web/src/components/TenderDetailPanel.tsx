@@ -8,6 +8,7 @@ import {
   resolveTenderDrilldown,
   type TenderDrilldownView,
 } from "../explore/tenderDrilldown";
+import { CommunitySightingsStrip } from "./CommunitySightingsStrip";
 import { PartyRoleChips } from "./PartyRoleChips";
 import { ProvenanceStrip } from "./ProvenanceStrip";
 
@@ -140,6 +141,11 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
                   {award.valueLabel ? (
                     <span className="detail-panel__award-value">{award.valueLabel}</span>
                   ) : null}
+                  <CommunitySightingsStrip
+                    label={award.communitySightingsLabel}
+                    placeAddress={award.placeAddress}
+                    corroborated={award.corroboratedSightings}
+                  />
                 </li>
               ))}
             </ul>
