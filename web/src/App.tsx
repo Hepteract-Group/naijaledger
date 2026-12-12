@@ -6,6 +6,7 @@ import { HomePage } from "./pages/HomePage";
 import { MapPage } from "./pages/MapPage";
 import { MethodologyPage } from "./pages/MethodologyPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { PaymentsPage } from "./pages/PaymentsPage";
 import { SourceDetailPage } from "./pages/SourceDetailPage";
 import { SourcesIndexPage } from "./pages/SourcesIndexPage";
 import { StatusPage } from "./pages/StatusPage";
@@ -23,6 +24,8 @@ export function App() {
           <Route path="map" element={<MapPage />} />
           <Route path="stories" element={<StoriesIndexPage />} />
           <Route path="stories/:slug" element={<StoryPage />} />
+          <Route path="payments" element={<PaymentsPage />} />
+          <Route path="payments/:id" element={<PaymentsPage />} />
           <Route path="sources" element={<SourcesIndexPage />} />
           <Route path="sources/:id" element={<SourceDetailPage />} />
           <Route path="methodology" element={<MethodologyPage />} />

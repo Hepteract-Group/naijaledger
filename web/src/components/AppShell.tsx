@@ -7,6 +7,7 @@ const links = [
   { to: "/graph", label: "Graph" },
   { to: "/map", label: "Map" },
   { to: "/stories", label: "Stories" },
+  { to: "/payments", label: "Payments" },
   { to: "/sources", label: "Sources" },
 ] as const;
 
@@ -83,6 +84,7 @@ export function AppShell() {
               <NavLink to="/map">Map</NavLink>
               <NavLink to="/graph">Graph</NavLink>
               <NavLink to="/stories">Stories</NavLink>
+              <NavLink to="/payments">Payments</NavLink>
             </div>
           </div>
           <div>
