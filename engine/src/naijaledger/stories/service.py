@@ -86,6 +86,14 @@ def publish_story_from_review(
         if not isinstance(document_ids, list) or not document_ids:
             msg = "enhancer publish requires meta.enhancer.document_ids"
             raise ValueError(msg)
+        try:
+            for item in document_ids:
+                if not isinstance(item, str) or not item.strip():
+                    raise ValueError
+                UUID(item)
+        except ValueError as exc:
+            msg = "enhancer publish requires UUID document_ids"
+            raise ValueError(msg) from exc
         category = enhancer_meta.get("category")
     steps_json = json.dumps([step.model_dump(mode="json") for step in document.steps])
     row = connection.execute(

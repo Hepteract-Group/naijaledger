@@ -7,9 +7,16 @@ import socket
 from urllib.parse import urlparse
 
 _BLOCKED_HOSTS = frozenset({"localhost", "127.0.0.1", "0.0.0.0", "::1"})
+# RFC 6598 shared address space. Python 3.14 does not mark this as is_private.
+_CGNAT_V4 = ipaddress.ip_network("100.64.0.0/10")
 
 
 def _address_blocked(addr: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    mapped = addr.ipv4_mapped if isinstance(addr, ipaddress.IPv6Address) else None
+    if mapped is not None:
+        return _address_blocked(mapped)
+    if isinstance(addr, ipaddress.IPv4Address) and addr in _CGNAT_V4:
+        return True
     return bool(
         addr.is_private
         or addr.is_loopback

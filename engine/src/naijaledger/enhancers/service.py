@@ -348,7 +348,11 @@ def ingest_enhancer_leaf(
     excerpt: str | None = None,
     now: datetime | None = None,
 ) -> EnhancerIngestResult:
-    """Fetch allowlisted URL with per-hop SSRF checks, then archive + insert."""
+    """Fetch allowlisted URL with per-hop SSRF checks, then archive + insert.
+
+    Callers must pass registry hosts from spec 0051 §4.2. Do not derive
+    `allowed_hosts` from the leaf URL host.
+    """
     hosts = normalize_allowed_hosts(allowed_hosts)
     source = get_source(connection, source_id)
     try:

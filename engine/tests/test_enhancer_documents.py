@@ -46,9 +46,11 @@ def _public_dns(monkeypatch: pytest.MonkeyPatch) -> None:
     """Hostname allowlist checks resolve DNS; keep unit tests offline-safe."""
 
     def _fake_resolve(hostname: str) -> list[str]:
-        blocked = {"evil.internal", "ssrf.local"}
-        if hostname.lower().rstrip(".") in blocked:
+        host = hostname.lower().rstrip(".")
+        if host in {"evil.internal", "ssrf.local"}:
             return ["127.0.0.1"]
+        if host == "cgnat.example":
+            return ["100.100.100.200"]
         return ["93.184.216.34"]
 
     monkeypatch.setattr(
@@ -129,6 +131,25 @@ def test_url_guard_rejects_dns_to_private() -> None:
     hosts = frozenset({"evil.internal"})
     with pytest.raises(ValueError, match="resolves to blocked"):
         assert_enhancer_url_allowed("https://evil.internal/x", allowed_hosts=hosts)
+
+
+def test_url_guard_rejects_cgnat_literal_and_dns() -> None:
+    cgnat_hosts = frozenset({"100.100.100.200", "cgnat.example"})
+    with pytest.raises(ValueError, match="blocked"):
+        assert_enhancer_url_allowed(
+            "http://100.100.100.200/x",
+            allowed_hosts=cgnat_hosts,
+        )
+    with pytest.raises(ValueError, match="blocked"):
+        assert_enhancer_url_allowed(
+            "http://[::ffff:100.100.100.200]/x",
+            allowed_hosts=frozenset({"::ffff:100.100.100.200"}),
+        )
+    with pytest.raises(ValueError, match="resolves to blocked"):
+        assert_enhancer_url_allowed(
+            "https://cgnat.example/x",
+            allowed_hosts=cgnat_hosts,
+        )
 
 
 def test_cap_text_truncates() -> None:
