@@ -315,7 +315,7 @@ class PublicJourneyProvenance(BaseModel):
 
 
 class PublicSubjectProvenance(PublicJourneyProvenance):
-    """Subject-scoped provenance (tender / award / party). Never invents edges."""
+    """Subject-scoped provenance (tender / award / party / payment). Never invents edges."""
 
     subject_type: str
     subject_id: UUID

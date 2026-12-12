@@ -68,6 +68,9 @@ No SSRF / user-supplied URL fetch
 | GET | `/v1/awards` | `tender_id?`, `supplier_id?`, pagination (#227) |
 | GET | `/v1/awards/{id}` | |
 | GET | `/v1/contracts/{id}` | |
+| GET | `/v1/payments` | `agency_id?`, `beneficiary_id?`, `q?` (purpose ILIKE), `source_ref_prefix?`, pagination — federal GovSpend rows often have null `contract_id` |
+| GET | `/v1/payments/{id}` | |
+| GET | `/v1/payments/{id}/provenance` | payment subject edges; `status=missing` when none (never invent) |
 | GET | `/v1/flags` | open only; `limit` |
 | GET | `/v1/flags/{id}` | **open only** (404 if missing or not open) |
 
@@ -100,7 +103,7 @@ Explicit public response models. **Do not** `model_dump` domain objects wholesal
 | Tender | `id`, `ocid`, `agency_id`, `title`, `method`, `value_amount`, `currency`, `bidding_opens_at`, `bidding_closes_at`, `created_at`, `updated_at` |
 | Award | `id`, `tender_id`, `supplier_id`, `value_amount`, `currency`, `awarded_at`, `created_at`, `updated_at` |
 | Contract | `id`, `award_id`, `supplier_id`, `agency_id`, `value_amount`, `currency`, `signed_at`, `status`, `created_at`, `updated_at` |
-| Payment (journey only) | `id`, `contract_id`, `agency_id`, `beneficiary_id`, `amount`, `currency`, `paid_at`, `purpose`, `created_at`, `updated_at` (no `meta` / `source_ref`) |
+| Payment | `id`, `contract_id`, `agency_id`, `beneficiary_id`, `amount`, `currency`, `paid_at`, `purpose`, `source_ref`, `created_at`, `updated_at` (no `meta`). List/detail return `source_ref` when stored (e.g. `govspend:{payment_no}`). Journey embeds omit selecting `source_ref` → JSON `null` (never leak an upsert key that was not selected). |
 | Party summary (journey) | `id`, `canonical_name`, `party_type`, `roles` (no identifiers/address) |
 | Journey award | `id`, `awarded_at`, `value_amount`, `currency`, `supplier` (party summary) |
 | Journey provenance | `edge_count`, `documents[]` with `id`, `sha256`, `format`, `source_id`, `source_name`, `title`, `archive_available`, `source_url`, `fetched_at` (no archive bytes / no `archive_key`). `source_url` is fetch_records.url or sources.url when known; `fetched_at` is fetch_records.requested_at. Counts edges for subject types `tender` / `award` / `contract` / `payment` belonging to that tender's trail. |
@@ -111,8 +114,8 @@ Explicit public response models. **Do not** `model_dump` domain objects wholesal
 ```text
 api/app.py → include_router(v1_router, prefix="/v1")
 api/deps.py → get_connection()
-api/v1/sources.py, parties.py, tenders.py, awards.py, contracts.py, flags.py
-api/queries.py → list/get SQL for tenders/awards/contracts if absent from finance.service
+api/v1/sources.py, parties.py, tenders.py, awards.py, contracts.py, payments.py, flags.py
+api/queries.py → list/get SQL for tenders/awards/contracts/payments if absent from finance.service
 ```
 
 Functional handlers; no class-based views.

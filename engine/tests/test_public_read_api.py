@@ -1347,12 +1347,93 @@ def test_payments_list_detail_and_provenance(
     assert "meta" not in detail.json()
 
     assert api_client.get(f"/v1/payments/{uuid4()}").status_code == 404
+    unknown = uuid4()
+    assert api_client.get(f"/v1/payments/{unknown}/provenance").status_code == 404
 
-    prov = api_client.get(f"/v1/payments/{payment_id}/provenance")
-    assert prov.status_code == 200
-    assert prov.json()["subject_type"] == "payment"
-    assert prov.json()["status"] == "missing"
-    assert prov.json()["edge_count"] == 0
+    missing_prov = api_client.get(f"/v1/payments/{payment_id}/provenance")
+    assert missing_prov.status_code == 200
+    assert missing_prov.json()["subject_type"] == "payment"
+    assert missing_prov.json()["status"] == "missing"
+    assert missing_prov.json()["edge_count"] == 0
+
+    source = create_source(
+        db_connection,
+        SourceCreate(
+            name="GovSpend Fixture Source",
+            jurisdiction="federal",
+            category="payments",
+            url=f"https://example.test/govspend/{uuid4().hex}",
+            fetch_method="api",
+            format="json",
+            added_by="test",
+        ),
+    )
+    fetch_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO fetch_records (
+                source_id, url, requested_at, status_code, ok, sha256, archive_key
+            ) VALUES (
+                :source_id, :url, now(), 200, true,
+                'govspend-pay-sha', 'sha256/govspend-pay-sha'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "url": source.url},
+    ).scalar_one()
+    document_id = db_connection.execute(
+        text(
+            """
+            INSERT INTO documents (
+                source_id, first_fetch_id, sha256, format, archive_key
+            ) VALUES (
+                :source_id, :fetch_id, 'govspend-pay-sha', 'json',
+                'sha256/govspend-pay-sha'
+            )
+            RETURNING id
+            """
+        ),
+        {"source_id": source.id, "fetch_id": fetch_id},
+    ).scalar_one()
+    extraction = create_extraction(
+        db_connection,
+        ExtractionCreate(
+            document_id=document_id,
+            method="json",
+            method_version="test-1",
+            derivation="extracted",
+            confidence=1.0,
+            ok=True,
+            payload={"page": 1},
+            status="parsed",
+        ),
+    )
+    create_provenance_edge(
+        db_connection,
+        ProvenanceEdgeCreate(
+            subject_type="payment",
+            subject_id=payment_id,
+            document_id=document_id,
+            extraction_id=extraction.id,
+            method="json",
+            derivation="extracted",
+            confidence=1.0,
+        ),
+    )
+    present = api_client.get(f"/v1/payments/{payment_id}/provenance")
+    assert present.status_code == 200
+    present_body = present.json()
+    assert present_body["status"] == "present"
+    assert present_body["edge_count"] == 1
+    assert present_body["edges"][0]["extraction_id"] == str(extraction.id)
+    assert "region" not in present_body["edges"][0]
+    assert "page" not in present_body["edges"][0]
+    assert "archive_key" not in present_body["documents"][0]
+
+    by_agency = api_client.get("/v1/payments", params={"agency_id": str(agency.id)})
+    assert by_agency.status_code == 200
+    assert by_agency.json()["count"] == 1
 
     openapi = api_client.get("/openapi.json")
     assert openapi.status_code == 200
