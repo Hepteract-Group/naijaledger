@@ -29,8 +29,10 @@ from naijaledger.enhancers.news import (
     parse_rss_items,
     pick_rss_item,
 )
+from naijaledger.enhancers.news_cli import enqueue_news_ingest_for_review
 from naijaledger.enhancers.service import get_enhancer_document
 from naijaledger.jobs.service import enqueue_due_fetch_jobs
+from naijaledger.review.service import decide_review
 from naijaledger.seeds.catalog import SEED_ADDED_BY, SEED_CATALOG
 from naijaledger.seeds.run import apply_seed_catalog
 from naijaledger.sources.models import SourceCreate
@@ -437,3 +439,119 @@ def test_live_ingest_blocks_redirect_off_allowlist(
     assert result["enhancer_id"] is None
     assert "evil.example" not in requested
     assert result["error"]
+
+
+def _ingest_punch_fixture(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> EnhancerIngestResult:
+    source = _approved_news_source(db_connection, outlet="punch")
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    return ingest_news_from_rss_captured(
+        db_connection,
+        source,
+        rss_url=PUNCH_SEED_URL,
+        rss_body=PUNCH_RSS.read_bytes(),
+        article_url="https://punchng.com/senate-budget/",
+        article_body=PUNCH_ARTICLE.read_bytes(),
+        allowed_hosts=PUNCH_HOSTS,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+
+
+def test_successful_news_ingest_enqueues_review_without_publishing(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _ingest_punch_fixture(db_connection, monkeypatch)
+    assert result["ok"] is True
+    enqueue_news_ingest_for_review(db_connection, result)
+    pending = db_connection.execute(
+        text(
+            """
+            SELECT COUNT(*) FROM review_decisions
+            WHERE subject_type = 'story' AND subject_id = :id AND decision = 'pending'
+            """
+        ),
+        {"id": result["enhancer_id"]},
+    ).scalar_one()
+    assert pending == 1
+    assert db_connection.execute(text("SELECT COUNT(*) FROM stories")).scalar_one() == 0
+    enqueue_news_ingest_for_review(db_connection, result)
+    pending_again = db_connection.execute(
+        text("SELECT COUNT(*) FROM review_decisions WHERE decision = 'pending'"),
+    ).scalar_one()
+    assert pending_again == 1
+
+
+def test_same_bytes_reuse_existing_news_enhancer(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = _ingest_punch_fixture(db_connection, monkeypatch)
+    source = get_source_by_url_and_format(db_connection, PUNCH_SEED_URL, "html")
+    assert source is not None
+    second = ingest_news_from_rss_captured(
+        db_connection,
+        source,
+        rss_url=PUNCH_SEED_URL,
+        rss_body=PUNCH_RSS.read_bytes(),
+        article_url="https://punchng.com/senate-budget/",
+        article_body=PUNCH_ARTICLE.read_bytes(),
+        allowed_hosts=PUNCH_HOSTS,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert first["ok"] is True
+    assert second["ok"] is True
+    assert second["enhancer_id"] == first["enhancer_id"]
+    assert db_connection.execute(text("SELECT COUNT(*) FROM enhancer_documents")).scalar_one() == 1
+
+
+def test_article_403_leaves_enhancers_and_reviews_empty(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved_news_source(db_connection, outlet="vanguard")
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    result = ingest_news_article_captured(
+        db_connection,
+        source,
+        url="https://www.vanguardngr.com/2026/12/nelfund-denies-political-influence-in-student-loan-approvals/",
+        body=b"cloudflare challenge",
+        headers={"content-type": "text/html"},
+        status_code=403,
+        allowed_hosts=VANGUARD_HOSTS,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    enqueue_news_ingest_for_review(db_connection, result)
+    assert result["ok"] is False
+    assert result["enhancer_id"] is None
+    assert db_connection.execute(text("SELECT COUNT(*) FROM enhancer_documents")).scalar_one() == 0
+    assert db_connection.execute(text("SELECT COUNT(*) FROM review_decisions")).scalar_one() == 0
+    assert db_connection.execute(text("SELECT COUNT(*) FROM stories")).scalar_one() == 0
+
+
+def test_decided_news_review_is_not_reopened(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    result = _ingest_punch_fixture(db_connection, monkeypatch)
+    enqueue_news_ingest_for_review(db_connection, result)
+    pending_id = db_connection.execute(
+        text("SELECT id FROM review_decisions WHERE decision = 'pending'"),
+    ).scalar_one()
+    decide_review(
+        db_connection,
+        pending_id,
+        decision="approve_publish",
+        reviewer="human:alice",
+    )
+    enqueue_news_ingest_for_review(db_connection, result)
+    pending = db_connection.execute(
+        text("SELECT COUNT(*) FROM review_decisions WHERE decision = 'pending'"),
+    ).scalar_one()
+    assert pending == 0
+    assert db_connection.execute(text("SELECT COUNT(*) FROM stories")).scalar_one() == 1

@@ -714,7 +714,7 @@ describe("App routes", () => {
         "NELFUND dismisses political influence claims in student loan approvals",
       ),
     ).toBeTruthy();
-    expect(screen.getByText("loan")).toBeTruthy();
+    expect(screen.getByText("Loan")).toBeTruthy();
     expect(screen.queryByText(/demo narrative/i)).toBeNull();
     expect(screen.queryByText("Follow the ledger")).toBeNull();
 
@@ -769,6 +769,18 @@ describe("App routes", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Story not found" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Back to stories" })).toBeTruthy();
+  });
+
+  it("shows a load error when a story request fails for a reason other than 404", async () => {
+    stubMatchMedia(false);
+    stubObservers();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+    window.history.pushState({}, "", "/stories/nelfund-student-loan");
+
+    render(<App />);
+    expect(await screen.findByRole("heading", { name: "Story unavailable" })).toBeTruthy();
+    expect(screen.getByText(/server error/i)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Story not found" })).toBeNull();
   });
 
   it("opens the demo graph page from nav", async () => {

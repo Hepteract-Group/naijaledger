@@ -5,6 +5,23 @@ import { fetchStories } from "../api/stories";
 import { DataModeBanner } from "../components/DataModeBanner";
 import type { NarrativeStory } from "../stories/types";
 
+function categoryLabel(category: NonNullable<NarrativeStory["category"]>): string {
+  switch (category) {
+    case "budget":
+      return "Budget";
+    case "loan":
+      return "Loan";
+    case "procurement":
+      return "Procurement";
+    case "oversight":
+      return "Oversight";
+    default: {
+      const exhaustive: never = category;
+      return exhaustive;
+    }
+  }
+}
+
 type LoadState =
   | { kind: "loading" }
   | { kind: "live"; stories: NarrativeStory[] }
@@ -65,6 +82,9 @@ export function StoriesIndexPage() {
       {load.kind === "empty" ? (
         <DataModeBanner
           mode="empty"
+          pill={
+            load.reason === "No published stories yet" ? "No published stories" : "Could not load"
+          }
           message={
             load.reason === "No published stories yet"
               ? "No published stories yet. Cleared stories appear here after human review."
@@ -81,7 +101,9 @@ export function StoriesIndexPage() {
           <li key={story.slug} className="story-index__item">
             <Link className="story-index__link" to={`/stories/${story.slug}`}>
               <span className="story-index__title">{story.title}</span>
-              {story.category ? <span className="story-index__badge">{story.category}</span> : null}
+              {story.category ? (
+                <span className="story-index__badge">{categoryLabel(story.category)}</span>
+              ) : null}
             </Link>
             <p className="story-index__lede">{story.lede}</p>
           </li>

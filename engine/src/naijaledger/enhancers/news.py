@@ -16,6 +16,7 @@ import httpx
 from minio import Minio
 from sqlalchemy.engine import Connection
 
+from naijaledger.documents.service import get_document
 from naijaledger.enhancers.extract import cap_text, extract_html_article
 from naijaledger.enhancers.models import (
     EnhancerCategory,
@@ -25,6 +26,7 @@ from naijaledger.enhancers.models import (
 from naijaledger.enhancers.service import (
     EnhancerValidationError,
     _follow_redirects_safely,
+    find_latest_enhancer_for_source_url,
     insert_enhancer_document,
 )
 from naijaledger.enhancers.url_guard import (
@@ -351,6 +353,22 @@ def ingest_news_article_captured(
             fetch_record_id=capture["fetch_record_id"],
             document_id=capture["document_id"],
         )
+    existing = find_latest_enhancer_for_source_url(
+        connection,
+        source_id=source.id,
+        outbound_url=canonical,
+    )
+    if existing is not None:
+        archived = get_document(connection, capture["document_id"])
+        previous = get_document(connection, existing.document_id)
+        if previous.sha256 == archived.sha256:
+            return {
+                "enhancer_id": existing.id,
+                "fetch_record_id": capture["fetch_record_id"],
+                "document_id": capture["document_id"],
+                "ok": True,
+                "error": None,
+            }
     try:
         created = insert_enhancer_document(
             connection,
