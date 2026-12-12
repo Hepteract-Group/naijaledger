@@ -130,3 +130,25 @@ def enqueue_enhancer_for_review(
         {"id": pending.id, "meta": json.dumps(meta)},
     )
     return get_review_decision(connection, pending.id)
+
+
+def enqueue_enhancer_review_if_needed(
+    connection: Connection,
+    enhancer_id: UUID,
+) -> None:
+    """Enqueue review unless the latest story decision is already closed."""
+    latest = connection.execute(
+        text(
+            """
+            SELECT decision
+            FROM review_decisions
+            WHERE subject_type = 'story' AND subject_id = :subject_id
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """
+        ),
+        {"subject_id": enhancer_id},
+    ).first()
+    if latest is not None and latest.decision != "pending":
+        return
+    enqueue_enhancer_for_review(connection, enhancer_id)

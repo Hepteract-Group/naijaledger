@@ -27,6 +27,7 @@ from naijaledger.enhancers.service import get_enhancer_document
 from naijaledger.enhancers.url_guard import assert_enhancer_url_allowed
 from naijaledger.jobs.models import Job
 from naijaledger.jobs.worker import run_fetch_source_job
+from naijaledger.review.service import decide_review
 from naijaledger.seeds.catalog import NASS_SEED_ADDED_BY, SEED_CATALOG, seed_entry_stays_proposed
 from naijaledger.seeds.run import apply_seed_catalog
 from naijaledger.sources.models import SourceCreate
@@ -469,6 +470,66 @@ def test_nass_refetch_same_bytes_keeps_one_pending_story(
     ).scalar_one()
     assert enhancers == 1
     assert pending == 1
+
+
+def test_nass_refetch_does_not_reopen_decided_review(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved(
+        db_connection,
+        name="NASS Senate (Stories enhancer — loans/budgets)",
+        url="https://nass.gov.ng/documents/download/11040",
+    )
+    source = source.model_copy(update={"added_by": NASS_SEED_ADDED_BY})
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+
+    def _get(url: str, *, follow_redirects: bool = False) -> httpx.Response:
+        assert follow_redirects is False
+        return httpx.Response(
+            200,
+            content=SENATE_VOTES.read_bytes(),
+            headers={"content-type": "application/pdf"},
+            request=httpx.Request("GET", url),
+        )
+
+    http_client = MagicMock()
+    http_client.get.side_effect = _get
+    first = fetch_nass_enhancer_source(
+        db_connection,
+        source,
+        http_client=http_client,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert first["ok"] is True
+    pending_id = db_connection.execute(
+        text("SELECT id FROM review_decisions WHERE decision = 'pending'"),
+    ).scalar_one()
+    decide_review(
+        db_connection,
+        pending_id,
+        decision="approve_publish",
+        reviewer="human:alice",
+    )
+    second = fetch_nass_enhancer_source(
+        db_connection,
+        source,
+        http_client=http_client,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert second["ok"] is True
+    pending = db_connection.execute(
+        text("SELECT COUNT(*) FROM review_decisions WHERE decision = 'pending'"),
+    ).scalar_one()
+    enhancers = db_connection.execute(
+        text("SELECT count(*) FROM enhancer_documents WHERE source_id = :source_id"),
+        {"source_id": source.id},
+    ).scalar_one()
+    assert pending == 0
+    assert enhancers == 1
+    assert db_connection.execute(text("SELECT COUNT(*) FROM stories")).scalar_one() == 1
 
 
 def test_nass_worker_fetch_enqueues_review_without_normalize(

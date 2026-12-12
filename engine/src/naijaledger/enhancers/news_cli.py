@@ -5,14 +5,13 @@ from __future__ import annotations
 import argparse
 import logging
 
-from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
 from naijaledger.archive.storage import create_minio_client, ensure_archive_bucket
 from naijaledger.config import load_settings
 from naijaledger.db.connection import create_db_engine
 from naijaledger.enhancers.models import EnhancerIngestResult
-from naijaledger.enhancers.narrative import enqueue_enhancer_for_review
+from naijaledger.enhancers.narrative import enqueue_enhancer_review_if_needed
 from naijaledger.enhancers.news import OUTLETS, NewsOutlet, ingest_punch_or_vanguard_article
 from naijaledger.http.client import create_http_client
 from naijaledger.seeds.run import apply_seed_catalog
@@ -29,21 +28,7 @@ def enqueue_news_ingest_for_review(
     enhancer_id = result["enhancer_id"]
     if not result["ok"] or enhancer_id is None:
         return
-    latest = connection.execute(
-        text(
-            """
-            SELECT decision
-            FROM review_decisions
-            WHERE subject_type = 'story' AND subject_id = :subject_id
-            ORDER BY created_at DESC, id DESC
-            LIMIT 1
-            """
-        ),
-        {"subject_id": enhancer_id},
-    ).first()
-    if latest is not None and latest.decision != "pending":
-        return
-    enqueue_enhancer_for_review(connection, enhancer_id)
+    enqueue_enhancer_review_if_needed(connection, enhancer_id)
 
 
 def main(argv: list[str] | None = None) -> int:
