@@ -1,4 +1,4 @@
-"""Persist and read published narrative stories (spec 0038)."""
+"""Persist and read published narrative stories (spec 0038 / 0051)."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ from naijaledger.stories.models import (
 
 _COLUMNS = """
     id, slug, title, lede, steps, next_label, next_to,
-    review_decision_id, published_at, created_at, updated_at
+    review_decision_id, published_at, category, created_at, updated_at
 """
 
 
@@ -45,6 +45,7 @@ def _row_to_story(row: Row[Any]) -> PublishedStory:
         next=StoryNext(label=mapping["next_label"], to=mapping["next_to"]),
         published_at=mapping["published_at"],
         review_decision_id=mapping["review_decision_id"],
+        category=mapping["category"],
     )
 
 
@@ -78,17 +79,33 @@ def publish_story_from_review(
     if raw is None:
         return None
     document = parse_narrative(raw)
+    enhancer_meta = (review.meta or {}).get("enhancer") or {}
+    category = None
+    if isinstance(enhancer_meta, dict) and enhancer_meta:
+        document_ids = enhancer_meta.get("document_ids")
+        if not isinstance(document_ids, list) or not document_ids:
+            msg = "enhancer publish requires meta.enhancer.document_ids"
+            raise ValueError(msg)
+        try:
+            for item in document_ids:
+                if not isinstance(item, str) or not item.strip():
+                    raise ValueError
+                UUID(item)
+        except ValueError as exc:
+            msg = "enhancer publish requires UUID document_ids"
+            raise ValueError(msg) from exc
+        category = enhancer_meta.get("category")
     steps_json = json.dumps([step.model_dump(mode="json") for step in document.steps])
     row = connection.execute(
         text(
             f"""
             INSERT INTO stories (
                 id, slug, title, lede, steps, next_label, next_to,
-                review_decision_id, published_at, created_at, updated_at
+                review_decision_id, published_at, category, created_at, updated_at
             ) VALUES (
                 :id, :slug, :title, :lede, CAST(:steps AS jsonb),
                 :next_label, :next_to, :review_decision_id,
-                now(), now(), now()
+                now(), :category, now(), now()
             )
             ON CONFLICT (id) DO UPDATE SET
                 slug = EXCLUDED.slug,
@@ -99,6 +116,7 @@ def publish_story_from_review(
                 next_to = EXCLUDED.next_to,
                 review_decision_id = EXCLUDED.review_decision_id,
                 published_at = now(),
+                category = EXCLUDED.category,
                 updated_at = now()
             RETURNING {_COLUMNS}
             """
@@ -112,6 +130,7 @@ def publish_story_from_review(
             "next_label": document.next.label,
             "next_to": document.next.to,
             "review_decision_id": review.id,
+            "category": category,
         },
     ).one()
     return _row_to_story(row)
