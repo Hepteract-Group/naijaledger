@@ -18,6 +18,7 @@ from naijaledger.enhancers.nass import (
     NASS_ALLOWED_HOSTS,
     extract_nass_news_html,
     extract_nass_votes_pdf,
+    fetch_nass_enhancer_source,
     ingest_nass_enhancer_captured,
     ingest_nass_enhancer_leaf,
 )
@@ -100,6 +101,9 @@ def test_news_extract_uses_heading_and_byline() -> None:
     assert extracted["title"] == (
         "Senate approves Buhari’s $5.8bn 2018-2020 external borrowing request"
     )
+    assert extracted["lede"] is not None
+    assert "â€™" not in extracted["lede"]
+    assert "Buhari’s" in extracted["lede"]
     assert extracted["published_at"] == datetime(2021, 12, 16, 12, 0, tzinfo=LAGOS)
     assert extracted["chamber_label"] == "senate"
     assert "amount" not in extracted
@@ -345,3 +349,49 @@ def test_nass_leaf_blocks_redirect_before_archive(
     assert requested == ["https://nass.gov.ng/documents/download/11040"]
     assert stored["called"] is False
     assert result["error"] and "blocked" in result["error"]
+
+
+def test_nass_due_fetch_enqueues_review(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved(
+        db_connection,
+        name="NASS Senate (Stories enhancer — loans/budgets)",
+        url="https://nass.gov.ng/documents/download/11040",
+    )
+    source = source.model_copy(update={"added_by": NASS_SEED_ADDED_BY})
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    before_awards = db_connection.execute(text("SELECT count(*) FROM awards")).scalar_one()
+
+    def _get(url: str, *, follow_redirects: bool = False) -> httpx.Response:
+        assert follow_redirects is False
+        return httpx.Response(
+            200,
+            content=SENATE_VOTES.read_bytes(),
+            headers={"content-type": "application/pdf"},
+            request=httpx.Request("GET", url),
+        )
+
+    http_client = MagicMock()
+    http_client.get.side_effect = _get
+    result = fetch_nass_enhancer_source(
+        db_connection,
+        source,
+        http_client=http_client,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert result["ok"] is True
+    assert result["document_id"] is not None
+    pending = db_connection.execute(
+        text(
+            """
+            SELECT decision FROM review_decisions
+            WHERE subject_type = 'story' AND decision = 'pending'
+            """
+        )
+    ).all()
+    assert pending
+    after_awards = db_connection.execute(text("SELECT count(*) FROM awards")).scalar_one()
+    assert after_awards == before_awards

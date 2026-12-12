@@ -97,11 +97,60 @@ def lagos_noon(year: int, month: int, day: int) -> datetime:
     return datetime(year, month, day, 12, 0, tzinfo=_LAGOS)
 
 
+# Windows-1252 bytes 0x80-0x9F, including the undefined slots the portal kept as C1 controls.
+_CP1252_FROM_UNICODE = {
+    "\u20ac": 0x80,
+    "\u201a": 0x82,
+    "\u0192": 0x83,
+    "\u201e": 0x84,
+    "\u2026": 0x85,
+    "\u2020": 0x86,
+    "\u2021": 0x87,
+    "\u02c6": 0x88,
+    "\u2030": 0x89,
+    "\u0160": 0x8A,
+    "\u2039": 0x8B,
+    "\u0152": 0x8C,
+    "\u017d": 0x8E,
+    "\u2018": 0x91,
+    "\u2019": 0x92,
+    "\u201c": 0x93,
+    "\u201d": 0x94,
+    "\u2022": 0x95,
+    "\u2013": 0x96,
+    "\u2014": 0x97,
+    "\u02dc": 0x98,
+    "\u2122": 0x99,
+    "\u0161": 0x9A,
+    "\u203a": 0x9B,
+    "\u0153": 0x9C,
+    "\u017e": 0x9E,
+    "\u0178": 0x9F,
+}
+
+
+def _mojibake_bytes(text: str) -> bytes | None:
+    raw = bytearray()
+    for char in text:
+        code = ord(char)
+        if code <= 0xFF:
+            raw.append(code)
+            continue
+        mapped = _CP1252_FROM_UNICODE.get(char)
+        if mapped is None:
+            return None
+        raw.append(mapped)
+    return bytes(raw)
+
+
 def repair_portal_mojibake(text: str) -> str:
     """Undo UTF-8 bytes that the portal stored as Windows-1252 text."""
+    raw = _mojibake_bytes(text)
+    if raw is None:
+        return text
     try:
-        return text.encode("cp1252").decode("utf-8")
-    except (UnicodeEncodeError, UnicodeDecodeError):
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
         return text
 
 
