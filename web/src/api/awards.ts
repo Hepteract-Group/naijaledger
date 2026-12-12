@@ -10,6 +10,13 @@ export type PublicAward = {
   currency: string;
   awarded_at: string | null;
   ocp_retrieved_on: string | null;
+  place_lat?: number | null;
+  place_lng?: number | null;
+  place_address?: string | null;
+  place_confidence?: string;
+  community_sightings_devices?: number;
+  corroborated_sightings?: boolean;
+  community_sightings_label?: string;
   created_at: string;
   updated_at: string;
 };

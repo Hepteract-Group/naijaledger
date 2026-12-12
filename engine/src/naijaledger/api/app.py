@@ -50,6 +50,13 @@ OPENAPI_TAGS = [
         "name": "export",
         "description": ("Partner bulk export (bearer token required). Flags remain hypotheses."),
     },
+    {
+        "name": "site-evidence",
+        "description": (
+            "Crowdsourced site photos (quarantine upload + soft community sightings). "
+            "Never auto-publishes; never claims 'verified complete'."
+        ),
+    },
 ]
 
 

@@ -104,6 +104,9 @@ describe("tender drill-down formatters", () => {
         supplierName: "Acme Builders",
         supplierRoles: ["supplier"],
         valueLabel: "50 NGN · as of 2024-05-01",
+        placeAddress: null,
+        communitySightingsLabel: "No community sightings yet",
+        corroboratedSightings: false,
       },
     ]);
     expect(formatAwardDateLabel(null)).toBe(EMPTY_ARCHIVE_LABEL);
@@ -431,6 +434,9 @@ describe("resolveTenderDrilldown", () => {
         supplierName: "Listed Supplier",
         supplierRoles: ["supplier"],
         valueLabel: "75 NGN · as of 2024-07-02",
+        placeAddress: null,
+        communitySightingsLabel: "No community sightings yet",
+        corroboratedSightings: false,
       },
     ]);
     expect(view.contractLabel).toBe(UNAVAILABLE_LABEL);

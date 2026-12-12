@@ -66,6 +66,10 @@ export type PublicJourneyAward = {
   /** Integer minor units (kobo for NGN). Format with money/format.ts — never label raw. */
   value_amount: number | null;
   currency: string;
+  place_lat?: number | null;
+  place_lng?: number | null;
+  place_address?: string | null;
+  place_confidence?: string;
   supplier: PublicPartySummary;
 };
 

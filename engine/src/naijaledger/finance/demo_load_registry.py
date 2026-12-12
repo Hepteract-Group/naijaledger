@@ -174,6 +174,8 @@ def _bulk_cli_sources() -> tuple[StartupSource, ...]:
             console_script="naijaledger-govspend-load",
             cli_args=_govspend_cli_args,
         ),
+        # site-evidence fixture is opt-in only: `make site-evidence-demo AWARD_ID=…`
+        # (never invent pins on a real award during startup demo-load).
     )
 
 
