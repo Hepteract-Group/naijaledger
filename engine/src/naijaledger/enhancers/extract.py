@@ -30,6 +30,22 @@ _TIME_RE = re.compile(
     r"<time[^>]+datetime=[\"']([^\"']+)[\"']",
     re.IGNORECASE,
 )
+_ARTICLE_PUBLISHED_RE = re.compile(
+    r'<meta[^>]+property=["\']article:published_time["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_AUTHOR_META_RE = re.compile(
+    r'<meta[^>]+name=["\']author["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_ARTICLE_AUTHOR_RE = re.compile(
+    r'<meta[^>]+property=["\']article:author["\'][^>]+content=["\']([^"\']+)["\']',
+    re.IGNORECASE,
+)
+_REL_AUTHOR_RE = re.compile(
+    r'<a[^>]+rel=["\']author["\'][^>]*>(.*?)</a>',
+    re.IGNORECASE | re.DOTALL,
+)
 _P_RE = re.compile(r"<p[^>]*>(.*?)</p>", re.IGNORECASE | re.DOTALL)
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
@@ -50,18 +66,24 @@ def _strip_tags(html_fragment: str) -> str:
     return unescape(_TAG_RE.sub(" ", html_fragment))
 
 
+def _aware_or_none(parsed: datetime | None) -> datetime | None:
+    if parsed is None or parsed.tzinfo is None:
+        return None
+    return parsed
+
+
 def _parse_published_at(raw: str | None) -> datetime | None:
     if not raw:
         return None
     text = raw.strip()
     try:
         if text.endswith("Z"):
-            return datetime.fromisoformat(text.replace("Z", "+00:00"))
-        return datetime.fromisoformat(text)
+            return _aware_or_none(datetime.fromisoformat(text.replace("Z", "+00:00")))
+        return _aware_or_none(datetime.fromisoformat(text))
     except ValueError:
         pass
     try:
-        return parsedate_to_datetime(text)
+        return _aware_or_none(parsedate_to_datetime(text))
     except (TypeError, ValueError, IndexError):
         return None
 
@@ -98,11 +120,30 @@ def extract_html_article(
     time_match = _TIME_RE.search(text)
     if time_match:
         published_at = _parse_published_at(time_match.group(1))
+    if published_at is None:
+        published_meta = _ARTICLE_PUBLISHED_RE.search(text)
+        if published_meta:
+            published_at = _parse_published_at(published_meta.group(1))
+
+    authors: list[str] | None = None
+    for pattern in (_AUTHOR_META_RE, _ARTICLE_AUTHOR_RE):
+        found = pattern.search(text)
+        if found:
+            name = unescape(found.group(1)).strip()
+            if name:
+                authors = [name]
+                break
+    if authors is None:
+        rel = _REL_AUTHOR_RE.search(text)
+        if rel:
+            name = _strip_tags(rel.group(1)).strip()
+            if name:
+                authors = [name]
 
     return {
         "outbound_url": outbound_url,
         "title": title or "",
         "lede": cap_text(lede),
         "published_at": published_at,
-        "authors": None,
+        "authors": authors,
     }
