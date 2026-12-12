@@ -23,7 +23,7 @@ from naijaledger.enhancers.models import (
     EnhancerIngestResult,
     EnhancerTextPolicy,
 )
-from naijaledger.enhancers.narrative import enqueue_enhancer_for_review
+from naijaledger.enhancers.narrative import enqueue_enhancer_review_if_needed
 from naijaledger.enhancers.service import (
     EnhancerValidationError,
     _failure_result,
@@ -528,7 +528,7 @@ def fetch_nass_enhancer_source(
         now=requested_at,
     )
     if result["ok"] and result["enhancer_id"] is not None:
-        enqueue_enhancer_for_review(connection, result["enhancer_id"])
+        enqueue_enhancer_review_if_needed(connection, result["enhancer_id"])
     if result["fetch_record_id"] is None:
         msg = result["error"] or "NASS enhancer fetch failed before archive"
         raise ValueError(msg)

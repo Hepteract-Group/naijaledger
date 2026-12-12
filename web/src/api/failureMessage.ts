@@ -40,7 +40,7 @@ export function describeApiLoadError(error: unknown): ApiLoadErrorCopy {
 }
 
 /**
- * Short plain-language reason for DEMO / data-mode banners.
+ * Short plain-language reason for data-mode banners.
  * Never embeds raw status codes like `HTTP 429`.
  */
 export function demoFallbackReason(error: unknown): string {

@@ -78,7 +78,7 @@ export function ScrollyStory({ story }: ScrollyStoryProps) {
     <article className="scrolly">
       <header className="scrolly__header">
         {story.demo ? (
-          <DataModeBanner mode="demo" message="Illustrative demo — not a published claim." />
+          <DataModeBanner mode="demo" message="Guided sample — not a published claim." />
         ) : null}
         <h1 className="scrolly__title">{story.title}</h1>
         <p className="scrolly__lede">{story.lede}</p>

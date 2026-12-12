@@ -21,6 +21,6 @@ describe("dossier builders", () => {
     const md = dossierToMarkdown(dossier);
     expect(md).toContain("# Demo pack");
     expect(md).toContain("Source A");
-    expect(md).toContain("illustrative demo");
+    expect(md).toContain("guided sample");
   });
 });

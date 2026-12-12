@@ -31,7 +31,7 @@ describe("selectActiveStep", () => {
 });
 
 describe("story fixtures", () => {
-  it("lists the demo story and resolves by slug", () => {
+  it("lists the fixture story and resolves by slug", () => {
     const stories = listStories();
     expect(stories.length).toBeGreaterThanOrEqual(1);
     expect(stories[0]?.demo).toBe(true);

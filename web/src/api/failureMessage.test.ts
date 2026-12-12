@@ -40,7 +40,7 @@ describe("demoFallbackReason", () => {
     expect(reason).not.toMatch(/429/);
   });
 
-  it("does not leak browser or parser Error.message into DEMO banners", () => {
+  it("does not leak browser or parser Error.message into data-mode banners", () => {
     expect(demoFallbackReason(new Error("HTTP 503"))).toBe("API unavailable");
     expect(demoFallbackReason(new Error("Failed to fetch"))).toBe("API unavailable");
     expect(

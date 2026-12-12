@@ -1,19 +1,34 @@
-"""Opt-in Punch/Vanguard news enhancer ingest (spec 0052). Not part of demo-load."""
+"""Opt-in Punch/Vanguard news enhancer ingest (spec 0052). Not part of startup load."""
 
 from __future__ import annotations
 
 import argparse
 import logging
 
+from sqlalchemy.engine import Connection
+
 from naijaledger.archive.storage import create_minio_client, ensure_archive_bucket
 from naijaledger.config import load_settings
 from naijaledger.db.connection import create_db_engine
+from naijaledger.enhancers.models import EnhancerIngestResult
+from naijaledger.enhancers.narrative import enqueue_enhancer_review_if_needed
 from naijaledger.enhancers.news import OUTLETS, NewsOutlet, ingest_punch_or_vanguard_article
 from naijaledger.http.client import create_http_client
 from naijaledger.seeds.run import apply_seed_catalog
 from naijaledger.sources.service import get_source_by_url_and_format
 
 logger = logging.getLogger(__name__)
+
+
+def enqueue_news_ingest_for_review(
+    connection: Connection,
+    result: EnhancerIngestResult,
+) -> None:
+    """Enqueue human review after a successful ingest. Does not publish."""
+    enhancer_id = result["enhancer_id"]
+    if not result["ok"] or enhancer_id is None:
+        return
+    enqueue_enhancer_review_if_needed(connection, enhancer_id)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -53,6 +68,7 @@ def main(argv: list[str] | None = None) -> int:
                 minio_client=minio_client,
                 bucket=settings.minio_bucket,
             )
+            enqueue_news_ingest_for_review(connection, result)
     if not result["ok"]:
         print(f"news enhancer failed: {result['error']}", flush=True)
         return 1
