@@ -415,7 +415,9 @@ def seed_fixture_sightings(
             text(
                 """
                 SELECT id FROM site_evidence
-                WHERE award_id = :award_id AND device_hash = :device_hash
+                WHERE award_id = :award_id
+                  AND device_hash = :device_hash
+                  AND status = 'published_sighting'
                 LIMIT 1
                 """
             ),
