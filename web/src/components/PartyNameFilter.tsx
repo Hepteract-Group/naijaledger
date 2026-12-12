@@ -75,8 +75,11 @@ export function PartyNameFilter({
 
   const selectOptions = (() => {
     const merged = [...options];
-    if (selectedId && selectedName && !merged.some((option) => option.id === selectedId)) {
-      merged.push({ id: selectedId, name: selectedName });
+    if (selectedId && !merged.some((option) => option.id === selectedId)) {
+      merged.push({
+        id: selectedId,
+        name: selectedName || "Selected organisation",
+      });
     }
     return sortByDisplayLabel(merged, (party) => party.name);
   })();

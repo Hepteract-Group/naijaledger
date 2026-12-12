@@ -25,7 +25,7 @@ export function parseOffset(value: string | null): number {
 
 export function parsePaymentsFilters(params: URLSearchParams): PaymentsListFilters {
   return {
-    q: params.get("q")?.trim() ?? "",
+    q: params.get("q") ?? "",
     agencyId: params.get("agency_id")?.trim() ?? "",
     beneficiaryId: params.get("beneficiary_id")?.trim() ?? "",
     sourceRefPrefix: params.get("source_ref_prefix")?.trim() ?? "",
@@ -34,7 +34,9 @@ export function parsePaymentsFilters(params: URLSearchParams): PaymentsListFilte
 }
 
 export function hasPaymentsFilters(filters: PaymentsListFilters): boolean {
-  return Boolean(filters.q || filters.agencyId || filters.beneficiaryId || filters.sourceRefPrefix);
+  return Boolean(
+    filters.q.trim() || filters.agencyId || filters.beneficiaryId || filters.sourceRefPrefix,
+  );
 }
 
 /** Day label in UTC so a midnight archive stamp does not shift the calendar day. */

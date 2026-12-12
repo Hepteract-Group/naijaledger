@@ -176,7 +176,7 @@ export function PaymentsPage() {
     void fetchPayments({
       limit: PAYMENTS_PAGE_SIZE,
       offset: filters.offset,
-      q: filters.q || undefined,
+      q: filters.q.trim() || undefined,
       agency_id: filters.agencyId || undefined,
       beneficiary_id: filters.beneficiaryId || undefined,
       source_ref_prefix: filters.sourceRefPrefix || undefined,
@@ -237,7 +237,7 @@ export function PaymentsPage() {
         if (cancelled) {
           return;
         }
-        if (isApiFailure(error) && error.status === 404) {
+        if (isApiFailure(error) && (error.status === 404 || error.status === 422)) {
           setDetail({ kind: "missing" });
           return;
         }
@@ -260,11 +260,14 @@ export function PaymentsPage() {
 
   const listHref = params.toString() ? `/payments?${params.toString()}` : "/payments";
   const showLive = list.kind === "ok";
-  const showEmptyArchive = list.kind === "ok" && list.items.length === 0 && !filtersOn;
-  const showFilteredEmpty = list.kind === "ok" && list.items.length === 0 && filtersOn;
+  const showEmptyArchive =
+    list.kind === "ok" && list.items.length === 0 && !filtersOn && filters.offset === 0;
+  const showFilteredEmpty =
+    list.kind === "ok" && list.items.length === 0 && filtersOn && filters.offset === 0;
   const canGoNext = list.kind === "ok" && list.items.length === PAYMENTS_PAGE_SIZE;
   const canGoPrev = filters.offset > 0;
   const showTable = list.kind === "ok" && list.items.length > 0;
+  const showPager = list.kind === "ok" && (list.items.length > 0 || filters.offset > 0);
 
   return (
     <div className="page page--payments">
@@ -337,74 +340,82 @@ export function PaymentsPage() {
         </p>
       ) : null}
 
-      {showTable ? (
+      {showTable || showPager ? (
         <div className="explore-grid">
           <div className="explore-main">
-            <div className="explore-table-wrap">
-              <table className="explore-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Paid</th>
-                    <th scope="col">Amount</th>
-                    <th scope="col">Purpose</th>
-                    <th scope="col">Paid by</th>
-                    <th scope="col">Paid to</th>
-                    <th scope="col">Source</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {list.items.map((row) => (
-                    <tr
-                      key={row.id}
-                      className={paymentId === row.id ? "is-active" : undefined}
-                      tabIndex={0}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") {
-                          openPayment(row.id);
-                        }
-                      }}
-                    >
-                      <td>{formatPaidDay(row.paid_at)}</td>
-                      <td>{formatPaymentAmount(row.amount, row.currency)}</td>
-                      <td>
-                        <button
-                          type="button"
-                          className="linkish"
-                          onClick={() => openPayment(row.id)}
-                        >
-                          {row.purpose?.trim() || BLANK}
-                        </button>
-                      </td>
-                      <td>{partyNameOrBlank(row.agency_id, names)}</td>
-                      <td>{partyNameOrBlank(row.beneficiary_id, names)}</td>
-                      <td>{paymentSourceLabel(row.source_ref)}</td>
+            {showTable ? (
+              <div className="explore-table-wrap">
+                <table className="explore-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Paid</th>
+                      <th scope="col">Amount</th>
+                      <th scope="col">Purpose</th>
+                      <th scope="col">Paid by</th>
+                      <th scope="col">Paid to</th>
+                      <th scope="col">Source</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="payments-pager">
-              <button
-                type="button"
-                className="btn btn--ghost"
-                disabled={!canGoPrev}
-                onClick={() => {
-                  const previous = Math.max(0, filters.offset - PAYMENTS_PAGE_SIZE);
-                  patchParams({ offset: previous === 0 ? null : String(previous) });
-                }}
-              >
-                Previous
-              </button>
-              <button
-                type="button"
-                className="btn btn--ghost"
-                disabled={!canGoNext}
-                onClick={() => patchParams({ offset: String(filters.offset + PAYMENTS_PAGE_SIZE) })}
-              >
-                Next
-              </button>
-              <p className="payments-pager__copy">{pageRowCopy(list.items.length)}</p>
-            </div>
+                  </thead>
+                  <tbody>
+                    {list.items.map((row) => (
+                      <tr
+                        key={row.id}
+                        className={paymentId === row.id ? "is-active" : undefined}
+                        tabIndex={0}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            openPayment(row.id);
+                          }
+                        }}
+                      >
+                        <td>{formatPaidDay(row.paid_at)}</td>
+                        <td>{formatPaymentAmount(row.amount, row.currency)}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="linkish"
+                            onClick={() => openPayment(row.id)}
+                          >
+                            {row.purpose?.trim() || BLANK}
+                          </button>
+                        </td>
+                        <td>{partyNameOrBlank(row.agency_id, names)}</td>
+                        <td>{partyNameOrBlank(row.beneficiary_id, names)}</td>
+                        <td>{paymentSourceLabel(row.source_ref)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : (
+              <p className="placeholder">No payments on this page.</p>
+            )}
+            {showPager ? (
+              <div className="payments-pager">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={!canGoPrev}
+                  onClick={() => {
+                    const previous = Math.max(0, filters.offset - PAYMENTS_PAGE_SIZE);
+                    patchParams({ offset: previous === 0 ? null : String(previous) });
+                  }}
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={!canGoNext}
+                  onClick={() =>
+                    patchParams({ offset: String(filters.offset + PAYMENTS_PAGE_SIZE) })
+                  }
+                >
+                  Next
+                </button>
+                <p className="payments-pager__copy">{pageRowCopy(list.items.length)}</p>
+              </div>
+            ) : null}
           </div>
 
           <aside className="explore-side">
@@ -413,7 +424,7 @@ export function PaymentsPage() {
         </div>
       ) : null}
 
-      {paymentId && !showTable ? (
+      {paymentId && !showTable && !showPager ? (
         <aside className="explore-side">
           <PaymentDetailPanel detail={detail} names={names} listHref={listHref} />
         </aside>

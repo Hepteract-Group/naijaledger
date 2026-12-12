@@ -69,10 +69,12 @@ function party(id: string, name: string) {
 
 function stubPaymentsApi(options?: {
   items?: (typeof livePayment)[];
+  laterPageItems?: (typeof livePayment)[];
   listStatus?: number;
   networkFail?: boolean;
   paymentStatus?: number;
   provenance?: "present" | "missing" | "fail";
+  partyLookupFail?: boolean;
 }): void {
   const items = options?.items ?? [livePayment];
   vi.stubGlobal(
@@ -86,9 +88,17 @@ function stubPaymentsApi(options?: {
         if (options?.listStatus) {
           return { ok: false, status: options.listStatus };
         }
+        const parsed = new URL(url, "http://local.test");
+        const offset = Number(parsed.searchParams.get("offset") ?? "0");
+        const pageItems = offset > 0 && options?.laterPageItems ? options.laterPageItems : items;
         return {
           ok: true,
-          json: async () => ({ items, limit: 50, offset: 0, count: items.length }),
+          json: async () => ({
+            items: pageItems,
+            limit: 50,
+            offset,
+            count: pageItems.length,
+          }),
         };
       }
       if (url.includes(`/v1/payments/${paymentId}/provenance`)) {
@@ -147,7 +157,17 @@ function stubPaymentsApi(options?: {
         }
         return { ok: true, json: async () => livePayment };
       }
+      if (url.includes("/v1/payments/not-a-uuid")) {
+        return { ok: false, status: 422 };
+      }
       if (url.includes("/v1/payments/")) {
+        return { ok: false, status: 404 };
+      }
+      if (
+        options?.partyLookupFail &&
+        url.includes("/v1/parties/") &&
+        !url.includes("/v1/parties?")
+      ) {
         return { ok: false, status: 404 };
       }
       if (url.includes(`/v1/parties/${agencyId}`)) {
@@ -206,6 +226,10 @@ describe("Payments page", () => {
     expect(screen.queryByText(/fixture/i)).toBeNull();
     expect(screen.queryByText(/seed/i)).toBeNull();
     expect(screen.getByRole("navigation", { name: "Primary" }).textContent).toContain("Payments");
+    const footer = screen.getByRole("contentinfo");
+    expect(within(footer).getByRole("link", { name: "Payments" }).getAttribute("href")).toBe(
+      "/payments",
+    );
   });
 
   it("leaves unknown facts blank and does not show party ids as names", async () => {
@@ -317,6 +341,106 @@ describe("Payments page", () => {
       expect(urls.some((url) => url.includes("q=janitorial"))).toBe(true);
       expect(urls.some((url) => url.includes("source_ref_prefix=govspend"))).toBe(true);
     });
+  });
+
+  it("keeps a typed space in purpose search and sends the phrase", async () => {
+    stubMatchMedia();
+    stubPaymentsApi();
+    window.history.pushState({}, "", "/payments");
+    render(<App />);
+    await screen.findByRole("table");
+
+    const purpose = screen.getByPlaceholderText("Words from the purpose") as HTMLInputElement;
+    fireEvent.change(purpose, { target: { value: "janitorial " } });
+    expect(purpose.value).toBe("janitorial ");
+    fireEvent.change(purpose, { target: { value: "janitorial cleaning" } });
+    expect(purpose.value).toBe("janitorial cleaning");
+    await waitFor(() => {
+      expect(window.location.search).toContain("q=janitorial");
+    });
+    expect(new URLSearchParams(window.location.search).get("q")).toBe("janitorial cleaning");
+  });
+
+  it("keeps Next available on a full page and Previous on a later empty page", async () => {
+    stubMatchMedia();
+    const fullPage = Array.from({ length: 50 }, (_, index) => ({
+      ...livePayment,
+      id: `11111111-1111-1111-1111-${String(index).padStart(12, "0")}`,
+      purpose: `Archive payment ${index}`,
+    }));
+    stubPaymentsApi({ items: fullPage, laterPageItems: [] });
+    window.history.pushState({}, "", "/payments");
+    render(<App />);
+    await screen.findByRole("table");
+    expect(screen.getByRole("button", { name: "Next" })).toHaveProperty("disabled", false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(await screen.findByText("No payments on this page.")).toBeTruthy();
+    expect(screen.queryByText("No payments are in this archive yet.")).toBeNull();
+    expect(screen.getByRole("button", { name: "Previous" })).toHaveProperty("disabled", false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Previous" }));
+    expect(await screen.findByRole("table")).toBeTruthy();
+  });
+
+  it("writes Paid by and Paid to into the URL and keeps a failed lookup visible", async () => {
+    stubMatchMedia();
+    stubPaymentsApi();
+    window.history.pushState({}, "", "/payments");
+    render(<App />);
+    await screen.findByRole("table");
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Paid by name search" }), {
+      target: { value: "niger delta" },
+    });
+    await waitFor(() => {
+      expect(
+        screen
+          .getByRole("combobox", { name: "Paid by" })
+          .querySelector(`option[value="${agencyId}"]`),
+      ).toBeTruthy();
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Paid by" }), {
+      target: { value: agencyId },
+    });
+    await waitFor(() => {
+      expect(window.location.search).toContain(`agency_id=${agencyId}`);
+    });
+
+    fireEvent.change(screen.getByRole("searchbox", { name: "Paid to name search" }), {
+      target: { value: "jonai" },
+    });
+    await waitFor(() => {
+      expect(
+        screen
+          .getByRole("combobox", { name: "Paid to" })
+          .querySelector(`option[value="${beneficiaryId}"]`),
+      ).toBeTruthy();
+    });
+    fireEvent.change(screen.getByRole("combobox", { name: "Paid to" }), {
+      target: { value: beneficiaryId },
+    });
+    await waitFor(() => {
+      expect(window.location.search).toContain(`beneficiary_id=${beneficiaryId}`);
+    });
+
+    cleanup();
+    stubPaymentsApi({ partyLookupFail: true });
+    window.history.pushState({}, "", `/payments?agency_id=${agencyId}`);
+    render(<App />);
+    expect(await screen.findByRole("table")).toBeTruthy();
+    const paidBy = screen.getByRole("combobox", { name: "Paid by" }) as HTMLSelectElement;
+    expect(paidBy.value).toBe(agencyId);
+    expect(within(paidBy).getByText("Selected organisation")).toBeTruthy();
+    expect(within(paidBy).queryByText(agencyId)).toBeNull();
+  });
+
+  it("treats a malformed payment id as not in the archive", async () => {
+    stubMatchMedia();
+    stubPaymentsApi();
+    window.history.pushState({}, "", "/payments/not-a-uuid");
+    render(<App />);
+    expect(await screen.findByText("This payment is not in the archive.")).toBeTruthy();
   });
 
   it("shows provenance missing and unavailable states on the strip", async () => {

@@ -64,11 +64,11 @@ describe("payments helpers", () => {
 
   it("parses URL filters and page size honesty copy", () => {
     const params = new URLSearchParams(
-      "q=cleaning&agency_id=a1&beneficiary_id=b1&source_ref_prefix=govspend:&offset=50",
+      "q=janitorial%20cleaning&agency_id=a1&beneficiary_id=b1&source_ref_prefix=govspend:&offset=50",
     );
     const filters = parsePaymentsFilters(params);
     expect(filters).toEqual({
-      q: "cleaning",
+      q: "janitorial cleaning",
       agencyId: "a1",
       beneficiaryId: "b1",
       sourceRefPrefix: "govspend:",
