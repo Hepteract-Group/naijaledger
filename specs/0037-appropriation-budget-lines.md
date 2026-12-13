@@ -24,12 +24,13 @@ and federal budget transparency stay empty.
   - Byte length alone does not skip a budget PDF. A file that fails during
     conversion is skipped with reason `pdf_processing_failed` and the error
     text, and later documents still load.
-  - Amount cells: whitespace-separated tokens are separate figures. Identical
-    tokens are one figure and are stored once, in kobo. Different tokens are
-    not a single figure: skip that row with reason `amount_unreadable` and
-    continue. An amount outside PostgreSQL `bigint` is skipped with reason
-    `amount_out_of_range`. Do not join tokens by deleting the separator, and
-    do not invent a figure the cell does not state.
+  - Amount cells follow spec 0056. Whitespace-separated tokens are separate
+    figures. Identical tokens are one figure and are stored once, in kobo.
+    Different printed figures are stored as separate lines. A heading with no
+    amount is skipped as `amount_heading`. An unreadable digit cell is skipped
+    as `amount_unreadable`. An amount outside PostgreSQL `bigint` is skipped
+    with reason `amount_out_of_range`. Do not join tokens by deleting the
+    separator, and do not invent a figure the cell does not state.
   - Row cap via `normalize_load_max_rows`.
   - Pure table-grid mapper testable without live Docling/network.
   - Backfill: `normalize_load` on a PDF document when adapter applies
@@ -86,7 +87,7 @@ It was not a measured processing failure.
 - [x] A PDF larger than 25,000,000 bytes is not skipped only for byte length.
 - [x] A PDF that fails conversion skips with `pdf_processing_failed` and the error text.
 - [x] A repeated identical amount token is stored as that one figure.
-- [x] A cell with different amount figures is skipped with a recorded reason, and later rows still load.
+- [ ] A cell with different printed amount figures is split into those figures, and later rows still load.
 - [x] An amount outside `bigint` is skipped. The load does not raise `bigint out of range`.
 - [x] `normalize_load` budget branch loads rows when adapter matches.
 - [x] Lint / typecheck / tests pass for touched modules.

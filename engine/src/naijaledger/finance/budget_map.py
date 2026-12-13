@@ -20,6 +20,27 @@ _AGENCY_HEADERS = ("agency", "mda", "ministry", "department", "organisation", "o
 _BIGINT_MIN = -9223372036854775808
 _BIGINT_MAX = 9223372036854775807
 _AMOUNT_TOKEN = re.compile(r"^-?\d+(?:\.\d+)?$")
+_CODE_TOKEN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9./-]*$")
+_PRINTED_CODE = re.compile(r"^(\d{6,})\b")
+_NUMBER_COLUMN = re.compile(r"^[:\s]*\d[\d,.\s]*$")
+_GROUPED_NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+")
+_HEADING_WORDS = frozenset(
+    {
+        "act",
+        "amount",
+        "appropriation",
+        "code",
+        "item",
+        "line",
+        "lineitem",
+        "mount",
+        "new",
+        "ongoing",
+        "ount",
+        "type",
+        "typeamount",
+    }
+)
 
 
 class NormalizedBudgetLine(BaseModel):
@@ -69,8 +90,26 @@ def _amount_tokens(raw: str) -> list[str]:
     return [part for part in without_currency.split() if part]
 
 
+def _letters(token: str) -> str:
+    return re.sub(r"[^A-Za-z]", "", token).lower()
+
+
+def _is_heading_token(token: str) -> bool:
+    if re.search(r"\d", token):
+        return False
+    letters = _letters(token)
+    if not letters:
+        return True
+    if letters in _HEADING_WORDS:
+        return True
+    return any(word in letters for word in ("amount", "appropriat", "lineitem"))
+
+
 def _parse_amount_token(token: str, *, unit_scale: int) -> int | None:
-    cleaned = token.replace(",", "")
+    cleaned = token.strip()
+    if cleaned.endswith("]"):
+        cleaned = cleaned[:-1]
+    cleaned = cleaned.replace(",", "")
     if cleaned.startswith("(") and cleaned.endswith(")"):
         cleaned = f"-{cleaned[1:-1]}"
     if _AMOUNT_TOKEN.fullmatch(cleaned) is None:
@@ -81,31 +120,141 @@ def _parse_amount_token(token: str, *, unit_scale: int) -> int | None:
     return kobo * unit_scale
 
 
-def parse_budget_amount_cell(raw: str, *, unit_scale: int = 1) -> tuple[int | None, str | None]:
-    """Parse one amount cell.
+def parse_budget_amount_figures(raw: str, *, unit_scale: int = 1) -> tuple[list[int], str | None]:
+    """Read printed figures from one amount cell.
 
-    Whitespace-separated tokens are separate figures. Identical tokens are one
-    figure, which is what page 267 of the 2026 bill details states. Different
-    tokens are not a single figure. An unseparated digit run is one token and
-    is not split.
+    Heading and status words are ignored when a figure remains. Identical
+    figures collapse to that one stated amount. Different figures stay
+    separate. An unseparated digit run is one token and is not split.
     """
     if not raw or not raw.strip():
-        return None, None
+        return [], None
     tokens = _amount_tokens(raw)
     if not tokens:
-        return None, None
+        return [], None
     parsed: list[int] = []
+    leftover: list[str] = []
     for token in tokens:
         amount = _parse_amount_token(token, unit_scale=unit_scale)
-        if amount is None:
-            return None, "amount_unreadable"
-        parsed.append(amount)
-    if len(set(parsed)) != 1:
+        if amount is not None:
+            parsed.append(amount)
+            continue
+        if _is_heading_token(token):
+            continue
+        leftover.append(token)
+    if leftover:
+        if re.search(r"\d", raw):
+            return [], "amount_unreadable"
+        return [], "amount_heading"
+    if not parsed:
+        if re.search(r"\d", raw):
+            return [], "amount_unreadable"
+        return [], "amount_heading"
+    if any(amount < _BIGINT_MIN or amount > _BIGINT_MAX for amount in parsed):
+        return [], "amount_out_of_range"
+    if len(set(parsed)) == 1:
+        return [parsed[0]], None
+    return parsed, None
+
+
+def parse_budget_amount_cell(raw: str, *, unit_scale: int = 1) -> tuple[int | None, str | None]:
+    """Parse one amount cell into a single figure, or a skip reason.
+
+    Different printed figures are not one amount. The mapper splits those
+    cells into separate lines.
+    """
+    figures, reason = parse_budget_amount_figures(raw, unit_scale=unit_scale)
+    if reason is not None:
+        return None, reason
+    if not figures:
+        return None, None
+    if len(figures) != 1:
         return None, "amount_unreadable"
-    amount = parsed[0]
-    if amount < _BIGINT_MIN or amount > _BIGINT_MAX:
-        return None, "amount_out_of_range"
-    return amount, None
+    return figures[0], None
+
+
+def number_column_value(cell: str) -> bool:
+    """True when a cell holds a table number, including a personnel `0`."""
+    text = cell.strip()
+    if not text:
+        return False
+    if _NUMBER_COLUMN.fullmatch(text):
+        return True
+    return _GROUPED_NUMBER.search(text) is not None
+
+
+def organisation_name(cell: str) -> str | None:
+    """Return a printed organisation name, without a leading printed code."""
+    text = re.sub(r"\s+", " ", cell).strip()
+    if (
+        not text
+        or text.startswith("SYN-")
+        or number_column_value(text)
+        or re.search(r"[A-Za-z]", text) is None
+    ):
+        return None
+    match = re.match(r"^(\d{6,})\s+(.+)$", text)
+    if match and re.search(r"[A-Za-z]", match.group(2)):
+        return match.group(2)
+    if " " not in text:
+        return None
+    return text
+
+
+def _printed_code_from_row(row: list[str], code_cell: str) -> str | None:
+    match = _PRINTED_CODE.match(code_cell.strip())
+    if match:
+        return match.group(1)
+    for cell in row:
+        found = _PRINTED_CODE.match(str(cell).strip())
+        if found:
+            return found.group(1)
+    return None
+
+
+def _office_and_code(
+    row: list[str],
+    *,
+    agency_cell: str,
+    code_cell: str,
+    description: str | None,
+    default_agency: str,
+) -> tuple[str, str]:
+    if agency_cell and not number_column_value(agency_cell):
+        return agency_cell, code_cell
+    printed = (
+        organisation_name(code_cell)
+        or organisation_name(description or "")
+        or organisation_name(agency_cell)
+    )
+    if printed is None:
+        return agency_cell or default_agency, code_cell
+    printed_code = _printed_code_from_row(row, code_cell)
+    return printed, printed_code or code_cell
+
+
+def _code_tokens(raw: str) -> list[str]:
+    parts = [part for part in raw.split() if part]
+    if len(parts) >= 2 and all(_CODE_TOKEN.fullmatch(part) for part in parts):
+        return parts
+    return [raw] if raw else []
+
+
+def _header_row_index(grid: list[list[str]]) -> int:
+    limit = min(len(grid), 6)
+    for index in range(limit):
+        headers = [str(cell) for cell in grid[index]]
+        joined = " ".join(_norm_header(header) for header in headers)
+        if "code" not in joined and "line item" not in joined and "description" not in joined:
+            continue
+        if _header_index(headers, _AMOUNT_HEADERS) is None:
+            continue
+        if (
+            _header_index(headers, _CODE_HEADERS) is not None
+            or _header_index(headers, _DESC_HEADERS) is not None
+        ):
+            return index
+    return 0
 
 
 def _unit_scale_from_headers(headers: list[str]) -> int:
@@ -136,7 +285,8 @@ def map_table_grid_to_budget_result(
     """Map a Docling-style table grid (row 0 = headers) to lines and amount skips."""
     if len(grid) < 2:
         return BudgetMapResult(lines=[], skipped=[])
-    headers = [str(cell) for cell in grid[0]]
+    header_i = _header_row_index(grid)
+    headers = [str(cell) for cell in grid[header_i]]
     code_i = _header_index(headers, _CODE_HEADERS)
     desc_i = _header_index(headers, _DESC_HEADERS)
     amount_i = _header_index(headers, _AMOUNT_HEADERS)
@@ -147,16 +297,21 @@ def map_table_grid_to_budget_result(
 
     lines: list[NormalizedBudgetLine] = []
     skipped: list[BudgetAmountSkip] = []
-    for row in grid[1:]:
+    for row in grid[header_i + 1 :]:
         if max_rows is not None and len(lines) >= max_rows:
             break
         if not any(str(cell).strip() for cell in row):
             continue
         description = _cell(row, desc_i) or None
-        agency = _cell(row, agency_i) or default_agency
         raw_amount = _cell(row, amount_i)
-        amount, skip_reason = parse_budget_amount_cell(raw_amount, unit_scale=unit_scale)
-        explicit_code = _cell(row, code_i)
+        figures, skip_reason = parse_budget_amount_figures(raw_amount, unit_scale=unit_scale)
+        agency, explicit_code = _office_and_code(
+            [str(cell) for cell in row],
+            agency_cell=_cell(row, agency_i),
+            code_cell=_cell(row, code_i),
+            description=description,
+            default_agency=default_agency,
+        )
         if skip_reason is not None:
             skipped.append(
                 BudgetAmountSkip(
@@ -168,21 +323,30 @@ def map_table_grid_to_budget_result(
                 )
             )
             continue
-        code = explicit_code or _stable_synthetic_code(
-            agency=agency, description=description, amount=amount
-        )
-        if description is None and amount is None and not explicit_code:
-            continue
-        lines.append(
-            NormalizedBudgetLine(
-                fiscal_year=fiscal_year,
-                agency_name=agency,
-                code=code,
-                description=description,
-                allocated_amount=amount,
-                page=page,
+        amounts: list[int | None] = list(figures) if figures else [None]
+        codes = _code_tokens(explicit_code)
+        paired_codes = codes if len(amounts) > 1 and len(codes) == len(amounts) else []
+        for index, amount in enumerate(amounts):
+            if max_rows is not None and len(lines) >= max_rows:
+                break
+            if paired_codes:
+                code = paired_codes[index]
+            elif len(amounts) == 1 and explicit_code:
+                code = explicit_code
+            else:
+                code = _stable_synthetic_code(agency=agency, description=description, amount=amount)
+            if description is None and amount is None and not explicit_code:
+                continue
+            lines.append(
+                NormalizedBudgetLine(
+                    fiscal_year=fiscal_year,
+                    agency_name=agency,
+                    code=code,
+                    description=description,
+                    allocated_amount=amount,
+                    page=page,
+                )
             )
-        )
     return BudgetMapResult(lines=lines, skipped=skipped)
 
 
