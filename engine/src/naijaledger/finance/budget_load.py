@@ -82,7 +82,7 @@ def _corrected_office_row(
     matches = connection.execute(
         text(
             """
-            SELECT bl.id, p.canonical_name
+            SELECT DISTINCT bl.id, p.canonical_name
             FROM budget_lines bl
             JOIN parties p ON p.id = bl.agency_id
             JOIN provenance_edges pe
@@ -112,29 +112,7 @@ def _corrected_office_row(
     shifted = [row for row in matches if number_column_value(str(row.canonical_name))]
     if len(shifted) != 1:
         return None
-    existing_id = UUID(str(shifted[0].id))
-    taken = connection.execute(
-        text(
-            """
-            SELECT id FROM budget_lines
-            WHERE fiscal_year = :fiscal_year
-              AND agency_id = :agency_id
-              AND code = :code
-              AND jurisdiction = :jurisdiction
-              AND id <> :id
-            """
-        ),
-        {
-            "fiscal_year": line.fiscal_year,
-            "agency_id": _upsert_agency(connection, line.agency_name),
-            "code": line.code,
-            "jurisdiction": line.jurisdiction,
-            "id": existing_id,
-        },
-    ).first()
-    if taken is not None:
-        return None
-    return existing_id
+    return UUID(str(shifted[0].id))
 
 
 def upsert_budget_line(
@@ -147,6 +125,27 @@ def upsert_budget_line(
     if provenance is not None:
         existing_id = _corrected_office_row(connection, line, provenance)
         if existing_id is not None:
+            taken = connection.execute(
+                text(
+                    """
+                    SELECT id FROM budget_lines
+                    WHERE fiscal_year = :fiscal_year
+                      AND agency_id = :agency_id
+                      AND code = :code
+                      AND jurisdiction = :jurisdiction
+                      AND id <> :id
+                    """
+                ),
+                {
+                    "fiscal_year": line.fiscal_year,
+                    "agency_id": agency_id,
+                    "code": line.code,
+                    "jurisdiction": line.jurisdiction,
+                    "id": existing_id,
+                },
+            ).first()
+            if taken is not None:
+                return existing_id
             connection.execute(
                 text(
                     """

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from typing import Any
 
@@ -107,8 +108,21 @@ def _is_heading_token(token: str) -> bool:
 
 def _parse_amount_token(token: str, *, unit_scale: int) -> int | None:
     cleaned = token.strip()
-    if cleaned.endswith("]"):
+    if (
+        len(cleaned) >= 2
+        and cleaned[0] in "[]{}"
+        and cleaned[-1] in "[]{}"
+        and _AMOUNT_TOKEN.fullmatch(cleaned[1:-1].replace(",", ""))
+    ):
+        cleaned = cleaned[1:-1]
+    elif cleaned[-1:] in "[]{}" and _AMOUNT_TOKEN.fullmatch(cleaned[:-1].replace(",", "")):
         cleaned = cleaned[:-1]
+    elif (
+        cleaned[:1] in "[]{}"
+        and cleaned[1:2].isdigit()
+        and _AMOUNT_TOKEN.fullmatch(cleaned[1:].replace(",", ""))
+    ):
+        cleaned = cleaned[1:]
     cleaned = cleaned.replace(",", "")
     if cleaned.startswith("(") and cleaned.endswith(")"):
         cleaned = f"-{cleaned[1:-1]}"
@@ -220,22 +234,20 @@ def _office_and_code(
     description: str | None,
     default_agency: str,
 ) -> tuple[str, str]:
-    if agency_cell and not number_column_value(agency_cell):
-        return agency_cell, code_cell
-    printed = (
-        organisation_name(code_cell)
-        or organisation_name(description or "")
-        or organisation_name(agency_cell)
-    )
-    if printed is None:
+    if not number_column_value(agency_cell):
         return agency_cell or default_agency, code_cell
+    printed = organisation_name(code_cell) or organisation_name(description or "")
+    if printed is None:
+        return agency_cell, code_cell
     printed_code = _printed_code_from_row(row, code_cell)
     return printed, printed_code or code_cell
 
 
 def _code_tokens(raw: str) -> list[str]:
     parts = [part for part in raw.split() if part]
-    if len(parts) >= 2 and all(_CODE_TOKEN.fullmatch(part) for part in parts):
+    if len(parts) >= 2 and all(
+        _CODE_TOKEN.fullmatch(part) and re.search(r"\d", part) for part in parts
+    ):
         return parts
     return [raw] if raw else []
 
@@ -243,16 +255,15 @@ def _code_tokens(raw: str) -> list[str]:
 def _header_row_index(grid: list[list[str]]) -> int:
     limit = min(len(grid), 6)
     for index in range(limit):
-        headers = [str(cell) for cell in grid[index]]
-        joined = " ".join(_norm_header(header) for header in headers)
-        if "code" not in joined and "line item" not in joined and "description" not in joined:
-            continue
-        if _header_index(headers, _AMOUNT_HEADERS) is None:
-            continue
-        if (
-            _header_index(headers, _CODE_HEADERS) is not None
-            or _header_index(headers, _DESC_HEADERS) is not None
-        ):
+        labels = {_norm_header(str(cell)) for cell in grid[index]}
+        has_name_label = bool(labels & {"code", "line item", "description", "mda"})
+        has_amount_label = any(
+            label in {"amount", "act amount", "total allocation"}
+            or label.startswith("amount")
+            or "allocation" in label
+            for label in labels
+        )
+        if has_name_label and has_amount_label:
             return index
     return 0
 
@@ -267,8 +278,6 @@ def _unit_scale_from_headers(headers: list[str]) -> int:
 
 
 def _stable_synthetic_code(*, agency: str, description: str | None, amount: int | None) -> str:
-    import hashlib
-
     material = f"{agency}|{description or ''}|{amount or 0}"
     digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:12]
     return f"SYN-{digest}"

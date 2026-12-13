@@ -177,6 +177,7 @@ def test_bill_details_number_column_is_not_stored_as_the_office() -> None:
             "0119003001 4",
             "FOREIGN SERVICE ACADEMY (FSA)",
             "0",
+            "0",
             "172,675,442",
             "376,280,548",
             "0",
@@ -191,8 +192,33 @@ def test_bill_details_number_column_is_not_stored_as_the_office() -> None:
     assert mapped.lines[0].allocated_amount == 20_360_296_885_200
     assert mapped.lines[1].agency_name == "FOREIGN SERVICE ACADEMY (FSA)"
     assert mapped.lines[1].code == "0119003001"
+    assert mapped.lines[1].allocated_amount == 54_895_599_000
     assert mapped.lines[2].agency_name == "0"
     assert mapped.lines[2].code == "220201"
+
+
+def test_act_line_description_is_not_stored_as_the_office() -> None:
+    grid = [
+        ["0111001001", "CODE OF CONDUCT BUREAU", "2024 APPROPRIATION"],
+        ["CODE", "LINE ITEM", "ACT AMOUNT"],
+        ["22020101", "SALARIES AND WAGES", "1,000"],
+        ["ERGP26132760 ERGP27101865", "OFFICE STATIONERIES / COMPUTER CONSUMABLES", "1,000 2,000"],
+    ]
+    mapped = map_table_grid_to_budget_result(grid, fiscal_year=2024, page=32)
+    assert mapped.lines[0].agency_name == "Federal Government of Nigeria"
+    assert mapped.lines[0].code == "22020101"
+    assert mapped.lines[0].description == "SALARIES AND WAGES"
+    assert {line.agency_name for line in mapped.lines} == {"Federal Government of Nigeria"}
+    assert [line.code for line in mapped.lines[1:]] == ["ERGP26132760", "ERGP27101865"]
+
+
+def test_bracketed_printed_figure_is_stored() -> None:
+    amount, reason = parse_budget_amount_cell("[120,000,000]")
+    assert reason is None
+    assert amount == 12_000_000_000
+    braced, brace_reason = parse_budget_amount_cell("120,000,000}")
+    assert brace_reason is None
+    assert braced == 12_000_000_000
 
 
 def test_unconfirmed_digit_cell_stays_unreadable() -> None:
@@ -409,6 +435,33 @@ def test_reload_updates_number_column_office_on_the_existing_row(
         page=1567,
     )
     old_id = upsert_budget_line(db_connection, old, provenance=provenance)
+    second_extraction = create_extraction(
+        db_connection,
+        ExtractionCreate(
+            document_id=document.id,
+            method="pdf_table",
+            method_version="test-2",
+            derivation="extracted",
+            confidence=1.0,
+            ok=True,
+            payload={},
+            content_type="application/pdf",
+            content_type_conf=1.0,
+            status="parsed",
+        ),
+    )
+    upsert_budget_line(
+        db_connection,
+        old,
+        provenance=ProvenanceContext(
+            document_id=document.id,
+            extraction_id=second_extraction.id,
+            method="pdf_table",
+            derivation="extracted",
+            confidence=1.0,
+            page=1567,
+        ),
+    )
     corrected = NormalizedBudgetLine(
         fiscal_year=2026,
         agency_name="NATIONAL SPORTS COMMISSION HQTRS",
