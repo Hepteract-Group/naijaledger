@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { fetchBudgetLines } from "../api/budgetLines";
 import { isApiFailure } from "../api/client";
 import { describeApiLoadError, type ApiLoadErrorCopy } from "../api/failureMessage";
 import { fetchSource, type PublicSource } from "../api/sources";
@@ -8,7 +9,7 @@ import { CitedSource } from "../components/CitedSource";
 
 type LoadState =
   | { kind: "loading" }
-  | { kind: "ok"; source: PublicSource }
+  | { kind: "ok"; source: PublicSource; hasBudgetLines: boolean }
   | { kind: "missing" }
   | { kind: "error"; copy: ApiLoadErrorCopy };
 
@@ -23,9 +24,12 @@ export function SourceDetailPage() {
       return;
     }
     fetchSource(id)
-      .then((source) => {
+      .then(async (source) => {
+        const hasBudgetLines = await fetchBudgetLines({ source_id: source.id, limit: 1 })
+          .then((page) => page.items.length > 0)
+          .catch(() => false);
         if (!cancelled) {
-          setState({ kind: "ok", source });
+          setState({ kind: "ok", source, hasBudgetLines });
         }
       })
       .catch((error: unknown) => {
@@ -132,13 +136,25 @@ export function SourceDetailPage() {
           note: "Original registry URL",
         }}
       />
+      {state.hasBudgetLines ? (
+        <section className="source-detail__budget">
+          <h2>Budget lines from this source</h2>
+          <p>Open the archived federal budget lines taken from this source.</p>
+        </section>
+      ) : null}
       <div className="method-cta">
         <Link className="btn btn--ghost" to="/sources">
           All sources
         </Link>
-        <Link className="btn btn--primary" to="/explore">
-          Explore data
-        </Link>
+        {state.hasBudgetLines ? (
+          <Link className="btn btn--primary" to={`/budget-lines?source_id=${source.id}`}>
+            Explore the budget lines
+          </Link>
+        ) : (
+          <Link className="btn btn--primary" to="/explore">
+            Explore data
+          </Link>
+        )}
       </div>
     </div>
   );
