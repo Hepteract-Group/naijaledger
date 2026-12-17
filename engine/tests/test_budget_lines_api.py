@@ -190,11 +190,13 @@ def test_budget_lines_list_detail_and_provenance(
     empty = api_client.get("/v1/budget-lines", params={"q": "no-such-line"})
     assert empty.status_code == 200
     assert empty.json()["count"] == 0
+    assert empty.json()["total"] == 0
 
     listed = api_client.get("/v1/budget-lines")
     assert listed.status_code == 200
     body = listed.json()
     assert body["count"] == 2
+    assert body["total"] == 2
     assert body["items"][0]["id"] == line_id
     assert body["items"][0]["agency_name"] == "NATIONAL SPORTS COMMISSION HQTRS"
     assert body["items"][0]["allocated_amount"] == 20_360_296_885_200
@@ -205,20 +207,26 @@ def test_budget_lines_list_detail_and_provenance(
 
     by_year = api_client.get("/v1/budget-lines", params={"year": 2026})
     assert by_year.json()["count"] == 1
+    assert by_year.json()["total"] == 1
     by_doc = api_client.get(
         "/v1/budget-lines",
         params={"document": "2026-appropriation-bill-details"},
     )
     assert by_doc.json()["count"] == 1
+    assert by_doc.json()["total"] == 1
     by_source = api_client.get("/v1/budget-lines", params={"source_id": source_id})
     assert by_source.json()["count"] == 1
+    assert by_source.json()["total"] == 1
     by_q = api_client.get("/v1/budget-lines", params={"q": "OVER TIME"})
     assert by_q.json()["count"] == 1
+    assert by_q.json()["total"] == 1
     listed_agency = listed.json()["items"][0]["agency_id"]
     by_agency = api_client.get("/v1/budget-lines", params={"agency_id": listed_agency})
     assert by_agency.json()["count"] == 1
+    assert by_agency.json()["total"] == 1
     by_jurisdiction = api_client.get("/v1/budget-lines", params={"jurisdiction": "federal"})
     assert by_jurisdiction.json()["count"] == 2
+    assert by_jurisdiction.json()["total"] == 2
 
     detail = api_client.get(f"/v1/budget-lines/{line_id}")
     assert detail.status_code == 200

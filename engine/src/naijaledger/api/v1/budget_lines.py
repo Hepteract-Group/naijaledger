@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
-from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
+from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery, page_response
 from naijaledger.api.queries import (
     BudgetLineNotFoundError,
+    count_public_budget_lines,
     get_public_budget_line,
     get_public_budget_line_provenance,
     list_public_budget_lines,
@@ -23,7 +24,8 @@ router = APIRouter(tags=["budget-lines"])
     summary="List public budget lines",
     description=(
         "Archived appropriation lines. Amounts are integer kobo. "
-        "Office is the stored party name. No meta blob on the wire."
+        "Office is the stored party name. No meta blob on the wire. "
+        "`total` is the filtered archive size for pagination."
     ),
 )
 def list_budget_lines_endpoint(
@@ -63,7 +65,16 @@ def list_budget_lines_endpoint(
         document=document,
         source_id=source_id,
     )
-    return Page(items=items, limit=limit, offset=offset, count=len(items))
+    total = count_public_budget_lines(
+        connection,
+        q=q,
+        year=year,
+        agency_id=agency_id,
+        jurisdiction=jurisdiction,
+        document=document,
+        source_id=source_id,
+    )
+    return page_response(items, limit=limit, offset=offset, total=total)
 
 
 @router.get(

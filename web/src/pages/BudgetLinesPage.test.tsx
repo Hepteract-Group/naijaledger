@@ -85,6 +85,7 @@ function stubBudgetApi(options?: {
             limit: 50,
             offset: 0,
             count: items.length,
+            total: items.length,
           }),
         };
       }
@@ -194,9 +195,15 @@ function stubBudgetApi(options?: {
         };
       }
       if (url.includes("/v1/parties")) {
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }
-      return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+      return {
+        ok: true,
+        json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+      };
     }),
   );
 }
@@ -311,10 +318,19 @@ describe("Budget lines page", () => {
         if (url.includes("/v1/budget-lines")) {
           return {
             ok: true,
-            json: async () => ({ items: [liveLine], limit: 1, offset: 0, count: 1 }),
+            json: async () => ({
+              items: [liveLine],
+              limit: 1,
+              offset: 0,
+              count: 1,
+              total: 1,
+            }),
           };
         }
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }),
     );
     window.history.pushState({}, "", `/sources/${sourceId}`);
@@ -359,10 +375,13 @@ describe("Budget lines page", () => {
         if (url.includes("/v1/budget-lines")) {
           return {
             ok: true,
-            json: async () => ({ items: [], limit: 1, offset: 0, count: 0 }),
+            json: async () => ({ items: [], limit: 1, offset: 0, count: 0, total: 0 }),
           };
         }
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }),
     );
     window.history.pushState({}, "", `/sources/${otherSourceId}`);
@@ -446,7 +465,10 @@ describe("Budget lines page", () => {
         if (url.includes("/v1/budget-lines")) {
           return { ok: false, status: 500 };
         }
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }),
     );
     window.history.pushState({}, "", `/sources/${sourceId}`);

@@ -1237,20 +1237,17 @@ def _row_to_budget_line(row: Row[Any]) -> PublicBudgetLine:
     )
 
 
-def list_public_budget_lines(
-    connection: Connection,
+def _public_budget_lines_where(
     *,
-    limit: int,
-    offset: int,
     q: str | None = None,
     year: int | None = None,
     agency_id: UUID | None = None,
     jurisdiction: str | None = None,
     document: str | None = None,
     source_id: UUID | None = None,
-) -> list[PublicBudgetLine]:
+) -> tuple[str, dict[str, Any]]:
     clauses = ["1 = 1"]
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    params: dict[str, Any] = {}
     if q is not None and q.strip():
         clauses.append("(bl.code ILIKE :q OR bl.description ILIKE :q)")
         params["q"] = f"%{q.strip()}%"
@@ -1292,7 +1289,55 @@ def list_public_budget_lines(
             """
         )
         params["document"] = document.strip()
-    where_sql = " AND ".join(clauses)
+    return " AND ".join(clauses), params
+
+
+def count_public_budget_lines(
+    connection: Connection,
+    *,
+    q: str | None = None,
+    year: int | None = None,
+    agency_id: UUID | None = None,
+    jurisdiction: str | None = None,
+    document: str | None = None,
+    source_id: UUID | None = None,
+) -> int:
+    where_sql, params = _public_budget_lines_where(
+        q=q,
+        year=year,
+        agency_id=agency_id,
+        jurisdiction=jurisdiction,
+        document=document,
+        source_id=source_id,
+    )
+    row = connection.execute(
+        text(f"SELECT count(*) AS n FROM budget_lines bl WHERE {where_sql}"),
+        params,
+    ).one()
+    return int(row.n)
+
+
+def list_public_budget_lines(
+    connection: Connection,
+    *,
+    limit: int,
+    offset: int,
+    q: str | None = None,
+    year: int | None = None,
+    agency_id: UUID | None = None,
+    jurisdiction: str | None = None,
+    document: str | None = None,
+    source_id: UUID | None = None,
+) -> list[PublicBudgetLine]:
+    where_sql, params = _public_budget_lines_where(
+        q=q,
+        year=year,
+        agency_id=agency_id,
+        jurisdiction=jurisdiction,
+        document=document,
+        source_id=source_id,
+    )
+    params = {**params, "limit": limit, "offset": offset}
     rows = connection.execute(
         text(
             f"""
