@@ -5,8 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
-from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
+from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery, page_response
 from naijaledger.api.queries import (
+    count_public_parties,
     get_public_party,
     get_public_subject_provenance,
     list_public_parties,
@@ -34,7 +35,8 @@ def list_parties_endpoint(
         limit=limit,
         offset=offset,
     )
-    return Page(items=items, limit=limit, offset=offset, count=len(items))
+    total = count_public_parties(connection, party_type=party_type, q=q)
+    return page_response(items, limit=limit, offset=offset, total=total)
 
 
 @router.get(

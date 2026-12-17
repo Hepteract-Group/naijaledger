@@ -6,8 +6,12 @@ from sqlalchemy.engine import Connection
 
 from naijaledger.anomaly.service import FlagNotFoundError
 from naijaledger.api.deps import get_connection
-from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery
-from naijaledger.api.queries import get_public_open_flag, list_public_open_flags
+from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery, page_response
+from naijaledger.api.queries import (
+    count_public_open_flags,
+    get_public_open_flag,
+    list_public_open_flags,
+)
 from naijaledger.api.schemas import Page, PublicFlag
 
 router = APIRouter(tags=["flags"])
@@ -24,9 +28,11 @@ _FLAG_DESCRIPTION = "Anomaly flag hypothesis — not a verified claim. Only open
 def list_flags_endpoint(
     connection: Annotated[Connection, Depends(get_connection)],
     limit: LimitQuery = DEFAULT_LIMIT,
+    offset: OffsetQuery = 0,
 ) -> Page[PublicFlag]:
-    items = list_public_open_flags(connection, limit=limit)
-    return Page(items=items, limit=limit, offset=0, count=len(items))
+    items = list_public_open_flags(connection, limit=limit, offset=offset)
+    total = count_public_open_flags(connection)
+    return page_response(items, limit=limit, offset=offset, total=total)
 
 
 @router.get(

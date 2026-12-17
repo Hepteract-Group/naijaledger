@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
-from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
+from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery, page_response
 from naijaledger.api.queries import (
     TenderNotFoundError,
+    count_public_tenders,
     get_public_subject_provenance,
     get_public_tender,
     get_public_tender_journey,
@@ -40,7 +41,8 @@ def list_tenders_endpoint(
         lga=lga,
         year=year,
     )
-    return Page(items=items, limit=limit, offset=offset, count=len(items))
+    total = count_public_tenders(connection, state=state, lga=lga, year=year)
+    return page_response(items, limit=limit, offset=offset, total=total)
 
 
 @router.get(

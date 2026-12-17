@@ -156,6 +156,11 @@ def list_stories(
     return [_row_to_story(row) for row in rows]
 
 
+def count_stories(connection: Connection) -> int:
+    row = connection.execute(text("SELECT count(*) AS n FROM stories")).one()
+    return int(row.n)
+
+
 def get_story(connection: Connection, story_id: UUID) -> PublishedStory:
     try:
         row = connection.execute(

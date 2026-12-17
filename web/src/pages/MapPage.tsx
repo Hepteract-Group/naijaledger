@@ -100,7 +100,7 @@ export function MapPage() {
           }
         }
         setSourceStateIds(ids);
-        setSourceCount(page.count ?? page.items.length);
+        setSourceCount(page.total ?? page.count ?? page.items.length);
       })
       .catch(() => {
         /* coverage hints are optional */

@@ -27,8 +27,30 @@ export type FetchPaymentsParams = {
   source_ref_prefix?: string;
 };
 
+export type PaymentFilterParty = {
+  id: string;
+  name: string;
+};
+
+export type PaymentFilterOptions = {
+  agencies: PaymentFilterParty[];
+  beneficiaries: PaymentFilterParty[];
+  source_prefixes: string[];
+};
+
+export type FetchPaymentFilterOptionsParams = {
+  beneficiary_q?: string;
+  beneficiary_limit?: number;
+};
+
 export function fetchPayments(params: FetchPaymentsParams = {}): Promise<PaymentsPage> {
   return apiGet<PaymentsPage>(`/v1/payments${buildQuery(params)}`);
+}
+
+export function fetchPaymentFilterOptions(
+  params: FetchPaymentFilterOptionsParams = {},
+): Promise<PaymentFilterOptions> {
+  return apiGet<PaymentFilterOptions>(`/v1/payments/filter-options${buildQuery(params)}`);
 }
 
 export function fetchPayment(id: string): Promise<PublicPayment> {

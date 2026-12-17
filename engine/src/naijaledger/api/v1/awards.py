@@ -5,9 +5,10 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
-from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
+from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery, page_response
 from naijaledger.api.queries import (
     AwardNotFoundError,
+    count_public_awards,
     get_public_award,
     get_public_subject_provenance,
     list_public_awards,
@@ -38,7 +39,12 @@ def list_awards_endpoint(
         tender_id=tender_id,
         supplier_id=supplier_id,
     )
-    return Page(items=items, limit=limit, offset=offset, count=len(items))
+    total = count_public_awards(
+        connection,
+        tender_id=tender_id,
+        supplier_id=supplier_id,
+    )
+    return page_response(items, limit=limit, offset=offset, total=total)
 
 
 @router.get(

@@ -42,7 +42,7 @@ def test_parties_empty_page(api_client: TestClient) -> None:
     response = api_client.get("/v1/parties")
     assert response.status_code == 200
     body = response.json()
-    assert body == {"items": [], "limit": 50, "offset": 0, "count": 0}
+    assert body == {"items": [], "limit": 50, "offset": 0, "count": 0, "total": 0}
 
 
 def test_party_not_found(api_client: TestClient) -> None:
@@ -676,7 +676,7 @@ def test_awards_list_filters_and_empty_page(
 ) -> None:
     empty = api_client.get("/v1/awards")
     assert empty.status_code == 200
-    assert empty.json() == {"items": [], "limit": 50, "offset": 0, "count": 0}
+    assert empty.json() == {"items": [], "limit": 50, "offset": 0, "count": 0, "total": 0}
 
     agency = create_party(
         db_connection,
@@ -1323,6 +1323,7 @@ def test_payments_list_detail_and_provenance(
     empty_prefix = api_client.get("/v1/payments", params={"source_ref_prefix": "missing:"})
     assert empty_prefix.status_code == 200
     assert empty_prefix.json()["count"] == 0
+    assert empty_prefix.json()["total"] == 0
 
     listed = api_client.get(
         "/v1/payments",
@@ -1331,6 +1332,7 @@ def test_payments_list_detail_and_provenance(
     assert listed.status_code == 200
     body = listed.json()
     assert body["count"] == 1
+    assert body["total"] == 1
     item = body["items"][0]
     assert item["id"] == str(payment_id)
     assert item["amount"] == 125000
@@ -1434,10 +1436,57 @@ def test_payments_list_detail_and_provenance(
     by_agency = api_client.get("/v1/payments", params={"agency_id": str(agency.id)})
     assert by_agency.status_code == 200
     assert by_agency.json()["count"] == 1
+    assert by_agency.json()["total"] == 1
+
+    for index in range(3):
+        db_connection.execute(
+            text(
+                """
+                INSERT INTO payments (
+                    contract_id, agency_id, beneficiary_id, amount, currency, paid_at,
+                    purpose, source_ref, meta
+                ) VALUES (
+                    NULL, :agency_id, :beneficiary_id, :amount, 'NGN',
+                    TIMESTAMPTZ '2026-10-01T00:00:00Z' + (:index * INTERVAL '1 day'),
+                    :purpose, :source_ref, '{}'::jsonb
+                )
+                """
+            ),
+            {
+                "agency_id": agency.id,
+                "beneficiary_id": beneficiary.id,
+                "amount": 1000 + index,
+                "index": index,
+                "purpose": f"Paged fuel tranche {index}",
+                "source_ref": f"govspend:PAY-PAGE-{index}",
+            },
+        )
+    paged = api_client.get(
+        "/v1/payments",
+        params={"agency_id": str(agency.id), "q": "Paged fuel", "limit": 2, "offset": 0},
+    )
+    assert paged.status_code == 200
+    paged_body = paged.json()
+    assert paged_body["count"] == 2
+    assert paged_body["limit"] == 2
+    assert paged_body["total"] == 3
+    assert paged_body["total"] > paged_body["count"]
+
+    filters = api_client.get("/v1/payments/filter-options")
+    assert filters.status_code == 200
+    filter_body = filters.json()
+    agency_names = [row["name"] for row in filter_body["agencies"]]
+    beneficiary_names = [row["name"] for row in filter_body["beneficiaries"]]
+    assert agency_names == sorted(agency_names, key=str.casefold)
+    assert beneficiary_names == sorted(beneficiary_names, key=str.casefold)
+    assert "Federal Paying MDA" in agency_names
+    assert "Payment Beneficiary Ltd" in beneficiary_names
+    assert filter_body["source_prefixes"] == ["govspend:"]
 
     openapi = api_client.get("/openapi.json")
     assert openapi.status_code == 200
     paths = openapi.json()["paths"]
     assert "/v1/payments" in paths
+    assert "/v1/payments/filter-options" in paths
     assert "/v1/payments/{payment_id}" in paths
     assert "/v1/payments/{payment_id}/provenance" in paths

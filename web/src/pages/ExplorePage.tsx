@@ -12,6 +12,7 @@ import { DataModeBanner } from "../components/DataModeBanner";
 import { DistributionChart } from "../components/DistributionChart";
 import { FacetBar } from "../components/FacetBar";
 import { InfoTip } from "../components/InfoTip";
+import { NumberedPager } from "../components/NumberedPager";
 import { PartyRoleChips } from "../components/PartyRoleChips";
 import { SubjectProvenanceStrip } from "../components/SubjectProvenanceStrip";
 import { TenderDetailPanel } from "../components/TenderDetailPanel";
@@ -26,6 +27,9 @@ import {
   type SortDir,
 } from "../explore/helpers";
 import { formatAmountFromKobo } from "../money/format";
+import { parseOffset } from "../payments/helpers";
+
+const EXPLORE_PAGE_SIZE = 50;
 
 function placeLabel(row: PublicTender): string {
   return [row.state_code, row.lga].filter(Boolean).join(" · ") || "—";
@@ -34,7 +38,13 @@ function placeLabel(row: PublicTender): string {
 type LoadState =
   | { kind: "loading" }
   | { kind: "error"; copy: ApiLoadErrorCopy }
-  | { kind: "ok"; parties: PublicParty[]; tenders: PublicTender[]; flags: PublicFlag[] };
+  | {
+      kind: "ok";
+      parties: PublicParty[];
+      tenders: PublicTender[];
+      flags: PublicFlag[];
+      total: number;
+    };
 
 type Detail =
   | { resource: "parties"; row: PublicParty }
@@ -65,6 +75,7 @@ export function ExplorePage() {
   const sortKey = params.get("sort") ?? "name";
   const sortDir = (params.get("dir") === "desc" ? "desc" : "asc") as SortDir;
   const { state: facetState, lga: facetLga, year: facetYear } = parseGeoYearFacets(params);
+  const offset = parseOffset(params.get("offset"));
 
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [facets, setFacets] = useState<PublicFacets>({ states: [], years: [], lgas: [] });
@@ -103,10 +114,10 @@ export function ExplorePage() {
   useEffect(() => {
     let cancelled = false;
     void Promise.all([
-      fetchSources({ limit: 1 }).then((page) => page.count ?? page.items.length),
-      fetchParties({ limit: 1 }).then((page) => page.count ?? page.items.length),
-      fetchTenders({ limit: 1 }).then((page) => page.count ?? page.items.length),
-      fetchFlags(1).then((page) => page.count ?? page.items.length),
+      fetchSources({ limit: 1 }).then((page) => page.total ?? page.count ?? page.items.length),
+      fetchParties({ limit: 1 }).then((page) => page.total ?? page.count ?? page.items.length),
+      fetchTenders({ limit: 1 }).then((page) => page.total ?? page.count ?? page.items.length),
+      fetchFlags({ limit: 1 }).then((page) => page.total ?? page.count ?? page.items.length),
     ])
       .then(([sources, parties, tenders, flags]) => {
         if (cancelled) {
@@ -135,29 +146,49 @@ export function ExplorePage() {
           const page = await fetchParties({
             party_type: partyType || undefined,
             q: q || undefined,
-            limit: 50,
+            limit: EXPLORE_PAGE_SIZE,
+            offset,
           });
           if (!cancelled) {
-            setState({ kind: "ok", parties: page.items, tenders: [], flags: [] });
+            setState({
+              kind: "ok",
+              parties: page.items,
+              tenders: [],
+              flags: [],
+              total: page.total,
+            });
           }
           return;
         }
         if (resource === "tenders") {
           const yearNum = parseFacetYear(facetYear);
           const page = await fetchTenders({
-            limit: 50,
+            limit: EXPLORE_PAGE_SIZE,
+            offset,
             state: facetState || undefined,
             lga: facetLga || undefined,
             year: yearNum,
           });
           if (!cancelled) {
-            setState({ kind: "ok", parties: [], tenders: page.items, flags: [] });
+            setState({
+              kind: "ok",
+              parties: [],
+              tenders: page.items,
+              flags: [],
+              total: page.total,
+            });
           }
           return;
         }
-        const page = await fetchFlags(50);
+        const page = await fetchFlags({ limit: EXPLORE_PAGE_SIZE, offset });
         if (!cancelled) {
-          setState({ kind: "ok", parties: [], tenders: [], flags: page.items });
+          setState({
+            kind: "ok",
+            parties: [],
+            tenders: [],
+            flags: page.items,
+            total: page.total,
+          });
         }
       } catch (error: unknown) {
         if (!cancelled) {
@@ -170,9 +201,9 @@ export function ExplorePage() {
     return () => {
       cancelled = true;
     };
-  }, [resource, partyQuery, partyType, q, tenderQuery, facetState, facetLga, facetYear]);
+  }, [resource, partyQuery, partyType, q, tenderQuery, facetState, facetLga, facetYear, offset]);
 
-  const patchParams = (patch: Record<string, string | null>) => {
+  const patchParams = (patch: Record<string, string | null>, resetOffset = false) => {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(patch)) {
       if (value == null || value === "") {
@@ -180,6 +211,9 @@ export function ExplorePage() {
       } else {
         next.set(key, value);
       }
+    }
+    if (resetOffset) {
+      next.delete("offset");
     }
     setParams(next, { replace: true });
   };
@@ -269,6 +303,11 @@ export function ExplorePage() {
         ? tenders.length
         : flags.length;
 
+  // Contracts/flags text box still filters the current page only.
+  const clientPageFilterActive =
+    (resource === "tenders" || resource === "flags") && Boolean(q.trim());
+  const showArchivePager = state.kind === "ok" && state.total > 0;
+
   const ledgerEmpty =
     ledgerCounts != null &&
     ledgerCounts.parties === 0 &&
@@ -326,14 +365,17 @@ export function ExplorePage() {
               aria-selected={resource === id}
               className={`explore-tabs__btn${resource === id ? " explore-tabs__btn--active" : ""}`}
               onClick={() =>
-                patchParams({
-                  resource: id,
-                  party_type: null,
-                  q: null,
-                  sort: "name",
-                  dir: "asc",
-                  ...(id === "tenders" ? {} : { state: null, lga: null, year: null }),
-                })
+                patchParams(
+                  {
+                    resource: id,
+                    party_type: null,
+                    q: null,
+                    sort: "name",
+                    dir: "asc",
+                    ...(id === "tenders" ? {} : { state: null, lga: null, year: null }),
+                  },
+                  true,
+                )
               }
             >
               {label}
@@ -370,7 +412,7 @@ export function ExplorePage() {
                 if (patch.state !== undefined && patch.state !== facetState) {
                   next.lga = "";
                 }
-                patchParams(geoYearFacetPatch(next));
+                patchParams(geoYearFacetPatch(next), true);
               }}
             />
           ) : null}
@@ -379,7 +421,7 @@ export function ExplorePage() {
               <span>Type</span>
               <select
                 value={partyType}
-                onChange={(event) => patchParams({ party_type: event.target.value || null })}
+                onChange={(event) => patchParams({ party_type: event.target.value || null }, true)}
               >
                 <option value="">All</option>
                 <option value="agency">Agency</option>
@@ -400,7 +442,7 @@ export function ExplorePage() {
                     ? "Filter title or method"
                     : "Filter rule or severity"
               }
-              onChange={(event) => patchParams({ q: event.target.value || null })}
+              onChange={(event) => patchParams({ q: event.target.value || null }, true)}
             />
           </label>
           <label className="explore-field">
@@ -529,9 +571,11 @@ export function ExplorePage() {
 
             {showFilteredEmpty ? (
               <p className="placeholder">
-                {hasActiveFilters
-                  ? `No ${TAB_LABELS[resource].toLowerCase()} match these filters. Widen the search or clear filters.`
-                  : `No ${TAB_LABELS[resource].toLowerCase()} recorded yet.`}
+                {clientPageFilterActive
+                  ? `No ${TAB_LABELS[resource].toLowerCase()} on this page match that text. Clear the filter, or use the page controls — the text box only searches the current page.`
+                  : hasActiveFilters
+                    ? `No ${TAB_LABELS[resource].toLowerCase()} match these filters. Widen the search or clear filters.`
+                    : `No ${TAB_LABELS[resource].toLowerCase()} recorded yet.`}
               </p>
             ) : (
               <div className="explore-table-wrap">
@@ -666,6 +710,22 @@ export function ExplorePage() {
                 </table>
               </div>
             )}
+            {showArchivePager ? (
+              <NumberedPager
+                total={state.total}
+                pageSize={EXPLORE_PAGE_SIZE}
+                offset={offset}
+                label={`${TAB_LABELS[resource]} pages`}
+                copy={
+                  clientPageFilterActive
+                    ? "Pages follow the archive order. The text box and sort apply to this page only."
+                    : "Pages follow the archive order. Sort reorders this page only."
+                }
+                onOffsetChange={(nextOffset) =>
+                  patchParams({ offset: nextOffset === 0 ? null : String(nextOffset) })
+                }
+              />
+            ) : null}
           </div>
 
           <aside className="explore-side">

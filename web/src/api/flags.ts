@@ -15,8 +15,11 @@ export type PublicFlag = {
 
 export type FlagsPage = Page<PublicFlag>;
 
-export function fetchFlags(limit = 50): Promise<FlagsPage> {
-  return apiGet<FlagsPage>(`/v1/flags${buildQuery({ limit })}`);
+export function fetchFlags(
+  limitOrParams: number | { limit?: number; offset?: number } = 50,
+): Promise<FlagsPage> {
+  const params = typeof limitOrParams === "number" ? { limit: limitOrParams } : limitOrParams;
+  return apiGet<FlagsPage>(`/v1/flags${buildQuery(params)}`);
 }
 
 export function fetchFlag(id: string): Promise<PublicFlag> {
