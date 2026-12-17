@@ -572,7 +572,7 @@ export function ExplorePage() {
             {showFilteredEmpty ? (
               <p className="placeholder">
                 {clientPageFilterActive
-                  ? `No ${TAB_LABELS[resource].toLowerCase()} on this page match that text. Clear the filter or turn the page.`
+                  ? `No ${TAB_LABELS[resource].toLowerCase()} on this page match that text. Clear the filter, or use the page controls — the text box only searches the current page.`
                   : hasActiveFilters
                     ? `No ${TAB_LABELS[resource].toLowerCase()} match these filters. Widen the search or clear filters.`
                     : `No ${TAB_LABELS[resource].toLowerCase()} recorded yet.`}
@@ -716,7 +716,11 @@ export function ExplorePage() {
                 pageSize={EXPLORE_PAGE_SIZE}
                 offset={offset}
                 label={`${TAB_LABELS[resource]} pages`}
-                copy="Pages follow the archive order. Sort reorders this page only."
+                copy={
+                  clientPageFilterActive
+                    ? "Pages follow the archive order. The text box and sort apply to this page only."
+                    : "Pages follow the archive order. Sort reorders this page only."
+                }
                 onOffsetChange={(nextOffset) =>
                   patchParams({ offset: nextOffset === 0 ? null : String(nextOffset) })
                 }
