@@ -1,5 +1,6 @@
 import type { PublicContract } from "../api/contracts";
 import type { PublicPayment } from "../api/payments";
+import { compareDisplayLabels } from "../explore/sortOptions";
 import { formatAmountFromKobo } from "../money/format";
 
 export const PAYMENTS_PAGE_SIZE = 50;
@@ -85,27 +86,32 @@ export function sourcePrefixOf(sourceRef: string | null | undefined): string | n
   return trimmed.slice(0, colon + 1);
 }
 
-export function sourceFilterOptions(
-  rows: readonly Pick<PublicPayment, "source_ref">[],
+export function sourcePrefixLabel(prefix: string): string {
+  if (prefix === GOVSPEND_PREFIX) {
+    return GOVSPEND_CREDIT;
+  }
+  return prefix;
+}
+
+/** Build Source filter options from prefixes that exist in the archive. Never invent. */
+export function sourceFilterOptionsFromPrefixes(
+  prefixes: readonly string[],
   selectedPrefix: string,
 ): { value: string; label: string }[] {
-  const prefixes = new Set<string>();
-  if (selectedPrefix && selectedPrefix !== GOVSPEND_PREFIX) {
-    prefixes.add(selectedPrefix);
-  }
-  for (const row of rows) {
-    const prefix = sourcePrefixOf(row.source_ref);
-    if (prefix && prefix !== GOVSPEND_PREFIX) {
-      prefixes.add(prefix);
+  const unique = new Set<string>();
+  for (const prefix of prefixes) {
+    const trimmed = prefix.trim();
+    if (trimmed) {
+      unique.add(trimmed);
     }
   }
-  const extras = [...prefixes].sort((left, right) =>
-    left.localeCompare(right, "en", { sensitivity: "base" }),
-  );
+  if (selectedPrefix) {
+    unique.add(selectedPrefix);
+  }
+  const sorted = [...unique].sort(compareDisplayLabels);
   return [
     { value: "", label: "All sources" },
-    { value: GOVSPEND_PREFIX, label: GOVSPEND_CREDIT },
-    ...extras.map((prefix) => ({ value: prefix, label: prefix })),
+    ...sorted.map((prefix) => ({ value: prefix, label: sourcePrefixLabel(prefix) })),
   ];
 }
 

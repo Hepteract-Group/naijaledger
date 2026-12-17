@@ -110,7 +110,7 @@ describe("App routes", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }),
+        json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
       }),
     );
 
@@ -154,7 +154,7 @@ describe("App routes", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }),
+        json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
       }),
     );
     render(<App />);
@@ -177,7 +177,7 @@ describe("App routes", () => {
       "fetch",
       vi.fn().mockResolvedValue({
         ok: true,
-        json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }),
+        json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
       }),
     );
 
@@ -296,6 +296,7 @@ describe("App routes", () => {
           limit: 50,
           offset: 0,
           count: 2,
+          total: 2,
         }),
       }),
     );
@@ -376,10 +377,13 @@ describe("App routes", () => {
         if (url.includes("/v1/tenders")) {
           return {
             ok: true,
-            json: async () => ({ items: tenders, limit: 50, offset: 0, count: 2 }),
+            json: async () => ({ items: tenders, limit: 50, offset: 0, count: 2, total: 2 }),
           };
         }
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }),
     );
 
@@ -465,10 +469,14 @@ describe("App routes", () => {
               limit: 50,
               offset: 0,
               count: 1,
+              total: 1,
             }),
           };
         }
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }),
     );
 
@@ -556,10 +564,13 @@ describe("App routes", () => {
         if (url.includes("/v1/tenders")) {
           return {
             ok: true,
-            json: async () => ({ items: [tender], limit: 50, offset: 0, count: 1 }),
+            json: async () => ({ items: [tender], limit: 50, offset: 0, count: 1, total: 1 }),
           };
         }
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }),
     );
 
@@ -623,10 +634,13 @@ describe("App routes", () => {
         if (url.includes("/v1/sources")) {
           return {
             ok: true,
-            json: async () => ({ items: [source], limit: 50, offset: 0, count: 1 }),
+            json: async () => ({ items: [source], limit: 50, offset: 0, count: 1, total: 1 }),
           };
         }
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }),
     );
 
@@ -696,12 +710,13 @@ describe("App routes", () => {
               limit: 50,
               offset: 0,
               count: 1,
+              total: 1,
             }),
           });
         }
         return Promise.resolve({
           ok: true,
-          json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }),
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
         });
       }),
     );
@@ -742,12 +757,12 @@ describe("App routes", () => {
         if (url.includes("/v1/stories")) {
           return Promise.resolve({
             ok: true,
-            json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }),
+            json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
           });
         }
         return Promise.resolve({
           ok: true,
-          json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }),
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
         });
       }),
     );
@@ -993,10 +1008,14 @@ describe("App routes", () => {
               limit: 1,
               offset: 0,
               count: 1,
+              total: 1,
             }),
           };
         }
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }),
     );
     render(<App />);
@@ -1058,6 +1077,7 @@ describe("App routes", () => {
               limit: 2,
               offset: 0,
               count: 2,
+              total: 2,
             }),
           };
         }
@@ -1085,10 +1105,14 @@ describe("App routes", () => {
               limit: 100,
               offset: 0,
               count: 1,
+              total: 1,
             }),
           };
         }
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }),
     );
     render(<App />);
@@ -1136,10 +1160,14 @@ describe("App routes", () => {
               limit: 1,
               offset: 0,
               count: 1,
+              total: 1,
             }),
           };
         }
-        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+        return {
+          ok: true,
+          json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+        };
       }),
     );
     window.history.pushState({}, "", "/map?year=2026");

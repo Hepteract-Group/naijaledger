@@ -5,16 +5,21 @@ import { fetchFacets, type PublicFacets } from "../api/facets";
 import { fetchSources, type PublicSource } from "../api/sources";
 import { ApiErrorBanner } from "../components/ApiErrorBanner";
 import { FacetBar } from "../components/FacetBar";
+import { NumberedPager } from "../components/NumberedPager";
 import { geoYearFacetPatch, parseGeoYearFacets } from "../explore/facets";
+import { parseOffset } from "../payments/helpers";
+
+const SOURCES_PAGE_SIZE = 50;
 
 type LoadState =
   | { kind: "loading" }
-  | { kind: "ok"; sources: PublicSource[] }
+  | { kind: "ok"; sources: PublicSource[]; total: number }
   | { kind: "error"; copy: ApiLoadErrorCopy };
 
 export function SourcesIndexPage() {
   const [params, setParams] = useSearchParams();
   const { state: facetState } = parseGeoYearFacets(params);
+  const offset = parseOffset(params.get("offset"));
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [facets, setFacets] = useState<PublicFacets>({ states: [], years: [], lgas: [] });
 
@@ -35,10 +40,15 @@ export function SourcesIndexPage() {
   useEffect(() => {
     let cancelled = false;
     setState({ kind: "loading" });
-    fetchSources({ status: "approved", state: facetState || undefined, limit: 50 })
+    fetchSources({
+      status: "approved",
+      state: facetState || undefined,
+      limit: SOURCES_PAGE_SIZE,
+      offset,
+    })
       .then((page) => {
         if (!cancelled) {
-          setState({ kind: "ok", sources: page.items });
+          setState({ kind: "ok", sources: page.items, total: page.total });
         }
       })
       .catch((error: unknown) => {
@@ -49,9 +59,9 @@ export function SourcesIndexPage() {
     return () => {
       cancelled = true;
     };
-  }, [facetState]);
+  }, [facetState, offset]);
 
-  const patchParams = (patch: Record<string, string | null>) => {
+  const patchParams = (patch: Record<string, string | null>, resetOffset = false) => {
     const next = new URLSearchParams(params);
     for (const [key, value] of Object.entries(patch)) {
       if (value == null || value === "") {
@@ -59,6 +69,9 @@ export function SourcesIndexPage() {
       } else {
         next.set(key, value);
       }
+    }
+    if (resetOffset) {
+      next.delete("offset");
     }
     setParams(next, { replace: true });
   };
@@ -81,7 +94,7 @@ export function SourcesIndexPage() {
           lgas={[]}
           showLga={false}
           showYear={false}
-          onChange={(patch) => patchParams(geoYearFacetPatch(patch))}
+          onChange={(patch) => patchParams(geoYearFacetPatch(patch), true)}
         />
       </div>
 
@@ -107,6 +120,17 @@ export function SourcesIndexPage() {
           ))}
         </ul>
       )}
+      {state.kind === "ok" && state.total > 0 ? (
+        <NumberedPager
+          total={state.total}
+          pageSize={SOURCES_PAGE_SIZE}
+          offset={offset}
+          label="Sources pages"
+          onOffsetChange={(nextOffset) =>
+            patchParams({ offset: nextOffset === 0 ? null : String(nextOffset) })
+          }
+        />
+      ) : null}
     </div>
   );
 }

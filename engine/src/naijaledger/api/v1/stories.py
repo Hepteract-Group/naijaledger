@@ -5,10 +5,11 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
-from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
+from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery, page_response
 from naijaledger.api.schemas import Page, PublicStory
 from naijaledger.stories.service import (
     StoryNotFoundError,
+    count_stories,
     get_story,
     get_story_by_slug,
     list_stories,
@@ -34,11 +35,12 @@ def list_stories_endpoint(
     offset: OffsetQuery = 0,
 ) -> Page[PublicStory]:
     items = list_stories(connection, limit=limit, offset=offset)
-    return Page(
-        items=[PublicStory.model_validate(item.model_dump()) for item in items],
+    total = count_stories(connection)
+    return page_response(
+        [PublicStory.model_validate(item.model_dump()) for item in items],
         limit=limit,
         offset=offset,
-        count=len(items),
+        total=total,
     )
 
 

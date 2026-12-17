@@ -13,6 +13,8 @@ from sqlalchemy.exc import NoResultFound
 from naijaledger.anomaly.models import Flag
 from naijaledger.anomaly.service import FlagNotFoundError, get_flag
 from naijaledger.api.schemas import (
+    PaymentFilterOptions,
+    PaymentFilterParty,
     PublicAward,
     PublicContract,
     PublicFlag,
@@ -323,18 +325,15 @@ def _row_to_contract(row: Row[Any]) -> PublicContract:
     )
 
 
-def list_public_sources(
-    connection: Connection,
+def _public_sources_where(
     *,
     status: SourceStatus | None,
-    limit: int,
-    offset: int,
     state: str | None = None,
-) -> list[PublicSource]:
+) -> tuple[str, dict[str, Any]]:
     from naijaledger.finance.geo import normalize_state_code, state_name_for_code
 
     clauses = ["1 = 1"]
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    params: dict[str, Any] = {}
     if status is not None:
         clauses.append("status = :status")
         params["status"] = status
@@ -346,7 +345,19 @@ def list_public_sources(
             clauses.append("(upper(region) = :state_code OR lower(region) = lower(:state_name))")
             params["state_code"] = code
             params["state_name"] = name
-    where_sql = " AND ".join(clauses)
+    return " AND ".join(clauses), params
+
+
+def list_public_sources(
+    connection: Connection,
+    *,
+    status: SourceStatus | None,
+    limit: int,
+    offset: int,
+    state: str | None = None,
+) -> list[PublicSource]:
+    where_sql, params = _public_sources_where(status=status, state=state)
+    params = {**params, "limit": limit, "offset": offset}
     rows = connection.execute(
         text(
             f"""
@@ -362,8 +373,38 @@ def list_public_sources(
     return [_row_to_public_source(row) for row in rows]
 
 
+def count_public_sources(
+    connection: Connection,
+    *,
+    status: SourceStatus | None,
+    state: str | None = None,
+) -> int:
+    where_sql, params = _public_sources_where(status=status, state=state)
+    row = connection.execute(
+        text(f"SELECT count(*) AS n FROM sources WHERE {where_sql}"),
+        params,
+    ).one()
+    return int(row.n)
+
+
 def get_public_source(connection: Connection, source_id: UUID) -> PublicSource:
     return to_public_source(get_source(connection, source_id))
+
+
+def _public_parties_where(
+    *,
+    party_type: str | None,
+    q: str | None,
+) -> tuple[str, dict[str, Any]]:
+    clauses = ["1 = 1"]
+    params: dict[str, Any] = {}
+    if party_type is not None:
+        clauses.append("party_type = :party_type")
+        params["party_type"] = party_type
+    if q is not None and q.strip():
+        clauses.append("canonical_name ILIKE :q")
+        params["q"] = f"%{q.strip()}%"
+    return " AND ".join(clauses), params
 
 
 def list_public_parties(
@@ -374,15 +415,8 @@ def list_public_parties(
     limit: int,
     offset: int,
 ) -> list[PublicParty]:
-    clauses = ["1 = 1"]
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
-    if party_type is not None:
-        clauses.append("party_type = :party_type")
-        params["party_type"] = party_type
-    if q is not None and q.strip():
-        clauses.append("canonical_name ILIKE :q")
-        params["q"] = f"%{q.strip()}%"
-    where_sql = " AND ".join(clauses)
+    where_sql, params = _public_parties_where(party_type=party_type, q=q)
+    params = {**params, "limit": limit, "offset": offset}
     rows = connection.execute(
         text(
             f"""
@@ -398,23 +432,34 @@ def list_public_parties(
     return [_row_to_public_party(row) for row in rows]
 
 
+def count_public_parties(
+    connection: Connection,
+    *,
+    party_type: str | None,
+    q: str | None,
+) -> int:
+    where_sql, params = _public_parties_where(party_type=party_type, q=q)
+    row = connection.execute(
+        text(f"SELECT count(*) AS n FROM parties WHERE {where_sql}"),
+        params,
+    ).one()
+    return int(row.n)
+
+
 def get_public_party(connection: Connection, party_id: UUID) -> PublicParty:
     return to_public_party(get_party(connection, party_id))
 
 
-def list_public_tenders(
-    connection: Connection,
+def _public_tenders_where(
     *,
-    limit: int,
-    offset: int,
     state: str | None = None,
     lga: str | None = None,
     year: int | None = None,
-) -> list[PublicTender]:
+) -> tuple[str, dict[str, Any]]:
     from naijaledger.finance.geo import normalize_state_code
 
     clauses = ["1 = 1"]
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    params: dict[str, Any] = {}
     if state is not None and state.strip():
         code = normalize_state_code(state.strip())
         if code is not None:
@@ -426,7 +471,20 @@ def list_public_tenders(
     if year is not None:
         clauses.append("fiscal_year = :year")
         params["year"] = year
-    where_sql = " AND ".join(clauses)
+    return " AND ".join(clauses), params
+
+
+def list_public_tenders(
+    connection: Connection,
+    *,
+    limit: int,
+    offset: int,
+    state: str | None = None,
+    lga: str | None = None,
+    year: int | None = None,
+) -> list[PublicTender]:
+    where_sql, params = _public_tenders_where(state=state, lga=lga, year=year)
+    params = {**params, "limit": limit, "offset": offset}
     rows = connection.execute(
         text(
             f"""
@@ -440,6 +498,21 @@ def list_public_tenders(
         params,
     ).all()
     return [_row_to_tender(row) for row in rows]
+
+
+def count_public_tenders(
+    connection: Connection,
+    *,
+    state: str | None = None,
+    lga: str | None = None,
+    year: int | None = None,
+) -> int:
+    where_sql, params = _public_tenders_where(state=state, lga=lga, year=year)
+    row = connection.execute(
+        text(f"SELECT count(*) AS n FROM tenders WHERE {where_sql}"),
+        params,
+    ).one()
+    return int(row.n)
 
 
 def list_public_facets(
@@ -599,6 +672,22 @@ def get_public_award(connection: Connection, award_id: UUID) -> PublicAward:
     return _row_to_award(row)
 
 
+def _public_awards_where(
+    *,
+    tender_id: UUID | None = None,
+    supplier_id: UUID | None = None,
+) -> tuple[str, dict[str, Any]]:
+    clauses = ["1 = 1"]
+    params: dict[str, Any] = {}
+    if tender_id is not None:
+        clauses.append("a.tender_id = :tender_id")
+        params["tender_id"] = tender_id
+    if supplier_id is not None:
+        clauses.append("a.supplier_id = :supplier_id")
+        params["supplier_id"] = supplier_id
+    return " AND ".join(clauses), params
+
+
 def list_public_awards(
     connection: Connection,
     *,
@@ -607,15 +696,8 @@ def list_public_awards(
     tender_id: UUID | None = None,
     supplier_id: UUID | None = None,
 ) -> list[PublicAward]:
-    clauses = ["1 = 1"]
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
-    if tender_id is not None:
-        clauses.append("a.tender_id = :tender_id")
-        params["tender_id"] = tender_id
-    if supplier_id is not None:
-        clauses.append("a.supplier_id = :supplier_id")
-        params["supplier_id"] = supplier_id
-    where_sql = " AND ".join(clauses)
+    where_sql, params = _public_awards_where(tender_id=tender_id, supplier_id=supplier_id)
+    params = {**params, "limit": limit, "offset": offset}
     rows = connection.execute(
         text(
             f"""
@@ -629,6 +711,20 @@ def list_public_awards(
         params,
     ).all()
     return [_row_to_award(row) for row in rows]
+
+
+def count_public_awards(
+    connection: Connection,
+    *,
+    tender_id: UUID | None = None,
+    supplier_id: UUID | None = None,
+) -> int:
+    where_sql, params = _public_awards_where(tender_id=tender_id, supplier_id=supplier_id)
+    row = connection.execute(
+        text(f"SELECT count(*) AS n FROM {_AWARD_FROM} WHERE {where_sql}"),
+        params,
+    ).one()
+    return int(row.n)
 
 
 def _row_to_payment(row: Row[Any]) -> PublicPayment:
@@ -658,19 +754,15 @@ _PAYMENT_PUBLIC_COLUMNS = """
 """
 
 
-def list_public_payments(
-    connection: Connection,
+def _public_payments_where(
     *,
-    limit: int,
-    offset: int,
     agency_id: UUID | None = None,
     beneficiary_id: UUID | None = None,
     q: str | None = None,
     source_ref_prefix: str | None = None,
-) -> list[PublicPayment]:
-    """Paginated public payments (federal GovSpend rows have null contract_id)."""
+) -> tuple[str, dict[str, Any]]:
     clauses = ["1 = 1"]
-    params: dict[str, Any] = {"limit": limit, "offset": offset}
+    params: dict[str, Any] = {}
     if agency_id is not None:
         clauses.append("agency_id = :agency_id")
         params["agency_id"] = agency_id
@@ -687,7 +779,27 @@ def list_public_payments(
         )
         clauses.append("source_ref LIKE :source_ref_prefix ESCAPE '\\'")
         params["source_ref_prefix"] = f"{literal}%"
-    where_sql = " AND ".join(clauses)
+    return " AND ".join(clauses), params
+
+
+def list_public_payments(
+    connection: Connection,
+    *,
+    limit: int,
+    offset: int,
+    agency_id: UUID | None = None,
+    beneficiary_id: UUID | None = None,
+    q: str | None = None,
+    source_ref_prefix: str | None = None,
+) -> list[PublicPayment]:
+    """Paginated public payments (federal GovSpend rows have null contract_id)."""
+    where_sql, params = _public_payments_where(
+        agency_id=agency_id,
+        beneficiary_id=beneficiary_id,
+        q=q,
+        source_ref_prefix=source_ref_prefix,
+    )
+    params = {**params, "limit": limit, "offset": offset}
     rows = connection.execute(
         text(
             f"""
@@ -701,6 +813,101 @@ def list_public_payments(
         params,
     ).all()
     return [_row_to_payment(row) for row in rows]
+
+
+def count_public_payments(
+    connection: Connection,
+    *,
+    agency_id: UUID | None = None,
+    beneficiary_id: UUID | None = None,
+    q: str | None = None,
+    source_ref_prefix: str | None = None,
+) -> int:
+    where_sql, params = _public_payments_where(
+        agency_id=agency_id,
+        beneficiary_id=beneficiary_id,
+        q=q,
+        source_ref_prefix=source_ref_prefix,
+    )
+    row = connection.execute(
+        text(f"SELECT count(*) AS n FROM payments WHERE {where_sql}"),
+        params,
+    ).one()
+    return int(row.n)
+
+
+def list_payment_filter_options(
+    connection: Connection,
+    *,
+    beneficiary_q: str | None = None,
+    beneficiary_limit: int = 2000,
+) -> PaymentFilterOptions:
+    """Distinct payers, recipients, and source prefixes from stored payments only."""
+    agency_rows = connection.execute(
+        text(
+            """
+            SELECT DISTINCT p.id, p.canonical_name
+            FROM payments pay
+            JOIN parties p ON p.id = pay.agency_id
+            WHERE btrim(p.canonical_name) <> ''
+            ORDER BY p.canonical_name ASC
+            """
+        ),
+    ).all()
+    agencies = [
+        PaymentFilterParty(id=row.id, name=str(row.canonical_name).strip())
+        for row in agency_rows
+        if str(row.canonical_name).strip()
+    ]
+
+    beneficiary_clauses = [
+        "pay.beneficiary_id IS NOT NULL",
+        "btrim(p.canonical_name) <> ''",
+    ]
+    beneficiary_params: dict[str, Any] = {"limit": beneficiary_limit}
+    if beneficiary_q is not None and beneficiary_q.strip():
+        beneficiary_clauses.append("p.canonical_name ILIKE :beneficiary_q")
+        beneficiary_params["beneficiary_q"] = f"%{beneficiary_q.strip()}%"
+    beneficiary_where = " AND ".join(beneficiary_clauses)
+    beneficiary_rows = connection.execute(
+        text(
+            f"""
+            SELECT DISTINCT p.id, p.canonical_name
+            FROM payments pay
+            JOIN parties p ON p.id = pay.beneficiary_id
+            WHERE {beneficiary_where}
+            ORDER BY p.canonical_name ASC
+            LIMIT :limit
+            """
+        ),
+        beneficiary_params,
+    ).all()
+    beneficiaries = [
+        PaymentFilterParty(id=row.id, name=str(row.canonical_name).strip())
+        for row in beneficiary_rows
+        if str(row.canonical_name).strip()
+    ]
+
+    prefix_rows = connection.execute(
+        text(
+            """
+            SELECT DISTINCT split_part(source_ref, ':', 1) AS prefix
+            FROM payments
+            WHERE source_ref IS NOT NULL
+              AND position(':' in source_ref) > 1
+            ORDER BY prefix ASC
+            """
+        ),
+    ).all()
+    source_prefixes = [
+        f"{str(row.prefix).strip()}:" for row in prefix_rows if str(row.prefix).strip()
+    ]
+
+    return PaymentFilterOptions(
+        agencies=agencies,
+        beneficiaries=beneficiaries,
+        source_prefixes=source_prefixes,
+    )
 
 
 def get_public_payment(connection: Connection, payment_id: UUID) -> PublicPayment:
@@ -976,10 +1183,24 @@ def get_public_contract(connection: Connection, contract_id: UUID) -> PublicCont
     return _row_to_contract(row)
 
 
-def list_public_open_flags(connection: Connection, *, limit: int) -> list[PublicFlag]:
+def list_public_open_flags(
+    connection: Connection,
+    *,
+    limit: int,
+    offset: int = 0,
+) -> list[PublicFlag]:
     from naijaledger.anomaly.service import list_open_flags
 
-    return [to_public_flag(flag) for flag in list_open_flags(connection, limit=limit)]
+    return [
+        to_public_flag(flag) for flag in list_open_flags(connection, limit=limit, offset=offset)
+    ]
+
+
+def count_public_open_flags(connection: Connection) -> int:
+    row = connection.execute(
+        text("SELECT count(*) AS n FROM flags WHERE status = 'open'"),
+    ).one()
+    return int(row.n)
 
 
 def get_public_open_flag(connection: Connection, flag_id: UUID) -> PublicFlag:
