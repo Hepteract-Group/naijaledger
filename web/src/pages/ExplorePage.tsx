@@ -303,10 +303,10 @@ export function ExplorePage() {
         ? tenders.length
         : flags.length;
 
-  // Contracts/flags text box still filters the current page only; hide archive pager then.
+  // Contracts/flags text box still filters the current page only.
   const clientPageFilterActive =
     (resource === "tenders" || resource === "flags") && Boolean(q.trim());
-  const showArchivePager = state.kind === "ok" && state.total > 0 && !clientPageFilterActive;
+  const showArchivePager = state.kind === "ok" && state.total > 0;
 
   const ledgerEmpty =
     ledgerCounts != null &&
