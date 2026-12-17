@@ -178,7 +178,7 @@ ADAPTERS_BY_URL: dict[str, AdapterSpec] = {
     ),
     BUDGET_OFFICE_URL.rstrip("/"): AdapterSpec(
         adapter_id="budget-office-appropriation",
-        method_version="budget-office-appropriation-1",
+        method_version="budget-office-appropriation-2",
         formats=frozenset({"pdf"}),
         load_kind="budget",
         to_package=None,
