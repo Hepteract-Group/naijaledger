@@ -42,3 +42,4 @@ private/
 .DS_Store
 .idea/
 *.swp
+var/
