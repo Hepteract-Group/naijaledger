@@ -25,7 +25,7 @@ import {
   officeNameOrBlank,
   pageRowCopy,
   parseBudgetLinesFilters,
-  provenancePages,
+  provenanceByEdge,
   textOrBlank,
   yearFilterOptions,
   yearFilterValue,
@@ -70,7 +70,7 @@ function BudgetLineDetailPanel({ detail, listHref }: { detail: DetailState; list
   }
 
   const { line, provenance, provenanceFailed, hasOfficePayments } = detail;
-  const pages = provenance ? provenancePages(provenance.edges) : [];
+  const edgeSlices = provenance ? provenanceByEdge(provenance) : [];
   const sourceHref = line.source_id ? `/sources/${line.source_id}` : null;
 
   return (
@@ -130,16 +130,32 @@ function BudgetLineDetailPanel({ detail, listHref }: { detail: DetailState; list
           <dd>{formatRecordedDay(line.updated_at)}</dd>
         </div>
         <div className="detail-panel__provenance">
-          <ProvenanceStrip provenance={provenance} unavailable={provenanceFailed} loading={false} />
-          {pages.length > 0 ? (
-            <p className="budget-lines-pages">
-              {pages.map((page) => (
-                <span key={page} className="provenance-strip__chip">
-                  page {page}
-                </span>
-              ))}
-            </p>
-          ) : null}
+          {provenanceFailed || !provenance || edgeSlices.length === 0 ? (
+            <ProvenanceStrip
+              provenance={provenance}
+              unavailable={provenanceFailed}
+              loading={false}
+            />
+          ) : (
+            edgeSlices.map((slice, index) => {
+              const edge = slice.edges[0];
+              return (
+                <div key={edge?.id ?? `edge-${index}`} className="budget-lines-edge">
+                  <ProvenanceStrip
+                    provenance={slice}
+                    unavailable={false}
+                    loading={false}
+                    heading={index === 0 ? "Provenance" : "Also cited"}
+                  />
+                  {edge?.page != null ? (
+                    <p className="budget-lines-pages">
+                      <span className="provenance-strip__chip">page {edge.page}</span>
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })
+          )}
         </div>
       </dl>
       <div className="budget-lines-explore">

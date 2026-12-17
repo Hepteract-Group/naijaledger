@@ -135,3 +135,24 @@ export function provenancePages(edges: readonly { page: number | null }[]): numb
   }
   return pages;
 }
+
+/** One strip model per edge so each archived page keeps its own document citation. */
+export function provenanceByEdge<
+  T extends {
+    status: "present" | "missing";
+    edge_count: number;
+    documents: readonly { id: string }[];
+    edges: readonly { id: string; document_id: string }[];
+  },
+>(provenance: T): T[] {
+  if (provenance.status !== "present" || provenance.edges.length === 0) {
+    return [provenance];
+  }
+  return provenance.edges.map((edge) => ({
+    ...provenance,
+    edge_count: 1,
+    status: "present" as const,
+    edges: [edge],
+    documents: provenance.documents.filter((doc) => doc.id === edge.document_id),
+  }));
+}

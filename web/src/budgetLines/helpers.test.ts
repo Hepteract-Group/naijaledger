@@ -4,6 +4,7 @@ import {
   formatBudgetAmount,
   officeNameOrBlank,
   parseBudgetLinesFilters,
+  provenanceByEdge,
   provenancePages,
   yearFilterOptions,
 } from "./helpers";
@@ -53,5 +54,20 @@ describe("budget line helpers", () => {
     expect(provenancePages([{ page: 1567 }, { page: 1567 }, { page: null }, { page: 4 }])).toEqual([
       1567, 4,
     ]);
+  });
+
+  it("keeps each provenance edge with its own document", () => {
+    const slices = provenanceByEdge({
+      status: "present" as const,
+      edge_count: 2,
+      documents: [{ id: "doc-a" }, { id: "doc-b" }],
+      edges: [
+        { id: "edge-a", document_id: "doc-a" },
+        { id: "edge-b", document_id: "doc-b" },
+      ],
+    });
+    expect(slices).toHaveLength(2);
+    expect(slices[0]?.documents.map((doc) => doc.id)).toEqual(["doc-a"]);
+    expect(slices[1]?.documents.map((doc) => doc.id)).toEqual(["doc-b"]);
   });
 });

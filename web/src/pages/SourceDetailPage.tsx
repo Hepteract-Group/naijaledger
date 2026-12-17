@@ -7,9 +7,11 @@ import { fetchSource, type PublicSource } from "../api/sources";
 import { ApiErrorBanner } from "../components/ApiErrorBanner";
 import { CitedSource } from "../components/CitedSource";
 
+type BudgetLinesProbe = "yes" | "no" | "unknown";
+
 type LoadState =
   | { kind: "loading" }
-  | { kind: "ok"; source: PublicSource; hasBudgetLines: boolean }
+  | { kind: "ok"; source: PublicSource; budgetLines: BudgetLinesProbe }
   | { kind: "missing" }
   | { kind: "error"; copy: ApiLoadErrorCopy };
 
@@ -25,11 +27,15 @@ export function SourceDetailPage() {
     }
     fetchSource(id)
       .then(async (source) => {
-        const hasBudgetLines = await fetchBudgetLines({ source_id: source.id, limit: 1 })
-          .then((page) => page.items.length > 0)
-          .catch(() => false);
+        let budgetLines: BudgetLinesProbe = "unknown";
+        try {
+          const page = await fetchBudgetLines({ source_id: source.id, limit: 1 });
+          budgetLines = page.items.length > 0 ? "yes" : "no";
+        } catch {
+          budgetLines = "unknown";
+        }
         if (!cancelled) {
-          setState({ kind: "ok", source, hasBudgetLines });
+          setState({ kind: "ok", source, budgetLines });
         }
       })
       .catch((error: unknown) => {
@@ -78,7 +84,7 @@ export function SourceDetailPage() {
     );
   }
 
-  const { source } = state;
+  const { source, budgetLines } = state;
   return (
     <div className="page">
       <p className="source-detail__back">
@@ -136,25 +142,31 @@ export function SourceDetailPage() {
           note: "Original registry URL",
         }}
       />
-      {state.hasBudgetLines ? (
+      {budgetLines === "yes" ? (
         <section className="source-detail__budget">
           <h2>Budget lines from this source</h2>
           <p>Open the archived federal budget lines taken from this source.</p>
         </section>
       ) : null}
+      {budgetLines === "unknown" ? (
+        <p className="placeholder">
+          Could not check whether this source has budget lines. Try again in a moment.
+        </p>
+      ) : null}
       <div className="method-cta">
         <Link className="btn btn--ghost" to="/sources">
           All sources
         </Link>
-        {state.hasBudgetLines ? (
+        {budgetLines === "yes" ? (
           <Link className="btn btn--primary" to={`/budget-lines?source_id=${source.id}`}>
             Explore the budget lines
           </Link>
-        ) : (
+        ) : null}
+        {budgetLines === "no" ? (
           <Link className="btn btn--primary" to="/explore">
             Explore data
           </Link>
-        )}
+        ) : null}
       </div>
     </div>
   );

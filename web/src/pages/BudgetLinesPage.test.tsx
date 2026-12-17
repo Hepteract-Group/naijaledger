@@ -62,7 +62,7 @@ function stubBudgetApi(options?: {
   items?: (typeof liveLine)[];
   line?: typeof liveLine;
   payments?: boolean;
-  provenance?: "present" | "missing" | "fail";
+  provenance?: "present" | "missing" | "fail" | "multi";
   listStatus?: number;
   networkFail?: boolean;
 }): void {
@@ -108,38 +108,67 @@ function stubBudgetApi(options?: {
             }),
           };
         }
+        const docA = {
+          id: "873836e0-a658-46dd-87fc-4d743ecbdf89",
+          sha256: "d209f7ccc323031b6b6d94d026d446861ea6379c8a80aca846ec672a2ae4e8f5",
+          format: "pdf",
+          source_id: sourceId,
+          source_name: "Budget Office of the Federation — Budget Documents",
+          title: "download",
+          archive_available: true,
+          source_url:
+            "https://budgetoffice.gov.ng/index.php/2026-appropriation-bill-details/2026-appropriation-bill-details/download",
+          fetched_at: "2026-12-12T14:43:20.667973Z",
+        };
+        const docB = {
+          ...docA,
+          id: "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+          sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          source_url:
+            "https://budgetoffice.gov.ng/index.php/2026-appropriation-act-details-pdf/2026-appropriation-act-details-pdf/download",
+        };
+        const edges =
+          options?.provenance === "multi"
+            ? [
+                {
+                  id: "dfe7f2ee-822b-46cd-8f49-98df26b7d3cb",
+                  document_id: docA.id,
+                  extraction_id: "a54bb55d-85f4-4451-98ca-aead077953b7",
+                  method: "pdf_table",
+                  derivation: "extracted",
+                  confidence: 1,
+                  page: 1567,
+                },
+                {
+                  id: "bbbbbbbb-cccc-dddd-eeee-ffffffffffff",
+                  document_id: docB.id,
+                  extraction_id: "cccccccc-dddd-eeee-ffff-000000000000",
+                  method: "pdf_table",
+                  derivation: "extracted",
+                  confidence: 1,
+                  page: 4,
+                },
+              ]
+            : [
+                {
+                  id: "dfe7f2ee-822b-46cd-8f49-98df26b7d3cb",
+                  document_id: docA.id,
+                  extraction_id: "a54bb55d-85f4-4451-98ca-aead077953b7",
+                  method: "pdf_table",
+                  derivation: "extracted",
+                  confidence: 1,
+                  page: 1567,
+                },
+              ];
         return {
           ok: true,
           json: async () => ({
             subject_type: "budget_line",
             subject_id: lineId,
-            edge_count: 1,
+            edge_count: edges.length,
             status: "present",
-            documents: [
-              {
-                id: "873836e0-a658-46dd-87fc-4d743ecbdf89",
-                sha256: "d209f7ccc323031b6b6d94d026d446861ea6379c8a80aca846ec672a2ae4e8f5",
-                format: "pdf",
-                source_id: sourceId,
-                source_name: "Budget Office of the Federation — Budget Documents",
-                title: "download",
-                archive_available: true,
-                source_url:
-                  "https://budgetoffice.gov.ng/index.php/2026-appropriation-bill-details/2026-appropriation-bill-details/download",
-                fetched_at: "2026-12-12T14:43:20.667973Z",
-              },
-            ],
-            edges: [
-              {
-                id: "dfe7f2ee-822b-46cd-8f49-98df26b7d3cb",
-                document_id: "873836e0-a658-46dd-87fc-4d743ecbdf89",
-                extraction_id: "a54bb55d-85f4-4451-98ca-aead077953b7",
-                method: "pdf_table",
-                derivation: "extracted",
-                confidence: 1,
-                page: 1567,
-              },
-            ],
+            documents: options?.provenance === "multi" ? [docA, docB] : [docA],
+            edges,
           }),
         };
       }
@@ -360,5 +389,75 @@ describe("Budget lines page", () => {
     fireEvent.click(await screen.findByRole("button", { name: liveLine.code }));
     const detail = await screen.findByLabelText("This budget line");
     expect(within(detail).getByText("0")).toBeTruthy();
+  });
+
+  it("cites each provenance edge with its own page and fetch URL", async () => {
+    stubMatchMedia();
+    stubBudgetApi({ provenance: "multi" });
+    window.history.pushState({}, "", `/budget-lines/${lineId}`);
+    render(<App />);
+
+    const detail = await screen.findByLabelText("This budget line");
+    expect(await within(detail).findByText("page 1567")).toBeTruthy();
+    expect(within(detail).getByText("page 4")).toBeTruthy();
+    expect(within(detail).getByText("Also cited")).toBeTruthy();
+    expect(
+      within(detail).getAllByRole("link", {
+        name: "Budget Office of the Federation — Budget Documents",
+      }).length,
+    ).toBeGreaterThanOrEqual(2);
+    const links = within(detail)
+      .getAllByRole("link")
+      .map((node) => node.getAttribute("href"));
+    expect(links).toContain(
+      "https://budgetoffice.gov.ng/index.php/2026-appropriation-bill-details/2026-appropriation-bill-details/download",
+    );
+    expect(links).toContain(
+      "https://budgetoffice.gov.ng/index.php/2026-appropriation-act-details-pdf/2026-appropriation-act-details-pdf/download",
+    );
+  });
+
+  it("does not send Explore data when the budget-lines probe fails", async () => {
+    stubMatchMedia();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(async (input: RequestInfo) => {
+        const url = String(input);
+        if (url.includes("/v1/sources/") && !url.endsWith("/v1/sources")) {
+          return {
+            ok: true,
+            json: async () => ({
+              id: sourceId,
+              name: "Budget Office of the Federation — Budget Documents",
+              url: "https://budgetoffice.gov.ng/index.php/resources/internal-resources/budget-documents",
+              jurisdiction: "federal",
+              region: null,
+              category: "budget",
+              format: "html",
+              fetch_method: "http",
+              status: "approved",
+              health_status: "unknown",
+              expected_cadence: 604800,
+              created_at: "2026-12-11T23:21:56.266964Z",
+              updated_at: "2026-12-12T14:43:20.667973Z",
+            }),
+          };
+        }
+        if (url.includes("/v1/budget-lines")) {
+          return { ok: false, status: 500 };
+        }
+        return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+      }),
+    );
+    window.history.pushState({}, "", `/sources/${sourceId}`);
+    render(<App />);
+
+    expect(
+      await screen.findByText(
+        "Could not check whether this source has budget lines. Try again in a moment.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Explore data" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Explore the budget lines" })).toBeNull();
   });
 });
