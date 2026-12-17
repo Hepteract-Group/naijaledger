@@ -212,6 +212,17 @@ def test_act_line_description_is_not_stored_as_the_office() -> None:
     assert [line.code for line in mapped.lines[1:]] == ["ERGP26132760", "ERGP27101865"]
 
 
+def test_numeric_mda_cell_does_not_take_the_line_description() -> None:
+    grid = [
+        ["CODE", "MDA", "LINE ITEM", "ACT AMOUNT"],
+        ["22020101", "0", "SALARIES AND WAGES", "1,000"],
+    ]
+    mapped = map_table_grid_to_budget_result(grid, fiscal_year=2024, page=32)
+    assert mapped.lines[0].agency_name == "0"
+    assert mapped.lines[0].code == "22020101"
+    assert mapped.lines[0].description == "SALARIES AND WAGES"
+
+
 def test_bracketed_printed_figure_is_stored() -> None:
     amount, reason = parse_budget_amount_cell("[120,000,000]")
     assert reason is None
@@ -486,6 +497,70 @@ def test_reload_updates_number_column_office_on_the_existing_row(
     assert row.code == "0513001001"
     count = db_connection.execute(text("SELECT count(*) FROM budget_lines")).scalar_one()
     assert count == 1
+
+
+def test_reload_leaves_a_shifted_office_when_the_corrected_key_is_taken(
+    db_connection: Connection,
+) -> None:
+    _source_id, document = _budget_source_and_pdf(db_connection)
+    extraction = create_extraction(
+        db_connection,
+        ExtractionCreate(
+            document_id=document.id,
+            method="pdf_table",
+            method_version="test",
+            derivation="extracted",
+            confidence=1.0,
+            ok=True,
+            payload={},
+            content_type="application/pdf",
+            content_type_conf=1.0,
+            status="parsed",
+        ),
+    )
+    provenance = ProvenanceContext(
+        document_id=document.id,
+        extraction_id=extraction.id,
+        method="pdf_table",
+        derivation="extracted",
+        confidence=1.0,
+        page=1567,
+    )
+    shifted = NormalizedBudgetLine(
+        fiscal_year=2026,
+        agency_name="0",
+        code="0513001001 NATIONAL SPORTS COMMISSION HQTRS",
+        allocated_amount=20_360_296_885_200,
+        page=1567,
+    )
+    taken = NormalizedBudgetLine(
+        fiscal_year=2026,
+        agency_name="NATIONAL SPORTS COMMISSION HQTRS",
+        code="0513001001",
+        allocated_amount=20_360_296_885_200,
+        page=1567,
+    )
+    shifted_id = upsert_budget_line(db_connection, shifted, provenance=provenance)
+    taken_id = upsert_budget_line(db_connection, taken)
+    corrected = upsert_budget_line(db_connection, taken, provenance=provenance)
+    assert corrected == shifted_id
+    assert taken_id != shifted_id
+    rows = db_connection.execute(
+        text(
+            """
+            SELECT bl.id, p.canonical_name, bl.code
+            FROM budget_lines bl
+            JOIN parties p ON p.id = bl.agency_id
+            ORDER BY p.canonical_name, bl.code
+            """
+        )
+    ).all()
+    assert len(rows) == 2
+    by_id = {str(row.id): row for row in rows}
+    assert by_id[str(shifted_id)].canonical_name == "0"
+    assert by_id[str(shifted_id)].code == "0513001001 NATIONAL SPORTS COMMISSION HQTRS"
+    assert by_id[str(taken_id)].canonical_name == "NATIONAL SPORTS COMMISSION HQTRS"
+    assert by_id[str(taken_id)].code == "0513001001"
 
 
 def test_normalize_load_budget_above_old_size_gate_still_loads(

@@ -231,12 +231,11 @@ def _office_and_code(
     *,
     agency_cell: str,
     code_cell: str,
-    description: str | None,
     default_agency: str,
 ) -> tuple[str, str]:
     if not number_column_value(agency_cell):
         return agency_cell or default_agency, code_cell
-    printed = organisation_name(code_cell) or organisation_name(description or "")
+    printed = organisation_name(code_cell)
     if printed is None:
         return agency_cell, code_cell
     printed_code = _printed_code_from_row(row, code_cell)
@@ -318,7 +317,6 @@ def map_table_grid_to_budget_result(
             [str(cell) for cell in row],
             agency_cell=_cell(row, agency_i),
             code_cell=_cell(row, code_i),
-            description=description,
             default_agency=default_agency,
         )
         if skip_reason is not None:

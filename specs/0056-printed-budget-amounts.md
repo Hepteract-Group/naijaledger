@@ -47,7 +47,7 @@ Amount parse:
 
 Do not split an unseparated digit run.
 
-Office cells on the 2024 and 2026 appropriation bill details use `NO | CODE | MDA | PERSONNEL | ...`. Docling often places the printed MDA name in the CODE cell and the PERSONNEL figure, including `0`, in the MDA cell. If the MDA cell is a number-column value and the row prints an organisation name, store that printed name as the office. If the CODE cell is the printed code followed by that name, store the printed code as the code. If the CODE cell is the organisation name and another cell starts with the printed code, store that printed code. If the row prints no organisation name, do not invent an office from the number cell.
+Office cells on the 2024 and 2026 appropriation bill details use `NO | CODE | MDA | PERSONNEL | ...`. Docling often places the printed MDA name in the CODE cell and the PERSONNEL figure, including `0`, in the MDA cell. If the MDA cell is a number-column value and the CODE cell prints an organisation name, store that printed name as the office. A line description is not an organisation name. If the CODE cell is the printed code followed by that name, store the printed code as the code. If the CODE cell is the organisation name and another cell starts with the printed code, store that printed code. If the row prints no organisation name, do not invent an office from the number cell.
 
 On reload, if the same document page already has that line under the old joined code or under the organisation name used as the code, update that row's office and code. Do not insert a second row and leave the number-column office in place.
 
@@ -80,6 +80,7 @@ Skip reasons:
 - [ ] A bill-details row whose MDA cell is `0` and whose code cell is `FOREIGN SERVICE ACADEMY (FSA)` stores that printed MDA as the office.
 - [ ] A number-column office is not kept when the row prints the MDA name.
 - [ ] A row with no printed organisation name does not gain an invented office from the number cell.
+- [ ] A numeric MDA cell does not take a multi-word line description as the office.
 - [ ] Reloading a corrected office updates the existing row.
 - [ ] A later readable row still loads after a heading skip.
 - [ ] Lint, typecheck, and tests pass on an isolated database and Memgraph `bolt://127.0.0.1:17687`.
