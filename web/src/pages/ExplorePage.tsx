@@ -303,6 +303,11 @@ export function ExplorePage() {
         ? tenders.length
         : flags.length;
 
+  // Contracts/flags text box still filters the current page only; hide archive pager then.
+  const clientPageFilterActive =
+    (resource === "tenders" || resource === "flags") && Boolean(q.trim());
+  const showArchivePager = state.kind === "ok" && state.total > 0 && !clientPageFilterActive;
+
   const ledgerEmpty =
     ledgerCounts != null &&
     ledgerCounts.parties === 0 &&
@@ -566,9 +571,11 @@ export function ExplorePage() {
 
             {showFilteredEmpty ? (
               <p className="placeholder">
-                {hasActiveFilters
-                  ? `No ${TAB_LABELS[resource].toLowerCase()} match these filters. Widen the search or clear filters.`
-                  : `No ${TAB_LABELS[resource].toLowerCase()} recorded yet.`}
+                {clientPageFilterActive
+                  ? `No ${TAB_LABELS[resource].toLowerCase()} on this page match that text. Clear the filter or turn the page.`
+                  : hasActiveFilters
+                    ? `No ${TAB_LABELS[resource].toLowerCase()} match these filters. Widen the search or clear filters.`
+                    : `No ${TAB_LABELS[resource].toLowerCase()} recorded yet.`}
               </p>
             ) : (
               <div className="explore-table-wrap">
@@ -703,12 +710,13 @@ export function ExplorePage() {
                 </table>
               </div>
             )}
-            {state.kind === "ok" && state.total > 0 ? (
+            {showArchivePager ? (
               <NumberedPager
                 total={state.total}
                 pageSize={EXPLORE_PAGE_SIZE}
                 offset={offset}
                 label={`${TAB_LABELS[resource]} pages`}
+                copy="Pages follow the archive order. Sort reorders this page only."
                 onOffsetChange={(nextOffset) =>
                   patchParams({ offset: nextOffset === 0 ? null : String(nextOffset) })
                 }

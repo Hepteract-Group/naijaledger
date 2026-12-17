@@ -100,10 +100,10 @@ export function PaymentPartyFilter({
     const base = role === "agency" ? preload : options;
     const merged = [...base];
     if (selectedId && !merged.some((party) => party.id === selectedId)) {
-      merged.push({
-        id: selectedId,
-        name: selectedName || "Selected organisation",
-      });
+      const label = selectedName?.trim();
+      if (label) {
+        merged.push({ id: selectedId, name: label });
+      }
     }
     return sortByDisplayLabel(merged, (party) => party.name);
   }, [role, preload, options, selectedId, selectedName]);

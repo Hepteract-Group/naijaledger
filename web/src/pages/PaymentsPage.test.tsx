@@ -475,6 +475,7 @@ describe("Payments page", () => {
       ),
     ).toBeTruthy();
     expect(within(paidByAgain).queryByText(agencyId)).toBeNull();
+    expect(within(paidByAgain).queryByText("Selected organisation")).toBeNull();
   });
 
   it("treats a malformed payment id as not in the archive", async () => {

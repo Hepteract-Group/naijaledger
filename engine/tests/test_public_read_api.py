@@ -1438,6 +1438,40 @@ def test_payments_list_detail_and_provenance(
     assert by_agency.json()["count"] == 1
     assert by_agency.json()["total"] == 1
 
+    for index in range(3):
+        db_connection.execute(
+            text(
+                """
+                INSERT INTO payments (
+                    contract_id, agency_id, beneficiary_id, amount, currency, paid_at,
+                    purpose, source_ref, meta
+                ) VALUES (
+                    NULL, :agency_id, :beneficiary_id, :amount, 'NGN',
+                    TIMESTAMPTZ '2026-10-01T00:00:00Z' + (:index * INTERVAL '1 day'),
+                    :purpose, :source_ref, '{}'::jsonb
+                )
+                """
+            ),
+            {
+                "agency_id": agency.id,
+                "beneficiary_id": beneficiary.id,
+                "amount": 1000 + index,
+                "index": index,
+                "purpose": f"Paged fuel tranche {index}",
+                "source_ref": f"govspend:PAY-PAGE-{index}",
+            },
+        )
+    paged = api_client.get(
+        "/v1/payments",
+        params={"agency_id": str(agency.id), "q": "Paged fuel", "limit": 2, "offset": 0},
+    )
+    assert paged.status_code == 200
+    paged_body = paged.json()
+    assert paged_body["count"] == 2
+    assert paged_body["limit"] == 2
+    assert paged_body["total"] == 3
+    assert paged_body["total"] > paged_body["count"]
+
     filters = api_client.get("/v1/payments/filter-options")
     assert filters.status_code == 200
     filter_body = filters.json()

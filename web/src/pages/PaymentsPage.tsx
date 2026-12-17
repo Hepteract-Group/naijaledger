@@ -278,8 +278,8 @@ export function PaymentsPage() {
   }, [paymentId]);
 
   const sourceOptions = useMemo(
-    () => sourceFilterOptionsFromPrefixes(sourcePrefixes, filters.sourceRefPrefix),
-    [sourcePrefixes, filters.sourceRefPrefix],
+    () => sourceFilterOptionsFromPrefixes(sourcePrefixes),
+    [sourcePrefixes],
   );
 
   const openPayment = (id: string) => {

@@ -96,7 +96,6 @@ export function sourcePrefixLabel(prefix: string): string {
 /** Build Source filter options from prefixes that exist in the archive. Never invent. */
 export function sourceFilterOptionsFromPrefixes(
   prefixes: readonly string[],
-  selectedPrefix: string,
 ): { value: string; label: string }[] {
   const unique = new Set<string>();
   for (const prefix of prefixes) {
@@ -104,9 +103,6 @@ export function sourceFilterOptionsFromPrefixes(
     if (trimmed) {
       unique.add(trimmed);
     }
-  }
-  if (selectedPrefix) {
-    unique.add(selectedPrefix);
   }
   const sorted = [...unique].sort(compareDisplayLabels);
   return [

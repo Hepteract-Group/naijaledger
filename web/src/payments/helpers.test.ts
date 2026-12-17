@@ -51,13 +51,13 @@ describe("payments helpers", () => {
   });
 
   it("lists only stored source prefixes, All first, A–Z, with GovSpend credit when present", () => {
-    const options = sourceFilterOptionsFromPrefixes(["treasury:", "govspend:"], "");
+    const options = sourceFilterOptionsFromPrefixes(["treasury:", "govspend:"]);
     expect(options.map((option) => option.label)).toEqual([
       "All sources",
       "BudgIT GovSpend",
       "treasury:",
     ]);
-    expect(sourceFilterOptionsFromPrefixes([], "").map((option) => option.label)).toEqual([
+    expect(sourceFilterOptionsFromPrefixes([]).map((option) => option.label)).toEqual([
       "All sources",
     ]);
   });
