@@ -267,6 +267,24 @@ def _header_row_index(grid: list[list[str]]) -> int:
     return 0
 
 
+def _is_appropriation_banner(cell: str) -> bool:
+    norm = _norm_header(cell)
+    return "appropriation" in norm or norm in {"act amount", "amount", "total allocation"}
+
+
+def _agency_from_title_rows(grid: list[list[str]], header_i: int) -> str | None:
+    """Return the printed MDA name from rows above the column header."""
+    for row in grid[:header_i]:
+        for cell in row:
+            text = str(cell).strip()
+            if not text or _is_appropriation_banner(text):
+                continue
+            printed = organisation_name(text)
+            if printed is not None:
+                return printed
+    return None
+
+
 def _unit_scale_from_headers(headers: list[str]) -> int:
     joined = " ".join(_norm_header(h) for h in headers)
     if "000" in joined or "thousand" in joined:
@@ -276,8 +294,15 @@ def _unit_scale_from_headers(headers: list[str]) -> int:
     return 1
 
 
-def _stable_synthetic_code(*, agency: str, description: str | None, amount: int | None) -> str:
-    material = f"{agency}|{description or ''}|{amount or 0}"
+def _stable_synthetic_code(
+    *,
+    agency: str,
+    description: str | None,
+    amount: int | None,
+    printed_code: str = "",
+    split_index: int = 0,
+) -> str:
+    material = f"{agency}|{printed_code}|{split_index}|{description or ''}|{amount or 0}"
     digest = hashlib.sha256(material.encode("utf-8")).hexdigest()[:12]
     return f"SYN-{digest}"
 
@@ -302,6 +327,7 @@ def map_table_grid_to_budget_result(
     if amount_i is None and desc_i is None and code_i is None:
         return BudgetMapResult(lines=[], skipped=[])
     unit_scale = _unit_scale_from_headers(headers)
+    table_agency = _agency_from_title_rows(grid, header_i) or default_agency
 
     lines: list[NormalizedBudgetLine] = []
     skipped: list[BudgetAmountSkip] = []
@@ -317,7 +343,7 @@ def map_table_grid_to_budget_result(
             [str(cell) for cell in row],
             agency_cell=_cell(row, agency_i),
             code_cell=_cell(row, code_i),
-            default_agency=default_agency,
+            default_agency=table_agency,
         )
         if skip_reason is not None:
             skipped.append(
@@ -341,7 +367,13 @@ def map_table_grid_to_budget_result(
             elif len(amounts) == 1 and explicit_code:
                 code = explicit_code
             else:
-                code = _stable_synthetic_code(agency=agency, description=description, amount=amount)
+                code = _stable_synthetic_code(
+                    agency=agency,
+                    description=description,
+                    amount=amount,
+                    printed_code=explicit_code,
+                    split_index=index,
+                )
             if description is None and amount is None and not explicit_code:
                 continue
             lines.append(

@@ -31,7 +31,7 @@ Proof: Project store `docs/budget-amount-skips.md`.
 
 ## 3. Design
 
-Docling tables for the 2024 Act sample start with an MDA title row. The mapper searches the first rows for a header that names a code or line item and an amount column. Data rows start after that header.
+Docling tables for the 2024 Act sample start with an MDA title row. The mapper searches the first rows for a header that names a code or line item and an amount column. Data rows start after that header. When the header is not row 0, the printed organisation name in the title row is the office for that table. The appropriation banner cell is not an office.
 
 Amount parse:
 
@@ -41,7 +41,7 @@ Amount parse:
 4. One remaining figure is that amount, in kobo.
 5. Repeated identical figures are that one amount.
 6. Different figures become separate lines, in cell order. The joined digit string is not stored.
-7. If code tokens and figures have the same count, zip them. Otherwise each split line gets a synthetic code from agency, description, and that figure, so the natural key does not collapse two amounts onto one code.
+7. If code tokens and figures have the same count, zip them. Otherwise each split line gets a synthetic code from agency, printed code, split index, description, and that figure, so the natural key does not collapse two amounts onto one code or across MDAs.
 8. A cell with no figure and no digits is skipped as `amount_heading`.
 9. A cell whose digits cannot be read as printed figures is skipped as `amount_unreadable`.
 
@@ -68,6 +68,8 @@ Skip reasons:
 ## 5. Acceptance criteria
 
 - [ ] A header row after an MDA title row is used for code, description, and amount columns.
+- [ ] The printed MDA in an Act title row is stored as the office for that table's lines.
+- [ ] Two Act tables with the same economic code keep both amounts under their printed MDAs.
 - [ ] `ACT AMOUNT` and `AMOUNT` invent no figure and skip as `amount_heading`.
 - [ ] `ONGOING 330,800,332` stores `330,800,332` naira in kobo.
 - [ ] `AMOUNT 23,733,096` stores that figure.

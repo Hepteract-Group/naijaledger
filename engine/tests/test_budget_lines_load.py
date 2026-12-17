@@ -95,6 +95,7 @@ def test_header_row_after_mda_title_maps_printed_columns() -> None:
     ]
     mapped = map_table_grid_to_budget_result(grid, fiscal_year=2024, page=32)
     assert mapped.skipped == []
+    assert {line.agency_name for line in mapped.lines} == {"STATE HOUSE - HQTRS"}
     assert [line.allocated_amount for line in mapped.lines] == [
         6_671_933_300,
         642_717_300,
@@ -197,7 +198,7 @@ def test_bill_details_number_column_is_not_stored_as_the_office() -> None:
     assert mapped.lines[2].code == "220201"
 
 
-def test_act_line_description_is_not_stored_as_the_office() -> None:
+def test_act_title_row_is_the_office_and_line_description_is_not() -> None:
     grid = [
         ["0111001001", "CODE OF CONDUCT BUREAU", "2024 APPROPRIATION"],
         ["CODE", "LINE ITEM", "ACT AMOUNT"],
@@ -205,11 +206,51 @@ def test_act_line_description_is_not_stored_as_the_office() -> None:
         ["ERGP26132760 ERGP27101865", "OFFICE STATIONERIES / COMPUTER CONSUMABLES", "1,000 2,000"],
     ]
     mapped = map_table_grid_to_budget_result(grid, fiscal_year=2024, page=32)
-    assert mapped.lines[0].agency_name == "Federal Government of Nigeria"
+    assert mapped.lines[0].agency_name == "CODE OF CONDUCT BUREAU"
     assert mapped.lines[0].code == "22020101"
     assert mapped.lines[0].description == "SALARIES AND WAGES"
-    assert {line.agency_name for line in mapped.lines} == {"Federal Government of Nigeria"}
+    assert {line.agency_name for line in mapped.lines} == {"CODE OF CONDUCT BUREAU"}
     assert [line.code for line in mapped.lines[1:]] == ["ERGP26132760", "ERGP27101865"]
+
+
+def test_two_act_titles_keep_distinct_offices_and_amounts() -> None:
+    docling = {
+        "tables": [
+            {
+                "data": {
+                    "grid": [
+                        ["0111001001", "STATE HOUSE - HQTRS", "2024 APPROPRIATION"],
+                        ["CODE", "LINE ITEM", "ACT AMOUNT"],
+                        ["22020101", "SALARIES AND WAGES", "1,000"],
+                        ["22020302", "BOOKS", "100 200"],
+                    ]
+                },
+                "prov": [{"page_no": 32}],
+            },
+            {
+                "data": {
+                    "grid": [
+                        ["0111001001", "CODE OF CONDUCT BUREAU", "2024 APPROPRIATION"],
+                        ["CODE", "LINE ITEM", "ACT AMOUNT"],
+                        ["22020101", "SALARIES AND WAGES", "3,000"],
+                        ["22020302", "BOOKS", "100 200"],
+                    ]
+                },
+                "prov": [{"page_no": 33}],
+            },
+        ]
+    }
+    mapped = map_docling_dict_to_budget_result(docling, fiscal_year=2024)
+    by_office = {line.agency_name: line for line in mapped.lines if line.code == "22020101"}
+    assert by_office["STATE HOUSE - HQTRS"].allocated_amount == 100_000
+    assert by_office["CODE OF CONDUCT BUREAU"].allocated_amount == 300_000
+    books = [line for line in mapped.lines if line.description == "BOOKS"]
+    assert len(books) == 4
+    assert {line.agency_name for line in books} == {
+        "STATE HOUSE - HQTRS",
+        "CODE OF CONDUCT BUREAU",
+    }
+    assert len({line.code for line in books}) == 4
 
 
 def test_numeric_mda_cell_does_not_take_the_line_description() -> None:
