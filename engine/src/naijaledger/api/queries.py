@@ -16,6 +16,9 @@ from naijaledger.api.schemas import (
     PaymentFilterOptions,
     PaymentFilterParty,
     PublicAward,
+    PublicBudgetLine,
+    PublicBudgetLineProvenance,
+    PublicBudgetLineProvenanceEdge,
     PublicContract,
     PublicFlag,
     PublicJourneyAward,
@@ -1150,6 +1153,264 @@ def get_public_subject_provenance(
         status=base.status,
         documents=base.documents,
         edges=base.edges,
+    )
+
+
+class BudgetLineNotFoundError(LookupError):
+    pass
+
+
+def document_slug_from_url(url: str | None) -> str | None:
+    """Last meaningful fetch-path segment. Strip a trailing download. Never invent."""
+    if not isinstance(url, str):
+        return None
+    trimmed = url.strip()
+    if not trimmed:
+        return None
+    path = trimmed.split("?", 1)[0].rstrip("/")
+    parts = [part for part in path.split("/") if part]
+    if parts and parts[-1].lower() == "download":
+        parts = parts[:-1]
+    if not parts:
+        return None
+    slug = parts[-1].strip()
+    return slug or None
+
+
+_BUDGET_LINE_SELECT = """
+    bl.id, bl.fiscal_year, bl.agency_id, p.canonical_name AS agency_name,
+    bl.code, bl.description, bl.allocated_amount, bl.revised_amount,
+    bl.released_amount, bl.utilised_amount, bl.currency, bl.jurisdiction,
+    bl.region, bl.created_at, bl.updated_at,
+    src.source_id, src.source_name
+"""
+
+_BUDGET_LINE_FROM = """
+    FROM budget_lines bl
+    LEFT JOIN parties p ON p.id = bl.agency_id
+    LEFT JOIN LATERAL (
+        SELECT d.source_id, s.name AS source_name
+        FROM provenance_edges pe
+        JOIN documents d ON d.id = pe.document_id
+        JOIN sources s ON s.id = d.source_id
+        WHERE pe.subject_type = 'budget_line' AND pe.subject_id = bl.id
+        ORDER BY pe.created_at ASC, pe.id ASC
+        LIMIT 1
+    ) src ON true
+"""
+
+_DOCUMENT_SLUG_SQL = """
+    CASE
+        WHEN fr.url ~* '/download/?$' THEN
+            regexp_replace(regexp_replace(fr.url, '/download/?$', '', 'i'), '^.*/', '')
+        ELSE
+            regexp_replace(rtrim(fr.url, '/'), '^.*/', '')
+    END
+"""
+
+
+def _row_to_budget_line(row: Row[Any]) -> PublicBudgetLine:
+    mapping = row._mapping
+    name = mapping["agency_name"]
+    agency_name = name.strip() if isinstance(name, str) and name.strip() else None
+    source_name = mapping["source_name"]
+    return PublicBudgetLine(
+        id=mapping["id"],
+        fiscal_year=mapping["fiscal_year"],
+        agency_id=mapping["agency_id"],
+        agency_name=agency_name,
+        code=mapping["code"],
+        description=mapping["description"],
+        allocated_amount=mapping["allocated_amount"],
+        revised_amount=mapping["revised_amount"],
+        released_amount=mapping["released_amount"],
+        utilised_amount=mapping["utilised_amount"],
+        currency=mapping["currency"],
+        jurisdiction=mapping["jurisdiction"],
+        region=mapping["region"],
+        source_id=mapping["source_id"],
+        source_name=source_name.strip()
+        if isinstance(source_name, str) and source_name.strip()
+        else None,
+        created_at=mapping["created_at"],
+        updated_at=mapping["updated_at"],
+    )
+
+
+def _public_budget_lines_where(
+    *,
+    q: str | None = None,
+    year: int | None = None,
+    agency_id: UUID | None = None,
+    jurisdiction: str | None = None,
+    document: str | None = None,
+    source_id: UUID | None = None,
+) -> tuple[str, dict[str, Any]]:
+    clauses = ["1 = 1"]
+    params: dict[str, Any] = {}
+    if q is not None and q.strip():
+        clauses.append("(bl.code ILIKE :q OR bl.description ILIKE :q)")
+        params["q"] = f"%{q.strip()}%"
+    if year is not None:
+        clauses.append("bl.fiscal_year = :year")
+        params["year"] = year
+    if agency_id is not None:
+        clauses.append("bl.agency_id = :agency_id")
+        params["agency_id"] = agency_id
+    if jurisdiction is not None and jurisdiction.strip():
+        clauses.append("bl.jurisdiction = :jurisdiction")
+        params["jurisdiction"] = jurisdiction.strip()
+    if source_id is not None:
+        clauses.append(
+            """
+            EXISTS (
+                SELECT 1
+                FROM provenance_edges pe
+                JOIN documents d ON d.id = pe.document_id
+                WHERE pe.subject_type = 'budget_line'
+                  AND pe.subject_id = bl.id
+                  AND d.source_id = :source_id
+            )
+            """
+        )
+        params["source_id"] = source_id
+    if document is not None and document.strip():
+        clauses.append(
+            f"""
+            EXISTS (
+                SELECT 1
+                FROM provenance_edges pe
+                JOIN documents d ON d.id = pe.document_id
+                JOIN fetch_records fr ON fr.id = d.first_fetch_id
+                WHERE pe.subject_type = 'budget_line'
+                  AND pe.subject_id = bl.id
+                  AND {_DOCUMENT_SLUG_SQL} = :document
+            )
+            """
+        )
+        params["document"] = document.strip()
+    return " AND ".join(clauses), params
+
+
+def count_public_budget_lines(
+    connection: Connection,
+    *,
+    q: str | None = None,
+    year: int | None = None,
+    agency_id: UUID | None = None,
+    jurisdiction: str | None = None,
+    document: str | None = None,
+    source_id: UUID | None = None,
+) -> int:
+    where_sql, params = _public_budget_lines_where(
+        q=q,
+        year=year,
+        agency_id=agency_id,
+        jurisdiction=jurisdiction,
+        document=document,
+        source_id=source_id,
+    )
+    row = connection.execute(
+        text(f"SELECT count(*) AS n FROM budget_lines bl WHERE {where_sql}"),
+        params,
+    ).one()
+    return int(row.n)
+
+
+def list_public_budget_lines(
+    connection: Connection,
+    *,
+    limit: int,
+    offset: int,
+    q: str | None = None,
+    year: int | None = None,
+    agency_id: UUID | None = None,
+    jurisdiction: str | None = None,
+    document: str | None = None,
+    source_id: UUID | None = None,
+) -> list[PublicBudgetLine]:
+    where_sql, params = _public_budget_lines_where(
+        q=q,
+        year=year,
+        agency_id=agency_id,
+        jurisdiction=jurisdiction,
+        document=document,
+        source_id=source_id,
+    )
+    params = {**params, "limit": limit, "offset": offset}
+    rows = connection.execute(
+        text(
+            f"""
+            SELECT {_BUDGET_LINE_SELECT}
+            {_BUDGET_LINE_FROM}
+            WHERE {where_sql}
+            ORDER BY bl.fiscal_year DESC, p.canonical_name ASC NULLS LAST, bl.code ASC, bl.id ASC
+            LIMIT :limit OFFSET :offset
+            """
+        ),
+        params,
+    ).all()
+    return [_row_to_budget_line(row) for row in rows]
+
+
+def get_public_budget_line(connection: Connection, budget_line_id: UUID) -> PublicBudgetLine:
+    row = connection.execute(
+        text(
+            f"""
+            SELECT {_BUDGET_LINE_SELECT}
+            {_BUDGET_LINE_FROM}
+            WHERE bl.id = :budget_line_id
+            """
+        ),
+        {"budget_line_id": budget_line_id},
+    ).first()
+    if row is None:
+        raise BudgetLineNotFoundError(str(budget_line_id))
+    return _row_to_budget_line(row)
+
+
+def get_public_budget_line_provenance(
+    connection: Connection,
+    budget_line_id: UUID,
+) -> PublicBudgetLineProvenance:
+    get_public_budget_line(connection, budget_line_id)
+    base = _provenance_from_where(
+        connection,
+        where_sql="pe.subject_type = :subject_type AND pe.subject_id = :subject_id",
+        params={"subject_type": "budget_line", "subject_id": budget_line_id},
+    )
+    edge_rows = connection.execute(
+        text(
+            """
+            SELECT
+                pe.id, pe.document_id, pe.extraction_id, pe.method,
+                pe.derivation, pe.confidence, pe.page
+            FROM provenance_edges pe
+            WHERE pe.subject_type = :subject_type AND pe.subject_id = :subject_id
+            ORDER BY pe.created_at ASC, pe.id ASC
+            """
+        ),
+        {"subject_type": "budget_line", "subject_id": budget_line_id},
+    ).all()
+    edges = [
+        PublicBudgetLineProvenanceEdge(
+            id=row.id,
+            document_id=row.document_id,
+            extraction_id=row.extraction_id,
+            method=row.method,
+            derivation=row.derivation,
+            confidence=float(row.confidence),
+            page=row.page,
+        )
+        for row in edge_rows
+    ]
+    return PublicBudgetLineProvenance(
+        subject_type="budget_line",
+        subject_id=budget_line_id,
+        edge_count=len(edges),
+        status="present" if edges else "missing",
+        documents=base.documents,
+        edges=edges,
     )
 
 

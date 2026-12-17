@@ -8,6 +8,7 @@ import "./styles/scrolly.css";
 import "./styles/explore.css";
 import "./styles/payments.css";
 import "./styles/pager.css";
+import "./styles/budget-lines.css";
 import "./styles/graph.css";
 import "./styles/map.css";
 import "./styles/dossier.css";

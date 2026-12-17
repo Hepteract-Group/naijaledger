@@ -230,6 +230,30 @@ class PublicContract(BaseModel):
     updated_at: datetime
 
 
+class PublicBudgetLine(BaseModel):
+    """Public appropriation line (spec 0057). Amounts are integer kobo."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    fiscal_year: int
+    agency_id: UUID
+    agency_name: str | None = None
+    code: str
+    description: str | None = None
+    allocated_amount: ValueAmountKobo = None
+    revised_amount: ValueAmountKobo = None
+    released_amount: ValueAmountKobo = None
+    utilised_amount: ValueAmountKobo = None
+    currency: str
+    jurisdiction: str
+    region: str | None = None
+    source_id: UUID | None = None
+    source_name: str | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
 class PublicPayment(BaseModel):
     """Public payment row (journey embeds + `/v1/payments` list).
 
@@ -322,6 +346,23 @@ class PublicProvenanceEdgeStub(BaseModel):
     method: str
     derivation: str
     confidence: float
+
+
+class PublicBudgetLineProvenanceEdge(PublicProvenanceEdgeStub):
+    """Budget-line provenance edge. Page is the archived PDF page when stored."""
+
+    page: int | None = None
+
+
+class PublicBudgetLineProvenance(BaseModel):
+    """Subject provenance for one budget line. Never invents edges."""
+
+    subject_type: str
+    subject_id: UUID
+    edge_count: int
+    status: Literal["present", "missing"]
+    documents: list[PublicJourneyDocument]
+    edges: list[PublicBudgetLineProvenanceEdge]
 
 
 class PublicJourneyProvenance(BaseModel):
