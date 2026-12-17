@@ -70,6 +70,7 @@ function party(id: string, name: string) {
 function stubPaymentsApi(options?: {
   items?: (typeof livePayment)[];
   laterPageItems?: (typeof livePayment)[];
+  listTotal?: number;
   listStatus?: number;
   networkFail?: boolean;
   paymentStatus?: number;
@@ -84,6 +85,25 @@ function stubPaymentsApi(options?: {
       if (options?.networkFail) {
         throw new TypeError("Failed to fetch");
       }
+      if (url.includes("/v1/payments/filter-options")) {
+        return {
+          ok: true,
+          json: async () => ({
+            agencies: [
+              {
+                id: agencyId,
+                name: "OFFICE OF THE SPECIAL ADVISER TO THE PRESIDENT ON NIGER DELTA",
+              },
+              { id: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb1", name: "AAA Paying Agency" },
+            ],
+            beneficiaries: [
+              { id: beneficiaryId, name: "JONAI NIGERIA ENTERPRISES LTD" },
+              { id: "cccccccc-cccc-cccc-cccc-ccccccccccc1", name: "AAA Recipient Co" },
+            ],
+            source_prefixes: ["govspend:"],
+          }),
+        };
+      }
       if (url.includes("/v1/payments?") || url.endsWith("/v1/payments")) {
         if (options?.listStatus) {
           return { ok: false, status: options.listStatus };
@@ -91,6 +111,9 @@ function stubPaymentsApi(options?: {
         const parsed = new URL(url, "http://local.test");
         const offset = Number(parsed.searchParams.get("offset") ?? "0");
         const pageItems = offset > 0 && options?.laterPageItems ? options.laterPageItems : items;
+        const total =
+          options?.listTotal ??
+          (options?.laterPageItems != null ? items.length + 1 : pageItems.length);
         return {
           ok: true,
           json: async () => ({
@@ -98,6 +121,7 @@ function stubPaymentsApi(options?: {
             limit: 50,
             offset,
             count: pageItems.length,
+            total,
           }),
         };
       }
@@ -194,10 +218,14 @@ function stubPaymentsApi(options?: {
             limit: 50,
             offset: 0,
             count: 2,
+            total: 2,
           }),
         };
       }
-      return { ok: true, json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }) };
+      return {
+        ok: true,
+        json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
+      };
     }),
   );
 }
@@ -214,11 +242,13 @@ describe("Payments page", () => {
     expect(screen.getByText("Live")).toBeTruthy();
     expect(await screen.findByText("8,837,210 NGN")).toBeTruthy();
     expect(screen.getByText("19 Jun 2026")).toBeTruthy();
+    const table = await screen.findByRole("table");
     expect(
-      await screen.findByText("OFFICE OF THE SPECIAL ADVISER TO THE PRESIDENT ON NIGER DELTA"),
+      await within(table).findByText(
+        "OFFICE OF THE SPECIAL ADVISER TO THE PRESIDENT ON NIGER DELTA",
+      ),
     ).toBeTruthy();
-    expect(screen.getByText("JONAI NIGERIA ENTERPRISES LTD")).toBeTruthy();
-    const table = screen.getByRole("table");
+    expect(within(table).getByText("JONAI NIGERIA ENTERPRISES LTD")).toBeTruthy();
     expect(within(table).getByText("BudgIT GovSpend")).toBeTruthy();
     expect(screen.queryByText(/20,?000/)).toBeNull();
     expect(screen.queryByText(/demo/i)).toBeNull();
@@ -361,78 +391,91 @@ describe("Payments page", () => {
     expect(new URLSearchParams(window.location.search).get("q")).toBe("janitorial cleaning");
   });
 
-  it("keeps Next available on a full page and Previous on a later empty page", async () => {
+  it("shows page count and jumps to a numbered page", async () => {
     stubMatchMedia();
     const fullPage = Array.from({ length: 50 }, (_, index) => ({
       ...livePayment,
       id: `11111111-1111-1111-1111-${String(index).padStart(12, "0")}`,
       purpose: `Archive payment ${index}`,
     }));
-    stubPaymentsApi({ items: fullPage, laterPageItems: [] });
+    const secondPage = [
+      {
+        ...livePayment,
+        id: "22222222-2222-2222-2222-222222222222",
+        purpose: "Second page payment",
+      },
+    ];
+    stubPaymentsApi({ items: fullPage, laterPageItems: secondPage, listTotal: 51 });
     window.history.pushState({}, "", "/payments");
     render(<App />);
     await screen.findByRole("table");
-    expect(screen.getByRole("button", { name: "Next" })).toHaveProperty("disabled", false);
+    expect(await screen.findByText(/Page 1 of 2/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Page 2" })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
-    expect(await screen.findByText("No payments on this page.")).toBeTruthy();
-    expect(screen.queryByText("No payments are in this archive yet.")).toBeNull();
-    expect(screen.getByRole("button", { name: "Previous" })).toHaveProperty("disabled", false);
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+    expect(await screen.findByText("Second page payment")).toBeTruthy();
+    expect(await screen.findByText(/Page 2 of 2/)).toBeTruthy();
+    expect(window.location.search).toContain("offset=50");
 
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
     expect(await screen.findByRole("table")).toBeTruthy();
+    expect(await screen.findByText(/Page 1 of 2/)).toBeTruthy();
   });
 
-  it("writes Paid by and Paid to into the URL and keeps a failed lookup visible", async () => {
+  it("lists real paying organisations and recipients in the filters", async () => {
     stubMatchMedia();
     stubPaymentsApi();
     window.history.pushState({}, "", "/payments");
     render(<App />);
     await screen.findByRole("table");
 
-    fireEvent.change(screen.getByRole("searchbox", { name: "Paid by name search" }), {
-      target: { value: "niger delta" },
-    });
+    const paidBy = screen.getByRole("combobox", { name: "Paid by" }) as HTMLSelectElement;
     await waitFor(() => {
+      expect(within(paidBy).getByText("AAA Paying Agency")).toBeTruthy();
       expect(
-        screen
-          .getByRole("combobox", { name: "Paid by" })
-          .querySelector(`option[value="${agencyId}"]`),
+        within(paidBy).getByText("OFFICE OF THE SPECIAL ADVISER TO THE PRESIDENT ON NIGER DELTA"),
       ).toBeTruthy();
     });
-    fireEvent.change(screen.getByRole("combobox", { name: "Paid by" }), {
-      target: { value: agencyId },
-    });
+    const paidByLabels = [...paidBy.querySelectorAll("option")].map((option) => option.textContent);
+    expect(paidByLabels[0]).toBe("All paying organisations");
+    expect(paidByLabels.slice(1)).toEqual([
+      "AAA Paying Agency",
+      "OFFICE OF THE SPECIAL ADVISER TO THE PRESIDENT ON NIGER DELTA",
+    ]);
+
+    fireEvent.change(paidBy, { target: { value: agencyId } });
     await waitFor(() => {
       expect(window.location.search).toContain(`agency_id=${agencyId}`);
     });
 
-    fireEvent.change(screen.getByRole("searchbox", { name: "Paid to name search" }), {
-      target: { value: "jonai" },
-    });
+    const paidTo = screen.getByRole("combobox", { name: "Paid to" }) as HTMLSelectElement;
     await waitFor(() => {
-      expect(
-        screen
-          .getByRole("combobox", { name: "Paid to" })
-          .querySelector(`option[value="${beneficiaryId}"]`),
-      ).toBeTruthy();
+      expect(within(paidTo).getByText("AAA Recipient Co")).toBeTruthy();
+      expect(within(paidTo).getByText("JONAI NIGERIA ENTERPRISES LTD")).toBeTruthy();
     });
-    fireEvent.change(screen.getByRole("combobox", { name: "Paid to" }), {
-      target: { value: beneficiaryId },
-    });
+    fireEvent.change(paidTo, { target: { value: beneficiaryId } });
     await waitFor(() => {
       expect(window.location.search).toContain(`beneficiary_id=${beneficiaryId}`);
     });
+
+    const source = screen.getByRole("combobox", { name: "Source" }) as HTMLSelectElement;
+    const sourceLabels = [...source.querySelectorAll("option")].map((option) => option.textContent);
+    expect(sourceLabels).toEqual(["All sources", "BudgIT GovSpend"]);
 
     cleanup();
     stubPaymentsApi({ partyLookupFail: true });
     window.history.pushState({}, "", `/payments?agency_id=${agencyId}`);
     render(<App />);
     expect(await screen.findByRole("table")).toBeTruthy();
-    const paidBy = screen.getByRole("combobox", { name: "Paid by" }) as HTMLSelectElement;
-    expect(paidBy.value).toBe(agencyId);
-    expect(within(paidBy).getByText("Selected organisation")).toBeTruthy();
-    expect(within(paidBy).queryByText(agencyId)).toBeNull();
+    const paidByAgain = screen.getByRole("combobox", { name: "Paid by" }) as HTMLSelectElement;
+    expect(paidByAgain.value).toBe(agencyId);
+    expect(
+      within(paidByAgain).getByText(
+        "OFFICE OF THE SPECIAL ADVISER TO THE PRESIDENT ON NIGER DELTA",
+      ),
+    ).toBeTruthy();
+    expect(within(paidByAgain).queryByText(agencyId)).toBeNull();
+    expect(within(paidByAgain).queryByText("Selected organisation")).toBeNull();
   });
 
   it("treats a malformed payment id as not in the archive", async () => {

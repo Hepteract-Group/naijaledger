@@ -5,14 +5,21 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
-from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
+from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery, page_response
 from naijaledger.api.queries import (
     PaymentNotFoundError,
+    count_public_payments,
     get_public_payment,
     get_public_subject_provenance,
+    list_payment_filter_options,
     list_public_payments,
 )
-from naijaledger.api.schemas import Page, PublicPayment, PublicSubjectProvenance
+from naijaledger.api.schemas import (
+    Page,
+    PaymentFilterOptions,
+    PublicPayment,
+    PublicSubjectProvenance,
+)
 
 router = APIRouter(tags=["payments"])
 
@@ -24,7 +31,7 @@ router = APIRouter(tags=["payments"])
     description=(
         "Canonical payments including federal GovSpend rows (often null contract_id). "
         "Amounts are integer kobo. Credit BudgIT GovSpend when source_ref starts with "
-        "govspend:. No meta blob on the wire."
+        "govspend:. No meta blob on the wire. `total` is the filtered archive size."
     ),
 )
 def list_payments_endpoint(
@@ -60,7 +67,42 @@ def list_payments_endpoint(
         q=q,
         source_ref_prefix=source_ref_prefix,
     )
-    return Page(items=items, limit=limit, offset=offset, count=len(items))
+    total = count_public_payments(
+        connection,
+        agency_id=agency_id,
+        beneficiary_id=beneficiary_id,
+        q=q,
+        source_ref_prefix=source_ref_prefix,
+    )
+    return page_response(items, limit=limit, offset=offset, total=total)
+
+
+@router.get(
+    "/payments/filter-options",
+    response_model=PaymentFilterOptions,
+    summary="Payment filter option lists",
+    description=(
+        "Distinct paying organisations, recipients, and source_ref prefixes that appear "
+        "on stored payments. Never invents organisations or sources. Beneficiaries may be "
+        "narrowed with beneficiary_q (still payments-derived only)."
+    ),
+)
+def payment_filter_options_endpoint(
+    connection: Annotated[Connection, Depends(get_connection)],
+    beneficiary_q: Annotated[
+        str | None,
+        Query(description="Optional ILIKE filter on recipient canonical_name"),
+    ] = None,
+    beneficiary_limit: Annotated[
+        int,
+        Query(ge=1, le=5000, description="Max recipients returned (A–Z)"),
+    ] = 2000,
+) -> PaymentFilterOptions:
+    return list_payment_filter_options(
+        connection,
+        beneficiary_q=beneficiary_q,
+        beneficiary_limit=beneficiary_limit,
+    )
 
 
 @router.get(

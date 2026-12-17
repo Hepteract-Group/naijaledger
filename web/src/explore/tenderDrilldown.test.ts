@@ -387,6 +387,7 @@ describe("resolveTenderDrilldown", () => {
               limit: 50,
               offset: 0,
               count: 2,
+              total: 2,
             }),
           };
         }
@@ -510,7 +511,7 @@ describe("resolveTenderDrilldown", () => {
         if (url.includes("/v1/awards")) {
           return {
             ok: true,
-            json: async () => ({ items: [], limit: 50, offset: 0, count: 0 }),
+            json: async () => ({ items: [], limit: 50, offset: 0, count: 0, total: 0 }),
           };
         }
         if (url.includes("/provenance")) {

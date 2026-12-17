@@ -2,7 +2,10 @@ export type Page<T> = {
   items: T[];
   limit: number;
   offset: number;
+  /** Length of this page (items.length). */
   count: number;
+  /** Filtered archive total for numbered pagination. */
+  total: number;
 };
 
 export function buildQuery(params: Record<string, string | number | undefined | null>): string {

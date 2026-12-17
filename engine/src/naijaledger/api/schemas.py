@@ -23,7 +23,26 @@ class Page(BaseModel, Generic[T]):
     items: list[T]
     limit: int
     offset: int
-    count: int
+    count: int = Field(description="Length of this page (len(items)).")
+    total: int = Field(
+        description=(
+            "Filtered archive total matching the same filters as this page. "
+            "Used for numbered pagination. Not invented."
+        ),
+    )
+
+
+class PaymentFilterParty(BaseModel):
+    id: UUID
+    name: str
+
+
+class PaymentFilterOptions(BaseModel):
+    """Distinct paying orgs, recipients, and source_ref prefixes from stored payments."""
+
+    agencies: list[PaymentFilterParty]
+    beneficiaries: list[PaymentFilterParty]
+    source_prefixes: list[str]
 
 
 class PublicSource(BaseModel):

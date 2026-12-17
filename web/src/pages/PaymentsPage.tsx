@@ -4,11 +4,18 @@ import { isApiFailure } from "../api/client";
 import { fetchContract, type PublicContract } from "../api/contracts";
 import { describeApiLoadError, type ApiLoadErrorCopy } from "../api/failureMessage";
 import { fetchParty } from "../api/parties";
-import { fetchPayment, fetchPayments, type PublicPayment } from "../api/payments";
+import {
+  fetchPayment,
+  fetchPaymentFilterOptions,
+  fetchPayments,
+  type PaymentFilterParty,
+  type PublicPayment,
+} from "../api/payments";
 import { ApiErrorBanner } from "../components/ApiErrorBanner";
 import { CitedSource } from "../components/CitedSource";
 import { DataModeBanner } from "../components/DataModeBanner";
-import { PartyNameFilter } from "../components/PartyNameFilter";
+import { NumberedPager } from "../components/NumberedPager";
+import { PaymentPartyFilter } from "../components/PaymentPartyFilter";
 import { SubjectProvenanceStrip } from "../components/SubjectProvenanceStrip";
 import {
   BLANK,
@@ -21,14 +28,14 @@ import {
   parsePaymentsFilters,
   partyNameOrBlank,
   paymentSourceLabel,
-  sourceFilterOptions,
+  sourceFilterOptionsFromPrefixes,
   uniquePartyIds,
 } from "../payments/helpers";
 
 type ListState =
   | { kind: "loading" }
   | { kind: "error"; copy: ApiLoadErrorCopy }
-  | { kind: "ok"; items: PublicPayment[] };
+  | { kind: "ok"; items: PublicPayment[]; total: number };
 
 type DetailState =
   | { kind: "idle" }
@@ -151,6 +158,9 @@ export function PaymentsPage() {
   const [list, setList] = useState<ListState>({ kind: "loading" });
   const [names, setNames] = useState<Record<string, string>>({});
   const [detail, setDetail] = useState<DetailState>({ kind: "idle" });
+  const [agencies, setAgencies] = useState<PaymentFilterParty[]>([]);
+  const [beneficiaries, setBeneficiaries] = useState<PaymentFilterParty[]>([]);
+  const [sourcePrefixes, setSourcePrefixes] = useState<string[]>([]);
 
   const listQueryKey = `${filters.q}|${filters.agencyId}|${filters.beneficiaryId}|${filters.sourceRefPrefix}|${filters.offset}`;
   const filtersOn = hasPaymentsFilters(filters);
@@ -172,6 +182,25 @@ export function PaymentsPage() {
 
   useEffect(() => {
     let cancelled = false;
+    void fetchPaymentFilterOptions({ beneficiary_limit: 2000 })
+      .then((data) => {
+        if (cancelled) {
+          return;
+        }
+        setAgencies(data.agencies);
+        setBeneficiaries(data.beneficiaries);
+        setSourcePrefixes(data.source_prefixes);
+      })
+      .catch(() => {
+        /* filter chrome is optional; list still works */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
     setList({ kind: "loading" });
     void fetchPayments({
       limit: PAYMENTS_PAGE_SIZE,
@@ -185,7 +214,7 @@ export function PaymentsPage() {
         if (cancelled) {
           return;
         }
-        setList({ kind: "ok", items: page.items });
+        setList({ kind: "ok", items: page.items, total: page.total });
         const resolved = await loadPartyNames(uniquePartyIds(page.items));
         if (!cancelled) {
           setNames((current) => ({ ...current, ...resolved }));
@@ -248,10 +277,10 @@ export function PaymentsPage() {
     };
   }, [paymentId]);
 
-  const sourceOptions = useMemo(() => {
-    const rows = list.kind === "ok" ? list.items : [];
-    return sourceFilterOptions(rows, filters.sourceRefPrefix);
-  }, [list, filters.sourceRefPrefix]);
+  const sourceOptions = useMemo(
+    () => sourceFilterOptionsFromPrefixes(sourcePrefixes),
+    [sourcePrefixes],
+  );
 
   const openPayment = (id: string) => {
     const search = params.toString();
@@ -264,10 +293,8 @@ export function PaymentsPage() {
     list.kind === "ok" && list.items.length === 0 && !filtersOn && filters.offset === 0;
   const showFilteredEmpty =
     list.kind === "ok" && list.items.length === 0 && filtersOn && filters.offset === 0;
-  const canGoNext = list.kind === "ok" && list.items.length === PAYMENTS_PAGE_SIZE;
-  const canGoPrev = filters.offset > 0;
   const showTable = list.kind === "ok" && list.items.length > 0;
-  const showPager = list.kind === "ok" && (list.items.length > 0 || filters.offset > 0);
+  const showPager = list.kind === "ok" && list.total > 0;
 
   return (
     <div className="page page--payments">
@@ -290,24 +317,29 @@ export function PaymentsPage() {
             onChange={(event) => patchParams({ q: event.target.value || null }, true)}
           />
         </label>
-        <PartyNameFilter
+        <PaymentPartyFilter
+          role="agency"
           label="Paid by"
           allLabel="All paying organisations"
           searchPlaceholder="Type a paying organisation"
           selectedId={filters.agencyId}
+          preload={agencies}
           onSelect={(id) => patchParams({ agency_id: id }, true)}
         />
-        <PartyNameFilter
+        <PaymentPartyFilter
+          role="beneficiary"
           label="Paid to"
           allLabel="All recipients"
           searchPlaceholder="Type a recipient"
           selectedId={filters.beneficiaryId}
+          preload={beneficiaries}
           onSelect={(id) => patchParams({ beneficiary_id: id }, true)}
         />
         <label className="explore-field">
           <span>Source</span>
           <select
             value={filters.sourceRefPrefix}
+            aria-label="Source"
             onChange={(event) =>
               patchParams({ source_ref_prefix: event.target.value || null }, true)
             }
@@ -390,31 +422,16 @@ export function PaymentsPage() {
             ) : (
               <p className="placeholder">No payments on this page.</p>
             )}
-            {showPager ? (
-              <div className="payments-pager">
-                <button
-                  type="button"
-                  className="btn btn--ghost"
-                  disabled={!canGoPrev}
-                  onClick={() => {
-                    const previous = Math.max(0, filters.offset - PAYMENTS_PAGE_SIZE);
-                    patchParams({ offset: previous === 0 ? null : String(previous) });
-                  }}
-                >
-                  Previous
-                </button>
-                <button
-                  type="button"
-                  className="btn btn--ghost"
-                  disabled={!canGoNext}
-                  onClick={() =>
-                    patchParams({ offset: String(filters.offset + PAYMENTS_PAGE_SIZE) })
-                  }
-                >
-                  Next
-                </button>
-                <p className="payments-pager__copy">{pageRowCopy(list.items.length)}</p>
-              </div>
+            {showPager && list.kind === "ok" ? (
+              <NumberedPager
+                total={list.total}
+                pageSize={PAYMENTS_PAGE_SIZE}
+                offset={filters.offset}
+                copy={pageRowCopy(list.items.length)}
+                onOffsetChange={(nextOffset) =>
+                  patchParams({ offset: nextOffset === 0 ? null : String(nextOffset) })
+                }
+              />
             ) : null}
           </div>
 

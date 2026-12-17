@@ -20,11 +20,13 @@ The founder accepted `docs/payments-screen-design.md` (Project store) on 2026-12
 
 Reuse Explore’s kicker, civic title, lede, control bar, table, right-hand detail panel, kobo formatter, and provenance strip.
 
-List order stays the API order (`paid_at` descending, blanks last). Page size 50. Previous / Next. Filters live in the URL (`q`, `agency_id`, `beneficiary_id`, `source_ref_prefix`, `offset`).
+List order stays the API order (`paid_at` descending, blanks last). Page size 50. Numbered pagination uses API `total` (Page N of M + jump links). Filters live in the URL (`q`, `agency_id`, `beneficiary_id`, `source_ref_prefix`, `offset`).
 
-Party names come from `GET /v1/parties/{id}`. Failed lookup stays blank. Do not show party UUIDs as names.
+Paid by / Paid to / Source options come from `GET /v1/payments/filter-options` (distinct values from stored payments only). Dropdowns sort A–Z with All… first. Never invent organisations or sources.
 
-When `source_ref` starts with `govspend:`, credit **BudgIT GovSpend**.
+Party names on rows come from `GET /v1/parties/{id}`. Failed lookup stays blank. Do not show party UUIDs as names.
+
+When `source_ref` starts with `govspend:`, credit **BudgIT GovSpend** (only if that prefix exists in the archive).
 
 No demo, sample, fixture, or seed wording. Never swap in sample payments. Never keep a Live pill over a failed load.
 
@@ -32,7 +34,7 @@ No demo, sample, fixture, or seed wording. Never swap in sample payments. Never 
 
 Payment row (spec 0023): `id`, `contract_id`, `agency_id`, `beneficiary_id`, `amount` (kobo), `currency`, `paid_at`, `purpose`, `source_ref`, `created_at`, `updated_at`.
 
-List envelope: `{ items, limit, offset, count }`. `count` is this page length, not the archive size.
+List envelope: `{ items, limit, offset, count, total }`. `count` is this page length; `total` is the filtered archive size for numbered pages.
 
 Contract lookup `GET /v1/contracts/{id}` may show `status` and `signed_at` when those values exist.
 
@@ -46,7 +48,8 @@ Provenance: `GET /v1/payments/{id}/provenance`. Reuse `ProvenanceStrip`. This ro
 - [ ] Missing facts render as `—` (or stay blank in the table). No invented names or totals
 - [ ] GovSpend `source_ref` shows **BudgIT GovSpend**
 - [ ] Filters send only `q`, `agency_id`, `beneficiary_id`, `source_ref_prefix`; URL is shareable
-- [ ] Next stays available while this page returned 50 rows. No “page N of M”
+- [ ] Paid by / Paid to / Source list real stored values (A–Z, All first); no invented orgs/sources
+- [ ] Pager shows page count and numbered jumps from API `total`
 - [ ] Purpose opens `/payments/{id}` with **This payment** and the provenance strip
 - [ ] Unknown id: **This payment is not in the archive.**
 - [ ] Empty / error copy matches the accepted design. No Live pill on a failed load

@@ -28,4 +28,5 @@ def list_map_states_endpoint(
     year: Annotated[int | None, Query(ge=1900, le=2100)] = None,
 ) -> Page[PublicMapState]:
     items = list_public_map_states(connection, year=year)
-    return Page(items=items, limit=len(items), offset=0, count=len(items))
+    n = len(items)
+    return Page(items=items, limit=n, offset=0, count=n, total=n)

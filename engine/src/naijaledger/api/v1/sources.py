@@ -5,8 +5,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.engine import Connection
 
 from naijaledger.api.deps import get_connection
-from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery
-from naijaledger.api.queries import get_public_source, list_public_sources
+from naijaledger.api.pagination import DEFAULT_LIMIT, LimitQuery, OffsetQuery, page_response
+from naijaledger.api.queries import count_public_sources, get_public_source, list_public_sources
 from naijaledger.api.schemas import Page, PublicSource
 from naijaledger.sources.errors import SourceNotFoundError
 from naijaledger.sources.types import SourceStatus
@@ -32,7 +32,8 @@ def list_sources_endpoint(
         limit=limit,
         offset=offset,
     )
-    return Page(items=items, limit=limit, offset=offset, count=len(items))
+    total = count_public_sources(connection, status=status_filter, state=state)
+    return page_response(items, limit=limit, offset=offset, total=total)
 
 
 @router.get("/sources/{source_id}", response_model=PublicSource)

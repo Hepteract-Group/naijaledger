@@ -115,7 +115,12 @@ def upsert_open_flag(connection: Connection, draft: FlagDraft) -> Flag | None:
     return _row_to_flag(row)
 
 
-def list_open_flags(connection: Connection, *, limit: int = 100) -> list[Flag]:
+def list_open_flags(
+    connection: Connection,
+    *,
+    limit: int = 100,
+    offset: int = 0,
+) -> list[Flag]:
     rows = connection.execute(
         text(
             f"""
@@ -123,10 +128,10 @@ def list_open_flags(connection: Connection, *, limit: int = 100) -> list[Flag]:
             FROM flags
             WHERE status = 'open'
             ORDER BY created_at ASC
-            LIMIT :limit
+            LIMIT :limit OFFSET :offset
             """
         ),
-        {"limit": limit},
+        {"limit": limit, "offset": offset},
     ).all()
     return [_row_to_flag(row) for row in rows]
 

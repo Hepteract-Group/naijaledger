@@ -12,6 +12,7 @@ export type StoriesPage = {
   limit: number;
   offset: number;
   count: number;
+  total: number;
 };
 
 export function fetchStories(

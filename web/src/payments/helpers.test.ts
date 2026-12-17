@@ -10,7 +10,7 @@ import {
   parsePaymentsFilters,
   partyNameOrBlank,
   paymentSourceLabel,
-  sourceFilterOptions,
+  sourceFilterOptionsFromPrefixes,
   uniquePartyIds,
 } from "./helpers";
 
@@ -50,15 +50,15 @@ describe("payments helpers", () => {
     expect(contractSlot("c1", { status: null, signed_at: null })).toBe(BLANK);
   });
 
-  it("offers GovSpend plus prefixes that actually exist on this page", () => {
-    const options = sourceFilterOptions(
-      [{ source_ref: "govspend:1" }, { source_ref: "treasury:9" }, { source_ref: null }],
-      "",
-    );
+  it("lists only stored source prefixes, All first, A–Z, with GovSpend credit when present", () => {
+    const options = sourceFilterOptionsFromPrefixes(["treasury:", "govspend:"]);
     expect(options.map((option) => option.label)).toEqual([
       "All sources",
       "BudgIT GovSpend",
       "treasury:",
+    ]);
+    expect(sourceFilterOptionsFromPrefixes([]).map((option) => option.label)).toEqual([
+      "All sources",
     ]);
   });
 
