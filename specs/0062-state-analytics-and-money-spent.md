@@ -79,7 +79,7 @@ After `approve_publish`:
 - The state page shows a **Reviewed contribution** with the published amount and the source named (the accepted URL, or the source title if a human recorded one).
 - Several accepted contributions stay as a list. Do not add them together and do not write the sum into Money spent.
 
-PII: collect the minimum. Contact is optional and exists so a reviewer can follow up, so it is stored as given on the quarantine row rather than hashed away. Only human reviewers may read quarantine rows, including contact and follow-up text. Public reads omit those fields. Do not log contact. Rate-limit submit. Keep quarantine rows no longer than needed for review; rejected rows may be deleted after the review is recorded.
+PII: collect the minimum. Contact is optional and exists so a reviewer can follow up, so it is stored as given on the quarantine row rather than hashed away. Contact and follow-up text are encrypted at rest. Only human reviewers may read quarantine rows, including contact and follow-up text, through the authenticated review path for `review_decisions` with `subject_type='state_spend_contribution'`. There is no public quarantine list or public quarantine detail route. An unauthenticated request for a quarantine row is denied and returns no contact or follow-up text. Public reads omit those fields. Do not log contact. Rate-limit submit. After a review decision is recorded, clear `contact` on that quarantine row. Rejected rows may then be deleted. Do not keep contact after the decision.
 
 ## 4. Data contracts / schemas
 
@@ -87,6 +87,9 @@ PII: collect the minimum. Contact is optional and exists so a reviewer can follo
 GET /v1/analytics/states/{code}     # spec 0063; official blanks as null
 POST /v1/analytics/states/{code}/spend-contributions
 GET  /v1/analytics/states/{code}   # never includes unpublished contributions
+
+Reviewer-only quarantine read: authenticated review path for `review_decisions`
+(`subject_type='state_spend_contribution'`). Not a public `/v1/analytics/*` route.
 ```
 
 Submit body:
@@ -113,7 +116,7 @@ Quarantine table `state_spend_contributions` (later migration):
 | claimed_amount_kobo | BIGINT nullable; never copied to the public state read on submit |
 | published_amount_kobo | BIGINT nullable; set only when a human publishes the amount read from the accepted source |
 | source_label | TEXT nullable; human-recorded source name, else the URL is the public name |
-| contact | TEXT nullable; never on public reads |
+| contact | TEXT nullable; encrypted at rest; never on public reads; cleared after the review decision is recorded |
 | status | `submitted` \| `rejected` \| `needs_more_evidence` \| `source_accepted` \| `published` |
 | created_at | timestamptz |
 
@@ -124,8 +127,8 @@ money_spent_kobo: null;  // until the archive stores a state spend figure
 reviewed_contributions: Array<{
   id: string;
   amount_kobo: number;
-  source_url: string;
-  source_label: string;  // named source
+  source_url: string | null;  // null when a human recorded only a source title
+  source_label: string;  // named source; at least one of source_url or source_label
   caption: "Reviewed contribution. Not the official state money-spent total.";
 }>;
 ```
@@ -142,9 +145,11 @@ reviewed_contributions: Array<{
 - [ ] Submit requires a follow-up request or a source URL. Public copy says “follow-up request”, not “MR”.
 - [ ] `javascript:`, `file:`, localhost, private-network literals, userinfo URLs, and hosts that resolve to private or CGNAT addresses are rejected.
 - [ ] Public submit stores an allowed URL without fetching it.
+- [ ] Any later reviewer or agent fetch of a contributed URL uses the same scheme, userinfo, literal-address, and DNS checks before the request.
 - [ ] Public state GET does not return contribution contact, claimed amount, follow-up text, or unpublished source text.
-- [ ] Quarantine rows are not on a public list route. Only a human reviewer may read quarantine rows, including contact and follow-up text. Submit is rate-limited.
-- [ ] Contact is optional, stored for reviewer follow-up, omitted from public reads, and not written to logs. The implementation PR names a quarantine retention period. After a review decision is recorded, a rejected row may be deleted or have contact cleared.
+- [ ] Quarantine rows are not on a public list route. Only a human reviewer may read quarantine rows, including contact and follow-up text, through the authenticated review path. An unauthenticated request for a quarantine row is denied and returns no contact or follow-up text. Submit is rate-limited.
+- [ ] Contact is optional, stored for reviewer follow-up, encrypted at rest, omitted from public reads, and not written to logs. After a review decision is recorded, contact on that row is cleared. A rejected row may then be deleted.
+- [ ] A published reviewed contribution names the source with `source_url`, `source_label`, or both. `source_url` may be null when only a human-recorded title is public.
 - [ ] After human `approve_publish`, the public page shows a reviewed contribution with the sourced amount and the source named, labelled as not the official money-spent total.
 - [ ] Reviewed contributions are not summed into official money spent.
 - [ ] `approve_publish` / source acceptance rejects `agent:` and `system:` reviewers.

@@ -40,7 +40,8 @@ Year field per metric:
 | Tender totals | `tenders.fiscal_year` | Excluded from a year filter; counted in `tender_blank_year_count` |
 | Payments recorded | year of `payments.paid_at` | Excluded from a year filter; counted in `payments_blank_year_count` |
 | Federal allocated | `budget_lines.fiscal_year` | Excluded from a year filter; counted in `federal_allocated_blank_year_count` |
-| Award count | year of `awards.awarded_at` when present | Excluded from a year filter; counted in `award_blank_year_count` on series reads |
+| Award count | year of `awards.awarded_at` when present | Excluded from a year filter; counted in `award_blank_year_count` |
+| Signed-deal count | year of `contracts.signed_at` when a public count exists | Excluded from a year filter; counted in `signed_deal_blank_year_count` when the count is public |
 
 State filter on overview:
 
@@ -50,18 +51,26 @@ State filter on overview:
 | Federal allocated | null, reason: loaded budget lines are federal |
 | Tender totals | sum for that `state_code` |
 | Payments recorded | null, reason: payments have no state |
+| Award count | count of awards whose tender `state_code` matches, via `awards.tender_id` → `tenders.state_code`. Awards whose tender has no stored state are excluded and counted in `award_blank_state_count` |
+| Signed-deal count | same join through `contracts.award_id` → `awards.tender_id` → `tenders.state_code` when a public count exists; otherwise remains null. Missing tender state is excluded and counted in `signed_deal_blank_state_count` when the count is public |
 
 `record_type` uses the table in spec 0060. Metrics outside the selected type are null with a reason.
 
+Awards have no stored state column. Do not invent a state from supplier address or party name. Signed deals have no stored state column either; use the same tender join when a public count is returned.
+
 `record_type` query values match spec 0060: `all`, `contracts`, `awards`, `signed_deals`, `payments`, `budget_lines`. Default is `all`.
 
-Compare: `none` returns one overview. `previous_year` requires `year` and returns `compare_overview` for `year - 1`. `another_state` requires `compare_state` and returns `compare_overview` for that state. A side with no rows stays null. Do not invent zeros.
+Compare: `none` returns one overview. `previous_year` without `year` is rejected with HTTP 400. With `year` set it returns `compare_overview` for `year - 1`. `another_state` without `state` or without `compare_state` is rejected with HTTP 400. With both codes set it returns `compare_overview` for `compare_state`. Both sides use the same `year` and `record_type`. A side with no rows stays null. Do not invent zeros.
+
+State page year: `GET /v1/analytics/states/{code}?year=` filters tender totals, tender count, LGA-as-stored groups, and supplier award counts with `tenders.fiscal_year`. Blank-year tender rows are excluded. Award year still uses `awards.awarded_at` when that field is present. Do not apply a payment or budget year to a state page figure that those tables cannot honour.
 
 Sums use stored kobo integers. Null amounts are omitted from the sum and counted in `blank_amount_count`.
 
 Tender totals: `SUM(tenders.value_amount)` where `state_code` matches, same rule as spec 0035 `contract_volume`. OpenAPI and response captions say tender totals.
 
-Federal allocated: `SUM(budget_lines.allocated)` on `jurisdiction=federal`. Some descriptions are TOTAL lines. The response includes `federal_allocated_sum_kobo` labelled as the sum of stored allocated amounts, plus `federal_total_like_description_count` for lines whose description contains `TOTAL` (case-insensitive). Do not present the sum as a cleaned national budget until a later spec excludes totals.
+Federal allocated: `SUM(budget_lines.allocated_amount)` on `jurisdiction=federal`. Some descriptions are TOTAL lines. The response includes `federal_allocated_sum_kobo` labelled as the sum of stored allocated amounts, plus `federal_total_like_description_count` for lines whose description contains `TOTAL` (case-insensitive). Do not present the sum as a cleaned national budget until a later spec excludes totals.
+
+Signed-deal count: there is no public signed-deal list (`GET /v1/contracts` list was absent). Until a public count exists, `signed_deal_count` is null with reason “no public signed-deal list”. Do not count contracts in the browser. If a later public aggregate can count stored `contracts` rows, year uses `contracts.signed_at`.
 
 No category dimension.
 
@@ -91,10 +100,17 @@ type AnalyticsOverview = {
   tender_blank_amount_count: number;
   payments_recorded_kobo: number | null;     // national; null if state filter set
   payments_recorded_unavailable_reason: string | null;
+  award_count: number | null;
+  award_blank_year_count: number;
+  award_blank_state_count: number;
+  signed_deal_count: number | null;
+  signed_deal_unavailable_reason: string | null;
+  signed_deal_blank_year_count: number;
+  signed_deal_blank_state_count: number;
   tender_blank_year_count: number;
   payments_blank_year_count: number;
   federal_allocated_blank_year_count: number;
-  source_families: string[];  // e.g. tender records, BudgIT GovSpend payments, federal budget lines
+  source_families: string[];  // e.g. tender records, award records, BudgIT GovSpend payments, federal budget lines
   compare: "none" | "previous_year" | "another_state";
   compare_overview: AnalyticsOverview | null;  // nested row uses compare=none and compare_overview=null
   honesty: AnalyticsHonesty[];
@@ -108,8 +124,8 @@ type AnalyticsState = {
   reviewed_contributions: Array<{
     id: string;
     amount_kobo: number;
-    source_url: string;
-    source_label: string;
+    source_url: string | null;  // required unless source_label is set
+    source_label: string;  // named source; at least one of source_url or source_label
     caption: string;  // "Reviewed contribution. Not the official state money-spent total."
   }>;
   state_allocated_kobo: null;
@@ -137,6 +153,8 @@ type AnalyticsSeries = {
 
 Series `group_by=paid_month` is national payments only. A state filter on that series returns empty points and an unavailable reason.
 
+Series `metric=award_count` with `group_by=state` groups by `tenders.state_code` through `awards.tender_id`. Awards whose tender has no stored state are omitted from state groups and counted in `blank_count`. Do not group awards by supplier address.
+
 Row caps: supplier lists default 50, max 200. Series groups max 200 keys; remainder omitted with `truncated: true` if needed.
 
 ## 5. Acceptance criteria (testable)
@@ -145,14 +163,17 @@ Row caps: supplier lists default 50, max 200. Series groups max 200 keys; remain
 - [ ] Overview captions include **tender totals** for that metric.
 - [ ] `payments_recorded_kobo` is null when `state` is set, with a reason that payments have no state.
 - [ ] `federal_allocated_sum_kobo` is null when `state` is set, with a reason that loaded budget lines are federal.
-- [ ] Year filter uses `tenders.fiscal_year`, payment `paid_at` year, `budget_lines.fiscal_year`, and `awards.awarded_at` year as named above. Blank-year rows are excluded and counted.
-- [ ] `record_type=payments` nulls tender totals; `record_type=contracts` nulls payments recorded. Other record types follow the spec 0060 table: metrics outside the selected type are null with a reason.
+- [ ] Year filter uses `tenders.fiscal_year`, payment `paid_at` year, `budget_lines.fiscal_year`, `awards.awarded_at` year, and `contracts.signed_at` year when a public signed-deal count exists. Blank-year rows are excluded and counted. Federal allocated sums `budget_lines.allocated_amount`.
+- [ ] State page `year` filters tender totals and LGA-as-stored groups with `tenders.fiscal_year`. Supplier award counts use `awards.awarded_at` year when that field is present.
+- [ ] `record_type=payments` nulls tender totals; `record_type=contracts` nulls payments recorded. `record_type=awards` returns `award_count` and nulls tender totals, payments recorded, and federal allocated. `record_type=signed_deals` returns `signed_deal_count` when a public count exists; otherwise `signed_deal_count` is null with reason “no public signed-deal list”. Other record types follow the spec 0060 table: metrics outside the selected type are null with a reason.
 - [ ] `money_in_kobo` stays null when `state` is set.
-- [ ] `compare=previous_year` with `year=2024` returns `compare_overview` for 2023 when that year has data. `compare=previous_year` without `year` is rejected or ignored with a reason. `compare=another_state` without `compare_state` is rejected.
+- [ ] Award counts with `state` set use `awards.tender_id` → `tenders.state_code`. Awards with a missing tender state are excluded and counted.
+- [ ] Series `metric=award_count&group_by=state` uses the same tender join. It does not invent a state from the supplier.
+- [ ] `compare=previous_year` with `year=2024` returns `compare_overview` for 2023 when that year has data. `compare=previous_year` without `year` is HTTP 400. `compare=another_state` without `state` or without `compare_state` is HTTP 400. Both compare sides use the same year and record type.
 - [ ] A series with more than 200 groups omits the remainder and sets `truncated: true`.
 - [ ] Overview `source_families` names the archive source family for each shown total.
 - [ ] State `money_spent_kobo`, `money_in_kobo`, `state_allocated_kobo`, and `lga_spend_kobo` are null, including after a reviewed contribution is published.
-- [ ] `reviewed_contributions` is empty until a human publishes a contribution, then lists amount, named source, and the caption that it is not official money spent.
+- [ ] `reviewed_contributions` is empty until a human publishes a contribution, then lists amount, named source (`source_url`, `source_label`, or both), and the caption that it is not official money spent. `source_url` may be null when only a title is public.
 - [ ] Unpublished contributions are absent from the public state read.
 - [ ] `lga_as_stored` is non-null only for EK and BE in fixture data that has LGA text; other codes return null.
 - [ ] Supplier `name` equals stored party `canonical_name`.

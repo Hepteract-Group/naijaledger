@@ -57,23 +57,25 @@ Record type changes which totals stay on screen. A metric that the selected type
 | --- | --- | --- |
 | All | Every total that has data, under the state and year rules in spec 0063 | Metrics the archive cannot answer |
 | Contracts | Tender totals, tender count, tender charts | Payments recorded, federal allocated, money in |
-| Awards | Award count and award charts | Tender totals, payments recorded, federal allocated |
-| Signed deals | Signed-deal count when a public count exists; otherwise blank with “no public signed-deal list” | Tender totals presented as signed-deal value |
+| Awards | `award_count` and award charts from spec 0063 | Tender totals, payments recorded, federal allocated |
+| Signed deals | `signed_deal_count` when a public count exists; otherwise blank with “no public signed-deal list” | Tender totals presented as signed-deal value |
 | Payments | National payments recorded | Tender totals, federal allocated; state-filtered payments stay blank |
 | Budget lines | Federal allocated | Tender totals, payments recorded |
+
+Award count and signed-deal count are record-type figures, not a fifth money total. They come from spec 0063 `GET /v1/analytics/overview`.
 
 Compare draws two sides only when both sides have data for the metric. If one side is blank, that side stays blank. Do not invent a zero for a missing year or state.
 
 - None: one set of totals and charts.
-- Previous year: requires a selected Year. Compares that year with the year before, using the year field for each metric in spec 0063. If Year is All, Previous year stays unused and the page says a year must be chosen.
-- Another state: requires `compare_state`. Tender totals and other state-capable metrics show both states. Payments recorded stay blank for both sides, with the reason that payments have no state.
+- Previous year: requires a selected Year. Compares that year with the year before, using the year field for each metric in spec 0063. If Year is All, the page does not send `compare=previous_year`; Previous year stays unused and the page says a year must be chosen. The API rejects `compare=previous_year` without `year`.
+- Another state: requires a selected State and `compare_state`. Both sides use the same year and record type. Tender totals and other state-capable metrics show both states. Payments recorded stay blank for both sides, with the reason that payments have no state. If State is All, Another state stays unused and the page says a state must be chosen. The API rejects `compare=another_state` without `state` or without `compare_state`.
 
 Four totals, each with a caption that names the record and the archive source family (tender records, BudgIT GovSpend payments, federal budget lines). Do not invent a document page for an aggregate.
 
 | Slot | What the number is | Live status (18 Dec 2026) |
 | --- | --- | --- |
 | Money in | Receipts or allocations into states | Blank until FAAC or other receipt figures are loaded (#197) |
-| Budget allocated | Sum of stored `allocated` on federal budget lines | Present as a **federal** total only. Caption: federal budget lines. State pages leave this blank. |
+| Budget allocated | Sum of stored `allocated_amount` on federal budget lines | Present as a **federal** total only. Caption: federal budget lines. State pages leave this blank. |
 | Tender totals | `SUM(tenders.value_amount)` for the filter | Present where amounts exist. Caption: **tender totals**, not contract value as cash paid, not payments. |
 | Payments recorded | Sum of stored payment amounts for the filter | National figure present. Not a state figure. Caption: recorded payments, not “this budget funded that payment”. |
 
@@ -109,7 +111,7 @@ URL:
 /analytics/build → /analytics?view=build
 ```
 
-`compare` is `none` | `previous_year` | `another_state`. `compare_state` is a two-letter code and is required when `compare=another_state`.
+`compare` is `none` | `previous_year` | `another_state`. `compare=previous_year` requires `year`. `compare_state` is a two-letter code. `compare=another_state` requires both `state` and `compare_state`.
 
 State code is a two-letter code from `finance/geo.py`. Unknown code → not-found copy, not a guessed state.
 
@@ -125,7 +127,8 @@ These apply to the later implementation PR, not to the spec PR.
 - [ ] `/graph` lands on Connections inside Analytics; `/map` lands on Map inside Analytics. `/map?state=EK&year=2024` keeps those filters.
 - [ ] `/analytics` default lens is Overview, with State / Year / Record type / Compare filters. Dropdowns put All first.
 - [ ] Record type Payments hides tender totals and shows payments recorded, or a blank with a reason. Record type Contracts hides payments recorded.
-- [ ] Compare Previous year with Year 2024 draws 2024 and 2023 only when both sides have data. Compare Another state requires a second state code.
+- [ ] Record type Awards shows `award_count` from the overview read and hides tender totals, payments recorded, and federal allocated. Record type Signed deals shows `signed_deal_count` when the overview returns a public count; otherwise the slot is blank with “no public signed-deal list”.
+- [ ] Compare Previous year with Year 2024 draws 2024 and 2023 only when both sides have data. The page does not request Previous year while Year is All. Compare Another state requires a selected State and a second state code.
 - [ ] Each public total names its archive source family. No invented document page.
 - [ ] Tender-total figures are labelled **tender totals** and are not labelled cash paid or money spent.
 - [ ] Money in is blank when no receipt figures are loaded.
