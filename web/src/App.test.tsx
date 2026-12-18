@@ -491,6 +491,10 @@ describe("App routes", () => {
     expect(within(detail).getByText("₦5,000,001 to ₦10,000,000")).toBeTruthy();
     expect(within(detail).getByText("Portal employees")).toBeTruthy();
     expect(within(detail).getByText("8")).toBeTruthy();
+    expect(within(detail).getByRole("link", { name: "Browse sources" }).getAttribute("href")).toBe(
+      "/sources",
+    );
+    expect(within(detail).queryByText("Source registry")).toBeNull();
   });
 
   it("shows agency name, OCID, and empty journey slots on tender detail", async () => {
@@ -598,6 +602,10 @@ describe("App routes", () => {
     expect(within(detail).getAllByText("Not available yet").length).toBeGreaterThanOrEqual(3);
     expect(within(detail).getByText("Not in this archive yet")).toBeTruthy();
     expect(await within(detail).findByText("Provenance missing")).toBeTruthy();
+    expect(within(detail).getByRole("link", { name: "Browse sources" }).getAttribute("href")).toBe(
+      "/sources",
+    );
+    expect(within(detail).queryByText("Source registry")).toBeNull();
   });
 
   it("lists sources and drills into detail", async () => {
@@ -647,6 +655,8 @@ describe("App routes", () => {
     render(<App />);
     clickNav("Sources");
     expect(await screen.findByRole("heading", { name: "Sources" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Page 1" })).toBeTruthy();
+    expect(screen.getByText("Page 1 of 1")).toBeTruthy();
     fireEvent.click(screen.getByRole("link", { name: /open treasury demo/i }));
     expect(await screen.findByRole("heading", { name: "Open Treasury demo" })).toBeTruthy();
     expect(screen.getByText("https://example.test/treasury")).toBeTruthy();
