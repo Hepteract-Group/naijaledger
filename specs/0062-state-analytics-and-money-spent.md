@@ -1,4 +1,4 @@
-# Spec 0060 — State analytics pages and money-spent contributions
+# Spec 0062 — State analytics pages and money-spent contributions
 
 - **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack
 - **Status**: Draft
@@ -70,7 +70,7 @@ PII: collect the minimum. Do not put contact on any public read. Rate-limit subm
 ## 4. Data contracts / schemas
 
 ```text
-GET /v1/analytics/states/{code}     # spec 0061; includes blanks as null
+GET /v1/analytics/states/{code}     # spec 0063; includes blanks as null
 POST /v1/analytics/states/{code}/spend-contributions
 GET  /v1/analytics/states/{code}   # never includes unpublished contributions
 ```

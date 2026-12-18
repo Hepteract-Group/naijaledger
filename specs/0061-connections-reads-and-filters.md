@@ -1,4 +1,4 @@
-# Spec 0059 — Connections reads and filters
+# Spec 0061 — Connections reads and filters
 
 - **Epic / Issue**: #336 epic: Analytics journeys / #337 spec pack / #167 bug: Graph filters do not query the archive
 - **Status**: Draft
@@ -9,7 +9,7 @@
 
 Spec 0036 shipped `GET /v1/graph/subgraph?seed_id=&limit=`. The live Graph page loads `{limit:80}` with no seed, kind, or state. On 2026-12-18 that call returned 80 People & orgs and 0 links. Memgraph held stored procurement relationships (`ISSUED`, `AWARDED_TO`, `RESULTED_IN`, `SUPPLIED`, `CONTRACTED`, `FROM_AWARD`). Kind chips only dimmed nodes already drawn. The State dropdown only copied the state name into search. Search only looked at loaded nodes.
 
-This spec extends 0036. It is the contract for fixing #167 and for the Connections lens in spec 0058.
+This spec extends 0036. It is the contract for fixing #167 and for the Connections lens in spec 0060.
 
 ## 2. Scope & non-scope
 

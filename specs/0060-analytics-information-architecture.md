@@ -1,4 +1,4 @@
-# Spec 0058 — Analytics information architecture
+# Spec 0060 — Analytics information architecture
 
 - **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack
 - **Status**: Draft
@@ -11,7 +11,7 @@ A reader can list contracts, payments, and budget lines. They cannot yet analyse
 
 `SYSTEM_DESIGN.md` §4.12 asks for graph viz, 3D maps, and figures that cite sources. Spec 0028 named Apache ECharts as the later chart path. Founder accepted one Analytics surface on 2026-12-18.
 
-Depends on: spec 0061 (aggregates) for charts; spec 0059 for Connections; spec 0060 for state pages; spec 0062 for the builder.
+Depends on: spec 0063 (aggregates) for charts; spec 0061 for Connections; spec 0062 for state pages; spec 0064 for the builder.
 
 ## 2. Scope & non-scope
 
@@ -20,12 +20,12 @@ Depends on: spec 0061 (aggregates) for charts; spec 0059 for Connections; spec 0
   - Routes and redirects listed in §3.
   - National overview: filters, honest totals, labelled map, default charts, lenses.
   - Civic copy and honesty rules for every total.
-  - Map and Connections as views inside Analytics (map encoding; Connections behaviour is spec 0059).
+  - Map and Connections as views inside Analytics (map encoding; Connections behaviour is spec 0061).
   - Name Apache ECharts for default charts. Do not add the package in the spec PR.
 - Out of scope:
   - Implementing frontend or engine in the spec PR.
   - Adding npm or Python packages.
-  - Chart builder internals (spec 0062).
+  - Chart builder internals (spec 0064).
   - Spend-category taxonomy.
   - ADM1 polygons (#163) as a blocker. Labels and a ranking beside the map are enough for v1.
   - Inventing money-in, state spend, LGA names, or ownership links.
@@ -36,8 +36,8 @@ Depends on: spec 0061 (aggregates) for charts; spec 0059 for Connections; spec 0
 Nav: Analytics  →  /analytics
 /graph          →  redirect /analytics?view=connections
 /map            →  redirect /analytics?view=map
-/analytics/states/:code  →  state page (spec 0060)
-/analytics/build         →  chart builder (spec 0062)
+/analytics/states/:code  →  state page (spec 0062)
+/analytics/build         →  chart builder (spec 0064)
 ```
 
 Lenses on `/analytics`: Overview (default), Map, Connections, Build a chart. Lens and filters live in the URL.
@@ -89,7 +89,7 @@ URL:
 
 State code is a two-letter code from `finance/geo.py`. Unknown code → not-found copy, not a guessed state.
 
-Overview reads spec 0061 `GET /v1/analytics/overview`. Map may keep `GET /v1/map/states` until 0061 exposes the same tender-total field; both must use the same sum rule.
+Overview reads spec 0063 `GET /v1/analytics/overview`. Map may keep `GET /v1/map/states` until 0063 exposes the same tender-total field; both must use the same sum rule.
 
 Chart library name only in this spec: Apache ECharts (Apache-2.0). Implementation PR adds the package.
 

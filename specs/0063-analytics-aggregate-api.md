@@ -1,4 +1,4 @@
-# Spec 0061 — Analytics aggregate API
+# Spec 0063 — Analytics aggregate API
 
 - **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack
 - **Status**: Draft
@@ -7,7 +7,7 @@
 
 ## 1. Problem
 
-There is no `/v1/analytics/*`. Map exposes `GET /v1/map/states` with `contract_volume` = sum of tender values. Payments and budget-line lists cannot answer national or state analysis without shipping large tables to the browser. Analytics pages (specs 0058, 0060, 0062) need bounded aggregates over stored fields only.
+There is no `/v1/analytics/*`. Map exposes `GET /v1/map/states` with `contract_volume` = sum of tender values. Payments and budget-line lists cannot answer national or state analysis without shipping large tables to the browser. Analytics pages (specs 0060, 0062, 0064) need bounded aggregates over stored fields only.
 
 ## 2. Scope & non-scope
 

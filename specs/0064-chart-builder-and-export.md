@@ -1,4 +1,4 @@
-# Spec 0062 — Chart builder and PDF/JSON export
+# Spec 0064 — Chart builder and PDF/JSON export
 
 - **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack
 - **Status**: Draft
@@ -7,15 +7,15 @@
 
 ## 1. Problem
 
-Analysts cannot drag fields onto a canvas, and the public site cannot download a created report as PDF or the filtered data as JSON. Partner export is token-gated and is a different product. Default Analytics charts (spec 0058) must exist so civic readers are not forced into the builder.
+Analysts cannot drag fields onto a canvas, and the public site cannot download a created report as PDF or the filtered data as JSON. Partner export is token-gated and is a different product. Default Analytics charts (spec 0060) must exist so civic readers are not forced into the builder.
 
 ## 2. Scope & non-scope
 
 - In scope:
   - Public **Build a chart** lens at `/analytics/build`.
   - Graphic Walker (`@kanaries/graphic-walker`, Apache-2.0) as the builder.
-  - Apache ECharts stays the default-chart library (spec 0058), not a requirement inside Graphic Walker.
-  - Datasets limited to spec 0061 aggregates or capped extracts.
+  - Apache ECharts stays the default-chart library (spec 0060), not a requirement inside Graphic Walker.
+  - Datasets limited to spec 0063 aggregates or capped extracts.
   - Statistical note: n, sum or median where the chart uses them, blank count.
   - pdfmake (MIT) PDF of the current report.
   - JSON download of the same filtered query result.
@@ -31,7 +31,7 @@ Analysts cannot drag fields onto a canvas, and the public site cannot download a
 ## 3. Design
 
 ```text
-Default Analytics charts (ECharts, spec 0058)
+Default Analytics charts (ECharts, spec 0060)
         ↓ optional
 /analytics/build  → Graphic Walker
         ↓
@@ -42,7 +42,7 @@ Layout direction (wireframe): left dataset and fields; centre drop zones and cha
 
 Datasets the builder may offer:
 
-- Analytics series / overview aggregates (spec 0061)
+- Analytics series / overview aggregates (spec 0063)
 - Capped Explore-style extracts already paged by public list APIs (page-sized, not the full archive)
 
 Payments and budget lines: aggregates or a hard row cap. Never the full 400k+ tables.
