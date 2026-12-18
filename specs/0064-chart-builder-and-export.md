@@ -12,7 +12,7 @@ Analysts cannot drag fields onto a canvas, and the public site cannot download a
 ## 2. Scope & non-scope
 
 - In scope:
-  - Public **Build a chart** lens at `/analytics/build`.
+  - Public **Build a chart** lens at `/analytics?view=build`. `/analytics/build` redirects there.
   - Graphic Walker (`@kanaries/graphic-walker`, Apache-2.0) as the builder.
   - Apache ECharts stays the default-chart library (spec 0060), not a requirement inside Graphic Walker.
   - Datasets limited to spec 0063 aggregates or capped extracts.
@@ -33,7 +33,7 @@ Analysts cannot drag fields onto a canvas, and the public site cannot download a
 ```text
 Default Analytics charts (ECharts, spec 0060)
         ↓ optional
-/analytics/build  → Graphic Walker
+/analytics?view=build  → Graphic Walker
         ↓
 Download PDF (pdfmake)    Download JSON (filtered query)
 ```
@@ -99,7 +99,7 @@ PDF and JSON use the same filter object as the on-screen query.
 ## 5. Acceptance criteria (testable)
 
 - [ ] `/analytics` Overview still shows default charts when the reader never opens the builder.
-- [ ] `/analytics/build` is reachable without login.
+- [ ] `/analytics?view=build` is reachable without login. `/analytics/build` redirects there.
 - [ ] Builder datasets are aggregates or capped extracts. A test proves the payments dataset request uses a limit or an aggregate route, not an unbounded list.
 - [ ] PDF includes title, filters, reading note, blank-means-missing footer, and no funding claim.
 - [ ] JSON includes filters, nulls as null, and the same rows or aggregates as the chart query.

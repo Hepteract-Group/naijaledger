@@ -37,18 +37,38 @@ Nav: Analytics  →  /analytics
 /graph          →  redirect /analytics?view=connections
 /map            →  redirect /analytics?view=map
 /analytics/states/:code  →  state page (spec 0062)
-/analytics/build         →  chart builder (spec 0064)
+/analytics?view=build    →  chart builder (spec 0064); canonical builder URL
+/analytics/build         →  redirect /analytics?view=build
 ```
 
 Lenses on `/analytics`: Overview (default), Map, Connections, Build a chart. Lens and filters live in the URL.
+
+Home and Explore links that currently open `/graph` or `/map` go to the matching Analytics view. Old URLs still redirect.
 
 Page title direction: **Follow the public money**. No coat of arms. Dropdowns: **All** first, then A–Z for names and chronological for years.
 
 ### 3.1 National overview
 
-Filters: State, Year, Record type, Compare. Record type values: All, Contracts, Awards, Signed deals, Payments, Budget lines.
+Filters: State, Year, Record type, Compare. Record type values: All, Contracts, Awards, Signed deals, Payments, Budget lines (`record_type` = `all` | `contracts` | `awards` | `signed_deals` | `payments` | `budget_lines`). Compare values: None (default), Previous year, Another state. Another state also writes `compare_state`.
 
-Four totals, each with a caption that names the record:
+Record type changes which totals stay on screen. A metric that the selected type cannot honour goes blank with a reason. It does not keep a leftover number from another type.
+
+| Record type | Stays | Goes blank |
+| --- | --- | --- |
+| All | Every total that has data, under the state and year rules in spec 0063 | Metrics the archive cannot answer |
+| Contracts | Tender totals, tender count, tender charts | Payments recorded, federal allocated, money in |
+| Awards | Award count and award charts | Tender totals, payments recorded, federal allocated |
+| Signed deals | Signed-deal count when a public count exists; otherwise blank with “no public signed-deal list” | Tender totals presented as signed-deal value |
+| Payments | National payments recorded | Tender totals, federal allocated; state-filtered payments stay blank |
+| Budget lines | Federal allocated | Tender totals, payments recorded |
+
+Compare draws two sides only when both sides have data for the metric. If one side is blank, that side stays blank. Do not invent a zero for a missing year or state.
+
+- None: one set of totals and charts.
+- Previous year: requires a selected Year. Compares that year with the year before, using the year field for each metric in spec 0063. If Year is All, Previous year stays unused and the page says a year must be chosen.
+- Another state: requires `compare_state`. Tender totals and other state-capable metrics show both states. Payments recorded stay blank for both sides, with the reason that payments have no state.
+
+Four totals, each with a caption that names the record and the archive source family (tender records, BudgIT GovSpend payments, federal budget lines). Do not invent a document page for an aggregate.
 
 | Slot | What the number is | Live status (18 Dec 2026) |
 | --- | --- | --- |
@@ -59,7 +79,7 @@ Four totals, each with a caption that names the record:
 
 A labelled state map of tender totals, with the ranking beside it. Click a state → `/analytics/states/{code}`.
 
-Default charts (ECharts in the later implementation): bar of states by tender totals; bar or line of payments by paid date at national level. Each chart has a one- or two-sentence reading note: what was counted, what a blank means, and what the number is not.
+Default charts (ECharts in the later implementation): bar of states by tender totals; bar or line of payments by paid date at national level. Each chart has a one- or two-sentence reading note: what was counted, what a blank means, what the number is not, and the archive source family.
 
 Default charts ship before the builder is required for a civic reader.
 
@@ -82,11 +102,14 @@ Open-flag density may stay as a secondary metric. Live open-flag count was 0; th
 URL:
 
 ```text
-/analytics?view=overview|map|connections|build&state=&year=&record_type=&compare=
+/analytics?view=overview|map|connections|build&state=&year=&record_type=&compare=&compare_state=
 /analytics/states/{code}
-/graph  →  302 or client replace to /analytics?view=connections (preserve unrelated query keys that still apply)
-/map    →  302 or client replace to /analytics?view=map
+/graph  →  302 or client replace to /analytics?view=connections (preserve `state` and `year` when present)
+/map    →  302 or client replace to /analytics?view=map (preserve `state` and `year` when present)
+/analytics/build → /analytics?view=build
 ```
+
+`compare` is `none` | `previous_year` | `another_state`. `compare_state` is a two-letter code and is required when `compare=another_state`.
 
 State code is a two-letter code from `finance/geo.py`. Unknown code → not-found copy, not a guessed state.
 
@@ -99,15 +122,19 @@ Chart library name only in this spec: Apache ECharts (Apache-2.0). Implementatio
 These apply to the later implementation PR, not to the spec PR.
 
 - [ ] Nav shows **Analytics** and does not show separate **Graph** or **Map** items.
-- [ ] `/graph` lands on Connections inside Analytics; `/map` lands on Map inside Analytics.
+- [ ] `/graph` lands on Connections inside Analytics; `/map` lands on Map inside Analytics. `/map?state=EK&year=2024` keeps those filters.
 - [ ] `/analytics` default lens is Overview, with State / Year / Record type / Compare filters. Dropdowns put All first.
+- [ ] Record type Payments hides tender totals and shows payments recorded, or a blank with a reason. Record type Contracts hides payments recorded.
+- [ ] Compare Previous year with Year 2024 draws 2024 and 2023 only when both sides have data. Compare Another state requires a second state code.
+- [ ] Each public total names its archive source family. No invented document page.
 - [ ] Tender-total figures are labelled **tender totals** and are not labelled cash paid or money spent.
 - [ ] Money in is blank when no receipt figures are loaded.
 - [ ] National payments recorded is labelled as recorded payments, not as state spend.
 - [ ] Clicking a state opens `/analytics/states/{code}`.
-- [ ] Each default chart has a reading note covering count, blanks, and what the number is not.
+- [ ] Each default chart has a reading note covering count, blanks, what the number is not, and the archive source family.
 - [ ] Map states remain identifiable without relying on hover alone.
 - [ ] No coat of arms. No demo/sample/fixture wording on a failed live load.
+- [ ] Home and Explore links that used to open `/graph` or `/map` open the matching Analytics view.
 - [ ] Spec PR itself adds no frontend files and no new packages.
 
 ## 6. Risks & mitigations

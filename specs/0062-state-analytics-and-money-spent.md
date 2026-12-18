@@ -65,7 +65,7 @@ Optional claimed amount may be stored on the quarantine row for reviewers. The p
 
 Submit stores a quarantine row, status `submitted`. It does not change the official money-spent slot. It does not create a public reviewed contribution.
 
-If a URL is present: reject non-http(s), localhost, link-local, private, and other hosts blocked by the same class of SSRF guard as `enhancers/url_guard.py`. Do not fetch the URL on the public submit path. A later reviewer or agent fetch must use those guards again before any request.
+If a URL is present: reject non-http(s), URLs with userinfo, localhost, link-local, private, CGNAT, and hosts whose DNS answers resolve to those blocked addresses, using the same blocked-address class as `enhancers/url_guard.py`. Contributor URLs are not limited to the enhancer host allowlist. Do not fetch the URL on the public submit path. A later reviewer or agent fetch must use those guards again before any request.
 
 Enqueue `review_decisions` with `subject_type='state_spend_contribution'`. Agents may enqueue. Only a human reviewer may `approve_publish` (spec 0022). Agent-prefixed reviewers cannot approve.
 
@@ -79,7 +79,7 @@ After `approve_publish`:
 - The state page shows a **Reviewed contribution** with the published amount and the source named (the accepted URL, or the source title if a human recorded one).
 - Several accepted contributions stay as a list. Do not add them together and do not write the sum into Money spent.
 
-PII: collect the minimum. Do not put contact on any public read. Rate-limit submit.
+PII: collect the minimum. Contact is optional and exists so a reviewer can follow up, so it is stored as given on the quarantine row rather than hashed away. Only human reviewers may read quarantine rows, including contact and follow-up text. Public reads omit those fields. Do not log contact. Rate-limit submit. Keep quarantine rows no longer than needed for review; rejected rows may be deleted after the review is recorded.
 
 ## 4. Data contracts / schemas
 
@@ -140,8 +140,11 @@ reviewed_contributions: Array<{
 - [ ] Money in, official money spent, state budget allocated, and LGA spend are blank when the archive has no stored figure.
 - [ ] Official money spent stays blank after a contribution is submitted, and stays blank after a reviewed contribution is published.
 - [ ] Submit requires a follow-up request or a source URL. Public copy says “follow-up request”, not “MR”.
-- [ ] `javascript:`, `file:`, localhost, and private-network URLs are rejected.
-- [ ] Public state GET does not return contribution contact, claimed amount, or unpublished source text.
+- [ ] `javascript:`, `file:`, localhost, private-network literals, userinfo URLs, and hosts that resolve to private or CGNAT addresses are rejected.
+- [ ] Public submit stores an allowed URL without fetching it.
+- [ ] Public state GET does not return contribution contact, claimed amount, follow-up text, or unpublished source text.
+- [ ] Quarantine rows are not on a public list route. Only a human reviewer may read quarantine rows, including contact and follow-up text. Submit is rate-limited.
+- [ ] Contact is optional, stored for reviewer follow-up, omitted from public reads, and not written to logs. The implementation PR names a quarantine retention period. After a review decision is recorded, a rejected row may be deleted or have contact cleared.
 - [ ] After human `approve_publish`, the public page shows a reviewed contribution with the sourced amount and the source named, labelled as not the official money-spent total.
 - [ ] Reviewed contributions are not summed into official money spent.
 - [ ] `approve_publish` / source acceptance rejects `agent:` and `system:` reviewers.
@@ -155,8 +158,8 @@ reviewed_contributions: Array<{
 | Purpose text treated as state spend | Official slot stays blank |
 | Contributed amount shown immediately | Quarantine; public read stays empty until human publish |
 | Reviewed contribution read as official spend | Separate block and caption; official slot stays blank |
-| SSRF via source URL | Scheme/host checks; no fetch on submit |
-| Contact leaked | Public serializers omit contact |
+| SSRF via source URL | Scheme, userinfo, literal, and DNS checks; contributor URLs are not limited to the enhancer allowlist; no fetch on submit |
+| Contact leaked | Public serializers omit contact; only reviewers read quarantine rows |
 | Dirty LGA shown as official | Caption “as stored”; only EK and BE |
 
 ## 7. Open questions

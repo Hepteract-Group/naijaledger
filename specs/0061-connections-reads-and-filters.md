@@ -45,7 +45,7 @@ State filter: keep nodes whose stored `state_code` matches, or parties attached 
 
 Search `q`: query the archive. A hit becomes `seed_id`. Local-only search of the current canvas is not enough.
 
-Unavailable Memgraph: keep spec 0036 `available: false`, empty nodes/links, HTTP 200.
+Unavailable Memgraph: keep spec 0036 `available: false`, empty nodes/links, HTTP 200. The Connections lens shows that unavailable or empty live state. It must not fall back to the labelled demo fixture used by the old Graph page.
 
 Missing layers stay visible as blanks: no signed deal, no payment link (`payments.contract_id` was 0), no ownership.
 
@@ -95,6 +95,7 @@ Archive search may use existing public list reads (`GET /v1/tenders`, parties, a
 - [ ] Response links use stored `rel_type` values only. No ownership edges.
 - [ ] Limit stays capped at 200. No client Cypher param.
 - [ ] Unreachable Memgraph still returns `available: false`, empty nodes/links, HTTP 200.
+- [ ] Connections UI shows the live unavailable or empty state. No demo/sample/fixture graph is substituted.
 - [ ] Spec PR adds no implementation.
 
 ## 6. Risks & mitigations

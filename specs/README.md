@@ -15,3 +15,5 @@ Spec-driven development for NaijaLedger. Specs are the contract between the desi
 | 0062 | State analytics pages and money-spent contributions | #336 | Draft |
 | 0063 | Analytics aggregate API | #336 | Draft |
 | 0064 | Chart builder and PDF/JSON export | #336 | Draft |
+
+If PR #335 lands first, rebase this index so 0058 and 0059 appear above these rows.
