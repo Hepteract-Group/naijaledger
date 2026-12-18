@@ -68,7 +68,7 @@ Existing list query keys stay, plus the restore keys named below:
 - Payments: `q`, `agency_id`, `beneficiary_id`, `source_ref_prefix`, `offset`, `row`
 - Budget lines: `q`, `year`, `agency_id`, `jurisdiction`, `document`, `source_id`, `offset`, `row`
 
-Explore Compare currently lives only in React state. Persist it as `compare`: a comma-separated list of at most two record ids, in selection order. Checking or unchecking Compare writes `compare` on the list URL. List load reads `compare` from the URL and does not clear it. Changing page, filters, or sort keeps `compare`. Changing `resource` clears `compare` and `row`. Unknown or duplicate ids in `compare` are ignored.
+Explore Compare currently lives only in React state. Persist it as `compare`: a comma-separated list of at most two record ids, in selection order. Checking or unchecking Compare writes `compare` on the list URL. **Clear selection** deletes `compare` from the list URL. List load reads `compare` from the URL and does not clear it. Changing page, filters, or sort keeps `compare`. Changing `resource` clears `compare` and `row`. Unknown or duplicate ids in `compare` are ignored.
 
 `row` is the opened record id, stored on the list URL so Back can restore the highlight. List load reads `row` and does not clear it. Changing page, filters, or sort keeps `row`. Highlight only when that id is on the current page.
 
@@ -152,7 +152,8 @@ Sightings belong only on the contract record, in their own block after Award and
 - Not inside the award line. Not on the list. Not on Payments, Budget lines, people, or open questions.
 - Load published sightings with `GET /v1/awards/{award_id}/site-evidence` for each award on that tender.
 - One gallery for the tender. When more than one award has published photos, label each photo with the stored supplier name for that award. If the supplier name is blank, leave that label blank.
-- Empty, including zero awards: **No community sightings yet.**
+- Empty, including zero awards, only after the awards read and each published-sightings read succeed: **No community sightings yet.**
+- If the journey/awards read fails, or any `GET /v1/awards/{award_id}/site-evidence` read fails, show **Not available yet**. Do not use the empty sentence, and do not claim zero sightings.
 - Quiet line: **Community photos are soft sightings, not a completion verdict.**
 - With published photos: gallery of those photos. Show date and caption only when stored. Show the award `place_address` only when stored. Show capture coordinates only when both `capture_lat` and `capture_lng` are stored. Do not invent a pin.
 - When published sightings exist, keep the existing soft count label (`{n} community sightings`). Soft label only. Never **verified complete**.
@@ -188,7 +189,7 @@ Public sighting JSON stays:
 
 `id`, `award_id`, `document_id`, `caption`, `capture_lat`, `capture_lng`, `capture_at`, `created_at`
 
-New public photo read, later implementation:
+New public photo read, later implementation. This published-only sighting photo route is the exception to spec 0023’s deferred public archive-byte serving. Other public archive-byte routes stay deferred.
 
 `GET /v1/site-evidence/{evidence_id}/photo`
 
@@ -217,13 +218,14 @@ URL helpers, later implementation, are pure functions:
 - [ ] Payment purpose opens `/payments/{id}` with no split list+rail; budget-line code opens `/budget-lines/{id}` with no split list+rail
 - [ ] Opening a row replaces the list history entry with `row={id}`, then pushes the record URL with the current list query, including `offset`, Explore `compare`, and `row`
 - [ ] After opening from a list, in-page Back and browser Back restore the same filters, the same `offset` page, Explore `compare` checks, and a current-row highlight and scroll for the record that was open, including from page 2 of a filtered list
-- [ ] List load keeps `compare` and `row` from the URL. Changing page, filters, or sort keeps them. Changing Explore `resource` clears them
+- [ ] List load keeps `compare` and `row` from the URL. Changing page, filters, or sort keeps them. Changing Explore `resource` clears them. **Clear selection** removes `compare` from the list URL
 - [ ] A shared record URL with no query still loads the record; in-page Back goes to the default list with `row` set and does not invent filters or Compare checks
 - [ ] Missing or malformed id shows the per-table not-in-archive sentence and keeps Back
 - [ ] Flag record keeps the hypothesis sentence and does not invent a provenance strip
 - [ ] Explore method honesty, method mix, org-type, and severity charts stay on the list
 - [ ] Contract record shows Community sightings after Award and before Contract / Provenance
-- [ ] Zero published sightings render **No community sightings yet.** and **Community photos are soft sightings, not a completion verdict.**
+- [ ] After awards and published sightings load successfully, zero published sightings render **No community sightings yet.** and **Community photos are soft sightings, not a completion verdict.**
+- [ ] If the awards read or a published-sightings read fails, the sightings block shows **Not available yet** and does not claim zero sightings
 - [ ] Published photos render in that block from `GET /v1/site-evidence/{id}/photo`; caption, date, award place, and capture coordinates appear only when stored; more than one award labels photos by stored supplier name; the page never says **verified complete**
 - [ ] Record page has no upload control
 - [ ] `GET /v1/site-evidence/{id}/photo` returns bytes and the stored content type only for `published_sighting`; `submitted`, `rejected`, `hold_escalate`, unknown id, and missing archive object return 404; responses never include `device_hash`; there is no public bytes route keyed by `document_id`
@@ -231,7 +233,7 @@ URL helpers, later implementation, are pure functions:
 - [ ] Unknown fields stay blank; no coat of arms; civic copy
 - [ ] Map and Graph selection panels are unchanged
 - [ ] Unit tests cover the URL helpers, Compare parse, row parse, and sightings empty/gallery copy
-- [ ] UI tests cover the five record routes, no list rail, Back restore of filters/page/compare/row, shared-URL Back, missing id, sightings block order and copy, no upload control, and one **Browse sources** link
+- [ ] UI tests cover the five record routes, no list rail, Back restore of filters/page/compare/row, Clear selection removing `compare`, shared-URL Back, missing id, sightings block order and copy, failed sightings load showing **Not available yet**, no upload control, and one **Browse sources** link
 - [ ] API tests cover the published-only photo read on an isolated database
 
 ## 6. Risks & mitigations
