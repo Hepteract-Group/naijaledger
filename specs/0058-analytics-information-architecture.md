@@ -1,0 +1,123 @@
+# Spec 0058 — Analytics information architecture
+
+- **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack
+- **Status**: Draft
+- **Author**: product-manager agent
+- **Needs human decision?**: no — founder accepted collapse of Graph and Map, labelled tender totals, and default charts first on 2026-12-18
+
+## 1. Problem
+
+A reader can list contracts, payments, and budget lines. They cannot yet analyse them. Graph (`/graph`) and Map (`/map`) are separate thin pictures. Graph filters do not query the archive (spec 0036 deferred geo; live check 2026-12-18). Map columns are hard to read. There is no combined public analysis page.
+
+`SYSTEM_DESIGN.md` §4.12 asks for graph viz, 3D maps, and figures that cite sources. Spec 0028 named Apache ECharts as the later chart path. Founder accepted one Analytics surface on 2026-12-18.
+
+Depends on: spec 0061 (aggregates) for charts; spec 0059 for Connections; spec 0060 for state pages; spec 0062 for the builder.
+
+## 2. Scope & non-scope
+
+- In scope:
+  - Public nav item **Analytics** replacing separate **Graph** and **Map** items.
+  - Routes and redirects listed in §3.
+  - National overview: filters, honest totals, labelled map, default charts, lenses.
+  - Civic copy and honesty rules for every total.
+  - Map and Connections as views inside Analytics (map encoding; Connections behaviour is spec 0059).
+  - Name Apache ECharts for default charts. Do not add the package in the spec PR.
+- Out of scope:
+  - Implementing frontend or engine in the spec PR.
+  - Adding npm or Python packages.
+  - Chart builder internals (spec 0062).
+  - Spend-category taxonomy.
+  - ADM1 polygons (#163) as a blocker. Labels and a ranking beside the map are enough for v1.
+  - Inventing money-in, state spend, LGA names, or ownership links.
+
+## 3. Design
+
+```text
+Nav: Analytics  →  /analytics
+/graph          →  redirect /analytics?view=connections
+/map            →  redirect /analytics?view=map
+/analytics/states/:code  →  state page (spec 0060)
+/analytics/build         →  chart builder (spec 0062)
+```
+
+Lenses on `/analytics`: Overview (default), Map, Connections, Build a chart. Lens and filters live in the URL.
+
+Page title direction: **Follow the public money**. No coat of arms. Dropdowns: **All** first, then A–Z for names and chronological for years.
+
+### 3.1 National overview
+
+Filters: State, Year, Record type, Compare. Record type values: All, Contracts, Awards, Signed deals, Payments, Budget lines.
+
+Four totals, each with a caption that names the record:
+
+| Slot | What the number is | Live status (18 Dec 2026) |
+| --- | --- | --- |
+| Money in | Receipts or allocations into states | Blank until FAAC or other receipt figures are loaded (#197) |
+| Budget allocated | Sum of stored `allocated` on federal budget lines | Present as a **federal** total only. Caption: federal budget lines. State pages leave this blank. |
+| Tender totals | `SUM(tenders.value_amount)` for the filter | Present where amounts exist. Caption: **tender totals**, not contract value as cash paid, not payments. |
+| Payments recorded | Sum of stored payment amounts for the filter | National figure present. Not a state figure. Caption: recorded payments, not “this budget funded that payment”. |
+
+A labelled state map of tender totals, with the ranking beside it. Click a state → `/analytics/states/{code}`.
+
+Default charts (ECharts in the later implementation): bar of states by tender totals; bar or line of payments by paid date at national level. Each chart has a one- or two-sentence reading note: what was counted, what a blank means, and what the number is not.
+
+Default charts ship before the builder is required for a civic reader.
+
+### 3.2 Map view
+
+Keep MapLibre and deck.gl. Improve encoding: every state is identifiable without hover (label or ranking). Caption still says tender totals. Year filter uses stored `tenders.fiscal_year`. States with tenders and zero stored value (Abia, Ebonyi, Enugu on 18 Dec 2026) show the record count, not an empty-looking zero with no explanation.
+
+Open-flag density may stay as a secondary metric. Live open-flag count was 0; the view must not invent flags.
+
+### 3.3 Honesty copy
+
+- Tender totals may stand in for the old “contract value” slot only when the page says **tender totals**.
+- A recorded payment is not a funding claim unless a source stores that link.
+- Payments have no state column. National payment totals must not be copied onto a state page as money spent.
+- Unknown stays blank (`—`). Never invent.
+
+## 4. Data contracts / schemas
+
+URL:
+
+```text
+/analytics?view=overview|map|connections|build&state=&year=&record_type=&compare=
+/analytics/states/{code}
+/graph  →  302 or client replace to /analytics?view=connections (preserve unrelated query keys that still apply)
+/map    →  302 or client replace to /analytics?view=map
+```
+
+State code is a two-letter code from `finance/geo.py`. Unknown code → not-found copy, not a guessed state.
+
+Overview reads spec 0061 `GET /v1/analytics/overview`. Map may keep `GET /v1/map/states` until 0061 exposes the same tender-total field; both must use the same sum rule.
+
+Chart library name only in this spec: Apache ECharts (Apache-2.0). Implementation PR adds the package.
+
+## 5. Acceptance criteria (testable)
+
+These apply to the later implementation PR, not to the spec PR.
+
+- [ ] Nav shows **Analytics** and does not show separate **Graph** or **Map** items.
+- [ ] `/graph` lands on Connections inside Analytics; `/map` lands on Map inside Analytics.
+- [ ] `/analytics` default lens is Overview, with State / Year / Record type / Compare filters. Dropdowns put All first.
+- [ ] Tender-total figures are labelled **tender totals** and are not labelled cash paid or money spent.
+- [ ] Money in is blank when no receipt figures are loaded.
+- [ ] National payments recorded is labelled as recorded payments, not as state spend.
+- [ ] Clicking a state opens `/analytics/states/{code}`.
+- [ ] Each default chart has a reading note covering count, blanks, and what the number is not.
+- [ ] Map states remain identifiable without relying on hover alone.
+- [ ] No coat of arms. No demo/sample/fixture wording on a failed live load.
+- [ ] Spec PR itself adds no frontend files and no new packages.
+
+## 6. Risks & mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| Readers treat tender totals as cash paid | Caption on every total |
+| Old bookmarks to `/graph` and `/map` break | Redirects |
+| Map still unreadable | Labels plus ranking; polygons later |
+| Federal allocated shown as state budget | National caption says federal; state slot blank |
+
+## 7. Open questions
+
+None blocking. Founder accepted: collapse Graph and Map; tender totals with that label; default charts first; ECharts for defaults.
