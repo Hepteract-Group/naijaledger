@@ -289,6 +289,7 @@ describe("Payments page", () => {
     expect(await within(detail).findByText("BudgIT GovSpend federal payments")).toBeTruthy();
     expect(within(detail).getByText(/GovSpend payments page 1/)).toBeTruthy();
     expect(within(detail).getByText("Source registry")).toBeTruthy();
+    expect(within(detail).queryByText("Browse sources")).toBeNull();
     expect(window.location.pathname).toBe(`/payments/${paymentId}`);
   });
 
