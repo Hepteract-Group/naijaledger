@@ -9,21 +9,21 @@
 
 Federation Account Allocation Committee (FAAC) monthly disbursement files are public, but they are not in the source registry. Appropriation `budget_lines` and GovSpend `payments` cannot hold a monthly statutory transfer to a state or the FCT. Thirty-plus states have no usable procurement rows; FAAC is the public file that already names every state.
 
-Derives from `SYSTEM_DESIGN.md` P1–P3 (preserve, provenance, no unverified claims) and `data-model.md` public-finance tables. Evidence: issue #197 bake-off (2026-10-01), re-probe 2026-12-17, and a further catalog check on 2026-12-18 (Europe/London).
+Derives from `SYSTEM_DESIGN.md` P1–P3 (preserve, provenance, no unverified claims) and `data-model.md` public-finance tables. Evidence: issue #197 bake-off (2026-10-01), re-probe 2026-12-17, and a further catalog check on 2026-12-18 (Europe/London). Column headers below were read from the OAGF `Disbursement-June-2026.pdf` text layer on 2026-12-18.
 
 This spec is separate from quarterly Budget Office reports (`specs/0059-quarterly-budget-implementation.md`). The two sources do not share a row shape, a natural key, or a publisher.
 
 ## 2. Scope & non-scope
 
 - **In scope**
-  - Seed two approved `ingest_role=catalog` sources: OAGF FAAC index (primary) and NBS microdata catalog 156 (lawful mirror / structured republish).
+  - Seed two approved `ingest_role=catalog` sources: OAGF FAAC index (primary) and NBS microdata catalog 156 (lawful mirror / structured republish). Both use `fetch_method=http` and a monthly cadence.
   - Discover every paginated OAGF catalog page and every NBS catalog download. Archive child PDF / ZIP / XLSX bytes with `fetch_records` and content-hash MinIO keys before parse.
   - Walk WordPress pagination (`/publications/faac-report/page/N/`) until a page has no further FAAC disbursement child. Do not stop at the default `catalog_discovery_max_children` of 50; this catalog listed 86 PDFs on 2026-12-17 and still listed 2019 months on page 8 on 2026-12-18.
   - Normalize **printed** Table I federation-tier rows, Table II Federal Government / FCT-Abuja rows, and Table III state rows from an OAGF PDF into dedicated `faac_allocations`.
-  - Store amounts as integer kobo. A printed dash is null. Parentheses are a printed negative.
+  - Store amounts as integer kobo. A printed dash is null. Parentheses are a printed negative. Thousands separators are stripped before kobo conversion.
   - Provenance edge `subject_type=faac_allocation` to document, extraction, and page.
-  - Idempotent reload. Isolated DB first. Do not wipe `naijaledger_demo`.
-  - Fixture tests from frozen table grids (or a committed fixture PDF). No live network in CI.
+  - Idempotent reload. A revised OAGF PDF for the same natural key updates stored amounts and rewires provenance to the new document and extraction. Isolated DB first. Do not wipe `naijaledger_demo`.
+  - Fixture tests from a committed fixture PDF or a frozen letter-spaced extract. No live network in CI.
 - **Out of scope**
   - Writing FAAC rows as `payments`, `budget_lines`, tenders, awards, or contracts.
   - Table IV local-government council rows (printed, follow-up). Ecology detail tables after Table IV (follow-up).
@@ -50,7 +50,7 @@ archived OAGF PDF
   → table extract (Docling or frozen grids in tests)
   → collapse letter-spaced glyphs ("A BIA" → "ABIA")
   → read allocation month and share month from the printed table title
-  → map Table I / II / III → NormalizedFaacAllocation
+  → map Table I / II / III printed columns → NormalizedFaacAllocation
   → upsert faac_allocations + provenance_edges
 ```
 
@@ -60,13 +60,15 @@ archived OAGF PDF
 
 **FCT.** Table III lists serial 1 Abia through 36 Zamfara. FCT-Abuja is printed on Table II (and again on the LGC summary). Load FCT from Table II. Do not invent an FCT row on Table III.
 
-**Letter-spacing.** A naive text dump splits names. The mapper reassembles glyphs before matching a beneficiary. A name that still cannot be read is skipped, not guessed.
+**Letter-spacing.** A naive text dump can split names. The mapper reassembles glyphs before matching a beneficiary. After reassembly, `beneficiary_name` keeps the printed letters (`ABIA` stays `ABIA`; do not rewrite to title case). A name that still cannot be read is skipped, not guessed.
 
 **Catalog allowlist.** A child is in scope when the URL path ends in `.pdf` and the catalog title or filename contains `Disbursement` (OAGF), or when the NBS catalog lists a FAAC disbursement ZIP/PDF/XLSX. Do not broaden `is_budget_appropriation_candidate`.
 
 **Fetch posture.** TLS verify on. Pace requests. Same-origin only. robots.txt on OAGF allows general crawl and disallows `/wp-admin/`. No login. No expired-TLS exception.
 
-**Size.** FAAC PDFs observed so far are a few megabytes. Do not reuse `budget_pdf_max_bytes` as a silent skip for archive. If a later FAAC file exceeds a new `faac_pdf_max_bytes` extract gate, archive still succeeds and extract records a skip.
+**Size.** FAAC PDFs observed so far are a few megabytes. Archive is not skipped for byte length. If a later FAAC file exceeds a new `faac_pdf_max_bytes` extract gate, archive still succeeds and extract records a skip.
+
+**Reload.** Upsert on the natural key. If OAGF republishes a revised PDF for the same allocation month, overwrite the stored amount fields from the new extract and set `document_id` / page to the new document. The current `provenance_edges` row for that `faac_allocation` must cite the new `document_id` and the new `extraction_id`. Do not leave the previous extraction as current provenance.
 
 ## 4. Data contracts / schemas
 
@@ -83,7 +85,7 @@ faac_allocations(
   beneficiary_kind text not null CHECK (beneficiary_kind IN (
     'federation_tier','fgn_component','state','fct'
   )),
-  beneficiary_name text not null,        -- printed name, not rewritten
+  beneficiary_name text not null,        -- printed letters after glyph reassembly
   serial_no int null,
   lga_count int null,                    -- Table III "No. of LGCs" when printed
   statutory_kobo bigint null,
@@ -105,7 +107,16 @@ faac_allocations(
 )
 ```
 
-Money conversion: printed naira with optional thousands separators and two decimal places → `amount_to_kobo` (kobo). A cell that is only `-` or blank → null. Do not store `0` for a dash.
+**Money parse (before `amount_to_kobo`).** `amount_to_kobo` uses `Decimal(str(amount))` and rejects a string that still contains a thousands comma or surrounding parentheses. The FAAC cell parser must therefore, in order:
+
+1. Trim whitespace.
+2. Treat a cell that is only `-` or blank as null. Do not store `0` for a dash.
+3. If the remaining text is wrapped in parentheses, record a negative sign and strip the parentheses.
+4. Strip thousands separators (`,`).
+5. Pass the resulting plain decimal string (with optional leading `-`) to `amount_to_kobo`.
+6. If the cell still cannot be parsed, skip the row with `amount_unreadable`. Do not invent a figure.
+
+Printed naira on the June 2026 PDF use two decimal places.
 
 ```python
 NormalizedFaacAllocation(
@@ -133,37 +144,94 @@ NormalizedFaacAllocation(
 )
 ```
 
-**Table I (sample columns on the June 2026 share PDF):** Beneficiaries; Statutory; Value Added Tax (VAT); Total. Load printed beneficiary rows (FGN, State, LGCs, 13% Derivation Fund, and other printed deduction / transfer lines). `beneficiary_kind=federation_tier`. `jurisdiction=federal`.
+Unmapped printed columns stay unloaded. Do not fold an unmapped column into a mapped field. Fields that a table does not print stay null.
 
-**Table II:** S/n; Beneficiaries; Gross Statutory Allocation; Total Deduction; Net Statutory Allocation; Value Added Tax; Total. Load printed FGN component rows. The printed `FCT-Abuja` row uses `beneficiary_kind=fct`, `jurisdiction=fct`, `region=FCT`.
+### Printed column → field map
 
-**Table III:** S/n; Beneficiaries; No. of LGCs; Statutory Allocation; 13% Share of Derivation (Net); Gross Total; External Debt; Contractual Obligation (ISPO); Other Deductions; Net Statutory Allocation; ecology columns; Gross VAT; VAT Deduction; Net VAT; Total Gross Amount; Total Net Amount. Load the 36 state rows. `beneficiary_kind=state`. `jurisdiction=state`. `region` is the printed state name. Do not load the printed Total row as a state.
+Headers below are the June 2026 OAGF PDF. Match by printed header text after glyph reassembly, not by column index alone. If a later month changes a header so it no longer matches this map, skip that table with `table_missing` until `method_version` is bumped.
 
-v1 stores the headline printed amounts named on `NormalizedFaacAllocation`. On Table III, `ecology_kobo` is the printed **TOTAL Share of Ecology** cell. External-debt, ISPO, other-deduction, ecology-transfer, net-ecology, and VAT-deduction sub-columns stay unloaded rather than folded into another field.
+**Table I** — `Summary of Gross Revenue Allocation…`
+
+| Printed column | Field | Notes |
+| --- | --- | --- |
+| S/n | `serial_no` | |
+| Beneficiaries | `beneficiary_name` | `beneficiary_kind=federation_tier`. `jurisdiction=federal`. |
+| Statutory | `statutory_kobo` | |
+| Value Added Tax (VAT) | `vat_kobo` | A printed dash is null. |
+| Total | `total_gross_kobo` | Printed Total is Statutory + VAT on this table. |
+
+Load printed beneficiary rows, including `FGN (see Table II)`, `State (see Table III)`, `LGCs (see Table IV)`, `13% Derivation Fund`, and other printed deduction / transfer lines. Do not load the printed `TOTAL` row.
+
+**Table II** — `Summary of Gross Revenue Allocation to FGN…`
+
+| Printed column | Field | Notes |
+| --- | --- | --- |
+| S/n | `serial_no` | |
+| Beneficiaries | `beneficiary_name` | Printed FGN component rows: `beneficiary_kind=fgn_component`, `jurisdiction=federal`. Printed `FCT-Abuja`: `beneficiary_kind=fct`, `jurisdiction=fct`, `region=FCT`. |
+| Gross Statutory Allocation | `statutory_kobo` | |
+| Total Deduction | `deduction_kobo` | Parentheses store a negative kobo value. |
+| Net Statutory Allocation | `net_statutory_kobo` | |
+| Value Added Tax | `vat_kobo` | |
+| Total | `total_net_kobo` | Printed Total is Net Statutory Allocation + VAT on the June 2026 sample. |
+
+Do not load the printed `Total` row as a component.
+
+**Table III** — `Distribution of Revenue Allocation to State Governments…`
+
+Printed column numbers on the June 2026 PDF:
+
+| # | Printed column | Field |
+| --- | --- | --- |
+| 1 | S/n | `serial_no` |
+| 2 | Beneficiaries | `beneficiary_name`; `beneficiary_kind=state`; `jurisdiction=state`; `region` = printed state name |
+| 3 | No. of LGCs | `lga_count` |
+| 4 | Statutory Allocation | `statutory_kobo` |
+| 5 | 13% Share of Derivation (Net) | `derivation_kobo` |
+| 6 | Gross Total | `gross_total_kobo` |
+| 7 | External Debt | unloaded |
+| 8 | Contractual Obligation (ISPO) | unloaded |
+| 9 | Other Deductions | unloaded |
+| 10 | Net Statutory Allocation | `net_statutory_kobo` |
+| 11 | TOTAL Share of Ecology | `ecology_kobo` |
+| 12 | Transfer of 50% Share of Ecology to NDDC/HYPPADEC | unloaded |
+| 13 | Net Share of Ecology | unloaded |
+| 14 | Gross VAT Allocation | `vat_kobo` |
+| 15 | VAT Deduction | unloaded |
+| 16 | Net VAT Allocation | unloaded |
+| 17 | Total Gross Amount | `total_gross_kobo` |
+| 18 | Total Net Amount | `total_net_kobo` |
+
+Load the 36 state rows. Do not load the printed totals row as a state. `deduction_kobo` stays null on Table III; External Debt, ISPO, and Other Deductions stay unloaded rather than summed into that field.
 
 **Sources to seed**
 
-| name | url | format | ingest_role | category | jurisdiction |
-| --- | --- | --- | --- | --- | --- |
-| OAGF — FAAC monthly disbursement reports | `https://oagf.gov.ng/publications/faac-report/` | html | catalog | budget | federal |
-| NBS — FAAC disbursement microdata | `https://microdata.nigerianstat.gov.ng/index.php/catalog/156` | html | catalog | budget | federal |
+| name | url | format | ingest_role | fetch_method | expected_cadence | category | jurisdiction |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| OAGF — FAAC monthly disbursement reports | `https://oagf.gov.ng/publications/faac-report/` | html | catalog | http | 30 days | budget | federal |
+| NBS — FAAC disbursement microdata | `https://microdata.nigerianstat.gov.ng/index.php/catalog/156` | html | catalog | http | 30 days | budget | federal |
 
 Implementation adds a `docs/licences/` note: public download, no login, licence phrase as read (or “no reuse-licence phrase found”).
 
 **Skip reasons:** `month_unreadable`, `table_missing`, `beneficiary_unreadable`, `amount_unreadable`, `not_oagf_primary`.
+
+**Provenance.** Each loaded row has a `provenance_edges` record with `subject_type=faac_allocation`, `subject_id` of the allocation row, `document_id`, `extraction_id`, and `page` when known.
 
 ## 5. Acceptance criteria (testable)
 
 - [ ] Catalog fixture HTML for OAGF page 1 yields at least one `Disbursement-*.pdf` URL; pagination fixture yields the next page URL.
 - [ ] Discovery follows pagination until no further FAAC child; a 50-child default cap does not drop later months.
 - [ ] NBS catalog fixture yields at least one FAAC ZIP or XLSX URL; those children archive and do not write `faac_allocations` in v1.
+- [ ] Seeded OAGF and NBS sources use `fetch_method=http` and `expected_cadence` of 30 days.
 - [ ] `is_budget_appropriation_candidate` remains false for a FAAC disbursement title and URL.
-- [ ] Frozen Table III grid yields Abia and Zamfara rows; printed names match after letter-space collapse; amounts are integer kobo.
+- [ ] Implementation commits either the June 2026 OAGF PDF fixture or a frozen extract that still contains letter-spaced names. Tests do not depend on a live download.
+- [ ] Frozen Table I grid yields the printed `FGN (see Table II)`, `State (see Table III)`, and `LGCs (see Table IV)` rows; Statutory, VAT, and Total map to `statutory_kobo`, `vat_kobo`, and `total_gross_kobo`.
+- [ ] Frozen Table III grid yields Abia and Zamfara rows; printed names match after letter-space collapse; amounts are integer kobo; External Debt / ISPO / Other Deductions are not stored in `deduction_kobo`.
 - [ ] Frozen Table II grid yields the FCT-Abuja row. Table III fixture does not invent an FCT row.
-- [ ] A printed dash stores null, not zero. A parenthetical deduction stores a negative kobo value.
+- [ ] A printed dash stores null, not zero. A thousands-separated cell such as `1,234.56` converts to kobo. A parenthetical deduction stores a negative kobo value.
 - [ ] Allocation month comes from the printed table title, not from the share-month filename.
 - [ ] Upsert on the natural key is idempotent. Reload does not duplicate rows.
-- [ ] Each loaded row has a `provenance_edges` row with `subject_type=faac_allocation`, `document_id`, and `page` when known.
+- [ ] Reload of a revised OAGF PDF for the same natural key updates stored amounts and rewires `document_id` plus the provenance `document_id` and `extraction_id` to the new document and extraction.
+- [ ] Each loaded row has a `provenance_edges` row with `subject_type=faac_allocation`, `document_id`, `extraction_id`, and `page` when known.
 - [ ] Loader writes zero `payments` and zero `budget_lines` rows.
 - [ ] Unreadable month or beneficiary skips with a recorded reason. No invented figure.
 - [ ] Fetch tests use fixtures only. TLS verify stays on. No GIFMIS / Open Treasury URL is requested.
@@ -171,16 +239,18 @@ Implementation adds a `docs/licences/` note: public download, no login, licence 
 
 ## 6. Risks & mitigations
 
-- **Letter-spaced PDF text** — table extractor plus fixture that asserts `Abia` and `Zamfara`.
+- **Letter-spaced PDF text** — table extractor plus fixture that asserts Abia and Zamfara after collapse, while stored names keep printed letters.
+- **Two loaders mapping the same PDF differently** — the printed-column map above is the contract; unmapped columns stay unloaded.
 - **Mixing with payments** — dedicated table; loader tests assert `payments` count unchanged.
 - **Share month vs allocation month** — key on printed allocation month; skip if unread.
 - **NBS and OAGF double-count** — v1 canonical load is OAGF-only; NBS is archive.
 - **Catalog HTML weight / pagination** — raise the child cap for this source; pace GETs.
 - **Table layout drift across years** — skip unrecognized headers; bump `method_version` when the mapper widens.
+- **Stale provenance after a revised PDF** — reload rewires the current edge to the new document and extraction.
 - **Public claim risk** — this spec loads archive records only. Any later public page shows printed figures with provenance, not accusations. Stories still need `review_decisions`.
 
 ## 7. Open questions
 
 None blocking v1.
 
-Follow-ups (not this spec): Table IV LGC rows; NBS XLSX mapper; public FAAC journey after founder design review; LGA ecology tables.
+Follow-ups (not this spec): Table IV LGC rows; NBS XLSX mapper; public FAAC journey after founder design review; LGA ecology tables; Table III deduction sub-columns.

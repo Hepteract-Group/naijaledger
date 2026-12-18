@@ -9,7 +9,7 @@
 
 The Budget Office catalog seed and `catalog-load-budget` allowlist only Appropriation PDFs (`specs/0037-appropriation-budget-lines.md`). Quarterly budget implementation reports sit on a separate public tree and are not archived. Appropriation load does not cover execution reporting. Existing `budget_lines.released_amount` / `utilised_amount` are empty; these PDFs must not be used to invent those fields.
 
-Derives from `SYSTEM_DESIGN.md` P1 (preserve first) and P2 (provenance). Evidence: project-store `docs/faac-and-quarterly-sources.md`, issue #330, and a 2026-12-18 (Europe/London) re-read of the public index, year folders, and the 2026 Q1 PDF text layer.
+Derives from `SYSTEM_DESIGN.md` P1 (preserve first) and P2 (provenance). Evidence: project-store `docs/faac-and-quarterly-sources.md`, issue #330, and a 2026-12-18 (Europe/London) re-read of the public index, every year folder, and the 2026 Q1 PDF text layer.
 
 This spec is separate from FAAC (`specs/0058-faac-monthly-disbursement.md`). Quarterly reports are Budget Office narrative plus summary tables. They are not monthly state allocations.
 
@@ -17,11 +17,11 @@ This spec is separate from FAAC (`specs/0058-faac-monthly-disbursement.md`). Qua
 
 - **In scope**
   - Seed one approved `ingest_role=catalog` source for the quarterly implementation index (do **not** reuse the existing Budget Office budget-documents URL).
-  - Discover every year-folder link on that index (2009 through the newest year present). Year-folder slugs are irregular (`2026-budget-implementation-reports`, `2025-budget-implementation-report`, `2024-budget-implementation-report`, `2023-budget-implementation-reports`, …). Match same-origin children of the quarterly index, not a single slug pattern copied from appropriation years.
-  - Archive year-folder HTML and every same-origin `/download` PDF on those folders.
+  - Discover every year-folder link on that index (2009 through the newest year present). On 2026-12-18 the index linked 18 year folders. Year-folder slugs are irregular (`2026-budget-implementation-reports`, `2025-budget-implementation-report`, `2024-budget-implementation-report`, `2023-budget-implementation-reports`, …). Match same-origin children of the quarterly index, not a single slug pattern copied from appropriation years.
+  - Archive year-folder HTML and every same-origin `/download` PDF on those folders. On 2026-12-18 those folders listed **63** unique same-origin `/download` URLs.
   - Include every PDF the year folder lists: titled Budget Implementation Reports, consolidated / annual packs, specialty packs (for example Unity Schools), and related notes listed on the same folder (for example the 2025 third-quarter macroeconomics and financial analysis). Tag `documents.meta.report_kind`.
   - Treat official misspellings on the portal (`IMPLIMENTATION`) as the same family when tagging.
-  - Archive files larger than `budget_pdf_max_bytes` (25 MiB). 2024 Q3 was ~34 MiB; 2024 consolidated was ~322 MiB and Unity Schools ~127 MiB on the 2026-12-17 HEAD probe. Archive is preservation. Do not apply the appropriation extract size gate to this archive path.
+  - Do not skip archive because a PDF is large. 2024 Q3 was ~34 MiB; 2024 consolidated was ~322 MiB and Unity Schools ~127 MiB on the 2026-12-17 HEAD probe. Archive is preservation. Do not apply an extract size gate to this archive path. Appropriation spec 0037 already records that byte length alone is not a skip.
   - `fetch_records` + content-hash MinIO keys. Idempotent re-fetch. Isolated DB first. Do not wipe `naijaledger_demo`.
   - Keep `is_budget_appropriation_candidate` unchanged so these PDFs never enter the appropriation mapper.
   - Static HTML parse only. Same-origin + `validate_probe_url`. Ignore third-party script hosts.
@@ -47,7 +47,9 @@ index https://budgetoffice.gov.ng/index.php/resources/internal-resources/reports
 
 **Why a second catalog source.** The live Budget Office source URL is the appropriation documents index. Mixing quarterly downloads onto that source would share discovery rules (`catalog_subdir_max` default 3; appropriation year-path regex) and risk the appropriation allowlist. A second seed keeps both trails auditable.
 
-**Year-folder expansion.** Default `catalog_subdir_max=3` is too small: the index links every year from 2009 to the current year. This source expands **all** year folders found on the index. Child download cap for this source must cover every listed PDF (2024 alone lists six). Pace requests. Pacing is not a file cap.
+**Year-folder expansion.** Default `catalog_subdir_max=3` is too small: the index links every year from 2009 to the current year (18 folders on 2026-12-18). This source expands **all** year folders found on the index.
+
+**Child download cap.** Default `catalog_discovery_max_children=50` is too small. A walk that stops at 50 would drop about 13 of the 63 unique `/download` URLs listed on 2026-12-18. This source must not apply that default. Either walk every listed same-origin `/download` with no child cap, or set a source-specific cap strictly greater than the live cross-year download count at run time. If a cap is used and the live count exceeds it, discovery must raise or continue; it must not silently drop files. Pacing is not a file cap.
 
 **Title allowlist vs folder membership.** v1 archives every same-origin `/download` on a quarterly year folder. `report_kind`:
 
@@ -108,7 +110,8 @@ Follow-up normalize contract (not built here): printed table rows only; unit as 
 
 ## 5. Acceptance criteria (testable)
 
-- [ ] Index fixture HTML yields year-folder URLs whose paths sit under `/quarterly-budget-implementation/` and are not limited to three folders.
+- [ ] Index fixture HTML yields year-folder URLs whose paths sit under `/quarterly-budget-implementation/` and are not limited to three folders. A fixture that lists 18 year folders discovers all 18.
+- [ ] A discovery fixture whose year folders together list more than 50 same-origin `/download` URLs archives every listed file, including at least one download from a year other than the newest folder. The default cap of 50 must not drop a late or old file.
 - [ ] 2026 year-folder fixture yields the Q1 and Q2 2026 `/download` URLs.
 - [ ] 2025 year-folder fixture yields both implementation-report downloads and the macroeconomics analysis download.
 - [ ] 2024 year-folder fixture yields quarterly reports plus consolidated and Unity Schools downloads.
@@ -128,7 +131,7 @@ Follow-up normalize contract (not built here): printed table rows only; unit as 
 - **Oversized consolidated PDFs** — archive with a long timeout; do not skip for size. Extract, if added later, may still gate.
 - **Mistaking a BIR for an Appropriation Act** — separate source URL; appropriation candidate unchanged.
 - **Irregular year slugs** — discover links from the index HTML; do not hardcode one slug template.
-- **Default discovery caps** — this source expands all year folders and all listed downloads.
+- **Default discovery caps** — this source expands all year folders and all listed downloads. A 50-child default is a spec failure for this source.
 - **Narrative mistaken for a line amount** — v1 writes no finance rows.
 - **Compromised third-party scripts on the portal HTML** — parse hrefs only; never fetch off-origin script URLs.
 - **Public claim risk** — archive only. Do not publish the report’s conclusions as NaijaLedger findings. Stories still need human review.
