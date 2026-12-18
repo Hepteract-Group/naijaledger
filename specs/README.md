@@ -10,3 +10,4 @@ Spec-driven development for NaijaLedger. Specs are the contract between the desi
 | Spec | Title | Epic | Status |
 |------|-------|------|--------|
 | 0001 | Source Registry schema | E2 | Draft (example) |
+| 0065 | Table records open on their own page | E10 | In review |
