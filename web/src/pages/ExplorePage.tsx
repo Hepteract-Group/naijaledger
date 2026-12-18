@@ -7,7 +7,6 @@ import { fetchParties, type PublicParty } from "../api/parties";
 import { fetchSources } from "../api/sources";
 import { fetchTenders, type PublicTender } from "../api/tenders";
 import { ApiErrorBanner } from "../components/ApiErrorBanner";
-import { CitedSource } from "../components/CitedSource";
 import { DataModeBanner } from "../components/DataModeBanner";
 import { DistributionChart } from "../components/DistributionChart";
 import { FacetBar } from "../components/FacetBar";
@@ -821,15 +820,6 @@ export function ExplorePage() {
                     </div>
                   </dl>
                 ) : null}
-                <CitedSource
-                  citation={{
-                    id: "explore-sources",
-                    label: "Source registry",
-                    href: "/sources",
-                    kind: "registry",
-                    note: "Provenance catalog",
-                  }}
-                />
                 <Link className="btn btn--ghost" to="/sources">
                   Browse sources
                 </Link>

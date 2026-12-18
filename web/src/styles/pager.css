@@ -32,10 +32,11 @@
   cursor: pointer;
 }
 
+/* Current fill is --ink; --bg is the contrasting label in both themes. */
 .numbered-pager__page:disabled,
 .numbered-pager__page--current {
   background: var(--ink);
-  color: var(--paper);
+  color: var(--bg);
   cursor: default;
 }
 
