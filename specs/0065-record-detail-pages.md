@@ -99,9 +99,10 @@ Explore selection restore:
 
 Shared record URL with no list query:
 
-- Back goes to the default list for that table (`resource` set on Explore).
+- The in-page Back link goes to the default list for that table (`resource` set on Explore).
 - Do not invent filters or Compare checks.
 - If the opened id is on that default first page, highlight that row.
+- Browser Back on a shared URL with no prior list visit follows the browser history. The in-page Back link is the restore path.
 
 Missing id:
 
