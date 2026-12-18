@@ -3,7 +3,7 @@
 - **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack
 - **Status**: Draft
 - **Author**: product-manager agent
-- **Needs human decision?**: no — founder accepted labelled tender totals, blank state money spent, no invented categories, and LGA as stored on Ekiti and Benue only
+- **Needs human decision?**: no — founder accepted labelled tender totals, blank official state money spent, reviewed contributions shown separately, no invented categories, and LGA as stored on Ekiti and Benue only
 
 ## 1. Problem
 
@@ -13,7 +13,8 @@ There is no `/v1/analytics/*`. Map exposes `GET /v1/map/states` with `contract_v
 
 - In scope:
   - Public read aggregates by state, year, agency, supplier, and record type.
-  - Nulls for unknown money-in, state spend, state budget, and LGA outside EK/BE.
+  - Nulls for unknown money-in, official state spend, state budget, and LGA outside EK/BE.
+  - Published reviewed contributions as a separate list on the state read (spec 0062). They do not fill `money_spent_kobo`.
   - Tender totals named as tender totals in field captions / OpenAPI text.
   - Federal budget allocated as its own national field.
   - National payments recorded as its own field.
@@ -73,7 +74,14 @@ type AnalyticsState = {
   code: string;
   name: string;
   money_in_kobo: null;
-  money_spent_kobo: null;
+  money_spent_kobo: null;  // official slot; stays null until the archive stores a state spend figure
+  reviewed_contributions: Array<{
+    id: string;
+    amount_kobo: number;
+    source_url: string;
+    source_label: string;
+    caption: string;  // "Reviewed contribution. Not the official state money-spent total."
+  }>;
   state_allocated_kobo: null;
   tender_totals_kobo: number | null;
   tender_count: number;
@@ -105,7 +113,9 @@ Row caps: supplier lists default 50, max 200. Series groups max 200 keys; remain
 - [ ] Overview tender totals equal `SUM(tenders.value_amount)` for the same filter as map `contract_volume`.
 - [ ] Overview captions include **tender totals** for that metric.
 - [ ] `payments_recorded_kobo` is null when `state` is set, with a reason that payments have no state.
-- [ ] State `money_spent_kobo`, `money_in_kobo`, `state_allocated_kobo`, and `lga_spend_kobo` are null.
+- [ ] State `money_spent_kobo`, `money_in_kobo`, `state_allocated_kobo`, and `lga_spend_kobo` are null, including after a reviewed contribution is published.
+- [ ] `reviewed_contributions` is empty until a human publishes a contribution, then lists amount, named source, and the caption that it is not official money spent.
+- [ ] Unpublished contributions are absent from the public state read.
 - [ ] `lga_as_stored` is non-null only for EK and BE in fixture data that has LGA text; other codes return null.
 - [ ] Supplier `name` equals stored party `canonical_name`.
 - [ ] No response field is a spend category.

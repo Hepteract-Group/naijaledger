@@ -74,6 +74,7 @@ Open-flag density may stay as a secondary metric. Live open-flag count was 0; th
 - Tender totals may stand in for the old “contract value” slot only when the page says **tender totals**.
 - A recorded payment is not a funding claim unless a source stores that link.
 - Payments have no state column. National payment totals must not be copied onto a state page as money spent.
+- A human-accepted contributed amount appears on the state page only as a reviewed contribution, with the source named. It is not the official state money-spent total.
 - Unknown stays blank (`—`). Never invent.
 
 ## 4. Data contracts / schemas

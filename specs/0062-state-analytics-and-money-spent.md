@@ -3,13 +3,15 @@
 - **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack
 - **Status**: Draft
 - **Author**: product-manager agent
-- **Needs human decision?**: yes — see §7. Collection and blanks can be specified; publishing a reviewed contributed amount needs Wale.
+- **Needs human decision?**: no — Wale decided on 2026-12-18 that a human-accepted contributed source is shown separately as a reviewed contribution, with the source named. It is not the official state money-spent total.
 
 ## 1. Problem
 
 There is no `/states/:code` or `/analytics/states/:code` page. Map and Explore keep the reader on those lists. Founder asked for one analytics page per state: money in, money spent, allocation and spend by LGA, pre-filtered contract links, and who got contracts.
 
-Live archive 18 Dec 2026: payments have no state or LGA column. FAAC figures are not loaded. State budget lines: 0. LGA text exists almost only on Ekiti and Benue tenders, and the strings are dirty. Founder decided: leave state money spent blank; add a public CTA asking people to contribute the actual amount as a follow-up request or a source link. Wale wrote “MR”; that means a follow-up request, not a merge request. Do not invent the amount from a contribution until a human review accepts the source.
+Live archive 18 Dec 2026: payments have no state or LGA column. FAAC figures are not loaded. State budget lines: 0. LGA text exists almost only on Ekiti and Benue tenders, and the strings are dirty. Founder decided: leave official state money spent blank; add a public CTA asking people to contribute the actual amount as a follow-up request or a source link. Wale wrote “MR”; that means a follow-up request, not a merge request. Do not invent the amount from a contribution until a human review accepts the source.
+
+On 2026-12-18 Wale further decided: after a human accepts a contributed source, show that sourced amount separately as a reviewed contribution, with the source named. Do not treat it as the official state money-spent total. The official slot stays blank until the archive has a state spend figure.
 
 ## 2. Scope & non-scope
 
@@ -22,10 +24,13 @@ Live archive 18 Dec 2026: payments have no state or LGA column. FAAC figures are
   - Pre-filtered Explore links.
   - Public CTA: follow-up request and/or source URL.
   - Quarantine, SSRF checks, human `review_decisions` gate.
-  - Public money-spent slot stays blank until the open question in §7 is answered **and** a human accepts the source.
+  - After human acceptance of a source, a separate **Reviewed contribution** block with the sourced amount and the source named.
+  - Official money-spent slot stays blank until the archive stores a state spend figure.
 - Out of scope:
   - Inventing FAAC, payment-state, LGA gazetteer names, or spend categories.
   - Showing contributed amounts on the public page before human acceptance of the source.
+  - Copying a reviewed contribution into the official money-spent slot.
+  - Summing reviewed contributions into a state total.
   - Auto-publishing any amount.
   - Implementing the page or API in the spec PR.
 
@@ -36,7 +41,8 @@ Heading: state name. Code in the URL. Same skeleton for every state.
 | Slot | Rule |
 | --- | --- |
 | Money in | Blank until receipt figures exist (#197). |
-| Money spent | Blank. Payments cannot be tied to a state. Do not parse purpose text into a state total. |
+| Money spent | Blank until the archive stores a state spend figure. Payments cannot be tied to a state. Do not parse purpose text into a state total. A reviewed contribution does not fill this slot. |
+| Reviewed contribution | Shown only after a human accepts the source and publishes the amount that source contains. Separate from Money spent. Source named. Caption: this is a reviewed contribution, not the official state money-spent total. |
 | Budget allocated | Blank on the state page. Loaded lines are federal. |
 | Tender totals | Sum of stored tender `value_amount` for this `state_code`. Label **tender totals**. |
 | LGA as stored | Only when `code` is `EK` or `BE`. Group tenders by stored LGA text. Caption: **LGA as stored**, not official gazetteer names. Other states: blank, with a short note that LGA text is not stored. |
@@ -55,22 +61,30 @@ Two contribution kinds, at least one required:
 - `follow_up_request`: free text, max 2000 characters. Optional contact, max 200 characters. Contact is not shown publicly.
 - `source_url`: `http` or `https` only.
 
-Optional claimed amount may be stored on the quarantine row for reviewers. The public page must not display it.
+Optional claimed amount may be stored on the quarantine row for reviewers. The public page must not display it until a human accepts the source and publishes the amount that source contains.
 
-Submit stores a quarantine row, status `submitted`. It does not change the public slot.
+Submit stores a quarantine row, status `submitted`. It does not change the official money-spent slot. It does not create a public reviewed contribution.
 
 If a URL is present: reject non-http(s), localhost, link-local, private, and other hosts blocked by the same class of SSRF guard as `enhancers/url_guard.py`. Do not fetch the URL on the public submit path. A later reviewer or agent fetch must use those guards again before any request.
 
 Enqueue `review_decisions` with `subject_type='state_spend_contribution'`. Agents may enqueue. Only a human reviewer may `approve_publish` (spec 0022). Agent-prefixed reviewers cannot approve.
 
-Until a human accepts the source, the public money-spent slot stays blank. Accepting a source is not by itself a licence to invent a number the source does not contain.
+A follow-up request with no source cannot become a public reviewed contribution until a source is accepted.
+
+Until a human accepts the source, no contributed amount is public. Accepting a source is not by itself a licence to invent a number the source does not contain. The human records the amount read from that source. If the source has no amount, nothing is published.
+
+After `approve_publish`:
+
+- Official `money_spent` stays blank.
+- The state page shows a **Reviewed contribution** with the published amount and the source named (the accepted URL, or the source title if a human recorded one).
+- Several accepted contributions stay as a list. Do not add them together and do not write the sum into Money spent.
 
 PII: collect the minimum. Do not put contact on any public read. Rate-limit submit.
 
 ## 4. Data contracts / schemas
 
 ```text
-GET /v1/analytics/states/{code}     # spec 0063; includes blanks as null
+GET /v1/analytics/states/{code}     # spec 0063; official blanks as null
 POST /v1/analytics/states/{code}/spend-contributions
 GET  /v1/analytics/states/{code}   # never includes unpublished contributions
 ```
@@ -97,22 +111,39 @@ Quarantine table `state_spend_contributions` (later migration):
 | follow_up_request | TEXT nullable |
 | source_url | TEXT nullable |
 | claimed_amount_kobo | BIGINT nullable; never copied to the public state read on submit |
+| published_amount_kobo | BIGINT nullable; set only when a human publishes the amount read from the accepted source |
+| source_label | TEXT nullable; human-recorded source name, else the URL is the public name |
 | contact | TEXT nullable; never on public reads |
-| status | `submitted` \| `rejected` \| `needs_more_evidence` \| `source_accepted` |
+| status | `submitted` \| `rejected` \| `needs_more_evidence` \| `source_accepted` \| `published` |
 | created_at | timestamptz |
 
-Public `GET /v1/analytics/states/{code}` field `money_spent_kobo` is `null` while the slot is blank.
+Public state read (spec 0063):
+
+```ts
+money_spent_kobo: null;  // until the archive stores a state spend figure
+reviewed_contributions: Array<{
+  id: string;
+  amount_kobo: number;
+  source_url: string;
+  source_label: string;  // named source
+  caption: "Reviewed contribution. Not the official state money-spent total.";
+}>;
+```
+
+`reviewed_contributions` contains only `published` rows. Unpublished rows, contact, follow-up text, and claimed amounts stay off the public read.
 
 ## 5. Acceptance criteria (testable)
 
 - [ ] Every known state code has a page skeleton. Unknown code is not-found.
 - [ ] Ekiti page is the design reference: tender totals labelled as tender totals; LGA as stored; supplier names unchanged.
 - [ ] Benue may show LGA as stored. Lagos and other states leave LGA blank.
-- [ ] Money in, money spent, state budget allocated, and LGA spend are blank when the archive has no stored figure.
-- [ ] Public money spent stays blank after a contribution is submitted.
+- [ ] Money in, official money spent, state budget allocated, and LGA spend are blank when the archive has no stored figure.
+- [ ] Official money spent stays blank after a contribution is submitted, and stays blank after a reviewed contribution is published.
 - [ ] Submit requires a follow-up request or a source URL. Public copy says “follow-up request”, not “MR”.
 - [ ] `javascript:`, `file:`, localhost, and private-network URLs are rejected.
 - [ ] Public state GET does not return contribution contact, claimed amount, or unpublished source text.
+- [ ] After human `approve_publish`, the public page shows a reviewed contribution with the sourced amount and the source named, labelled as not the official money-spent total.
+- [ ] Reviewed contributions are not summed into official money spent.
 - [ ] `approve_publish` / source acceptance rejects `agent:` and `system:` reviewers.
 - [ ] Explore contract link for a state includes `state={code}`.
 - [ ] Spec PR adds no implementation.
@@ -121,16 +152,13 @@ Public `GET /v1/analytics/states/{code}` field `money_spent_kobo` is `null` whil
 
 | Risk | Mitigation |
 | --- | --- |
-| Purpose text treated as state spend | Slot stays blank |
-| Contributed amount shown immediately | Quarantine; public read stays null |
+| Purpose text treated as state spend | Official slot stays blank |
+| Contributed amount shown immediately | Quarantine; public read stays empty until human publish |
+| Reviewed contribution read as official spend | Separate block and caption; official slot stays blank |
 | SSRF via source URL | Scheme/host checks; no fetch on submit |
 | Contact leaked | Public serializers omit contact |
 | Dirty LGA shown as official | Caption “as stored”; only EK and BE |
 
 ## 7. Open questions
 
-| Question | Why it is open | Status |
-| --- | --- | --- |
-| After a human accepts a contributed source, may the state page show that sourced amount as money spent, with the source named? | Founder said leave the slot blank and do not invent an amount until review accepts the source. He did not say whether an accepted source may fill the slot. | Open — Wale |
-
-Until that answer: implementation may collect and review contributions, and must keep the public slot blank.
+None blocking. Wale decided on 2026-12-18: after a human accepts a contributed source, show that sourced amount separately as a reviewed contribution, with the source named. Do not treat it as the official state money-spent total. The official slot stays blank until the archive has a state spend figure.

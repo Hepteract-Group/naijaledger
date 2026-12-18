@@ -57,6 +57,7 @@ PDF contents:
 - Footer: source names, and “blank means not in the archive”
 - No claim that a payment funded a budget line unless the data stores that link
 - No unpublished contribution amounts
+- A published reviewed contribution, if exported, is labelled as a reviewed contribution and is not written as official state money spent
 - No coat of arms
 
 JSON contents:
@@ -104,6 +105,7 @@ PDF and JSON use the same filter object as the on-screen query.
 - [ ] JSON includes filters, nulls as null, and the same rows or aggregates as the chart query.
 - [ ] JSON download does not call partner export and does not require a partner token.
 - [ ] Unpublished state-spend contributions are absent from PDF and JSON.
+- [ ] A published reviewed contribution in an export is labelled as a reviewed contribution, with the source named, and is not labelled official state money spent.
 - [ ] Spec PR names Graphic Walker, ECharts, and pdfmake and does not add them to `package.json`.
 
 ## 6. Risks & mitigations
