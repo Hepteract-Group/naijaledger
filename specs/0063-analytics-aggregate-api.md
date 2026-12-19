@@ -1,9 +1,9 @@
 # Spec 0063 — Analytics aggregate API
 
-- **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack
+- **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack / #345 feat: Analytics Overview with blank Budget allocated
 - **Status**: Draft
 - **Author**: product-manager agent
-- **Needs human decision?**: no — founder accepted labelled tender totals, blank official state money spent, reviewed contributions shown separately, no invented categories, and LGA as stored on Ekiti and Benue only
+- **Needs human decision?**: no — founder accepted labelled tender totals, blank official state money spent, reviewed contributions shown separately, no invented categories, and LGA as stored on Ekiti and Benue only. On 2026-12-18 Wale also decided Budget allocated stays blank until the stored federal amounts are checked.
 
 ## 1. Problem
 
@@ -16,7 +16,7 @@ There is no `/v1/analytics/*`. Map exposes `GET /v1/map/states` with `contract_v
   - Nulls for unknown money-in, official state spend, state budget, and LGA outside EK/BE.
   - Published reviewed contributions as a separate list on the state read (spec 0062). They do not fill `money_spent_kobo`.
   - Tender totals named as tender totals in field captions / OpenAPI text.
-  - Federal budget allocated as its own national field.
+  - Federal budget allocated as its own national field, left null until the stored federal amounts are checked.
   - National payments recorded as its own field.
   - Award counts by stored supplier name.
   - LGA-as-stored groups only for `EK` and `BE`.
@@ -48,7 +48,7 @@ State filter on overview:
 | Metric | When `state` is set |
 | --- | --- |
 | Money in | stays null |
-| Federal allocated | null, reason: loaded budget lines are federal |
+| Federal allocated | null. National reason: the stored federal amounts are being checked. When `state` is set, reason also notes that loaded budget lines are federal. |
 | Tender totals | sum for that `state_code` |
 | Payments recorded | null, reason: payments have no state |
 | Award count | count of awards whose tender `state_code` matches, via `awards.tender_id` → `tenders.state_code`. Awards whose tender has no stored state are excluded and counted in `award_blank_state_count` |
@@ -68,7 +68,7 @@ Sums use stored kobo integers. Null amounts are omitted from the sum and counted
 
 Tender totals: `SUM(tenders.value_amount)` where `state_code` matches, same rule as spec 0035 `contract_volume`. OpenAPI and response captions say tender totals.
 
-Federal allocated: `SUM(budget_lines.allocated_amount)` on `jurisdiction=federal`. Some descriptions are TOTAL lines. The response includes `federal_allocated_sum_kobo` labelled as the sum of stored allocated amounts, plus `federal_total_like_description_count` for lines whose description contains `TOTAL` (case-insensitive). Do not present the sum as a cleaned national budget until a later spec excludes totals.
+Federal allocated: `federal_allocated_sum_kobo` stays null until the stored federal amounts are checked. Do not return the stored `SUM(budget_lines.allocated_amount)` on the public overview, series, or state reads. The honesty caption is “The stored federal amounts are being checked.” Counts such as `federal_allocated_blank_count` and `federal_total_like_description_count` may still be returned. After a later check accepts a public figure, a follow-up spec may restore the sum rule: `SUM(budget_lines.allocated_amount)` on `jurisdiction=federal`, labelled as the sum of stored allocated amounts, with `federal_total_like_description_count` for lines whose description contains `TOTAL` (case-insensitive). Until then, do not present a stored federal allocated total.
 
 Signed-deal count: there is no public signed-deal list (`GET /v1/contracts` list was absent). Until a public count exists, `signed_deal_count` is null with reason “no public signed-deal list”. Do not count contracts in the browser. If a later public aggregate can count stored `contracts` rows, year uses `contracts.signed_at`.
 
@@ -162,8 +162,9 @@ Row caps: supplier lists default 50, max 200. Series groups max 200 keys; remain
 - [ ] Overview tender totals equal `SUM(tenders.value_amount)` for the same filter as map `contract_volume`.
 - [ ] Overview captions include **tender totals** for that metric.
 - [ ] `payments_recorded_kobo` is null when `state` is set, with a reason that payments have no state.
-- [ ] `federal_allocated_sum_kobo` is null when `state` is set, with a reason that loaded budget lines are federal.
-- [ ] Year filter uses `tenders.fiscal_year`, payment `paid_at` year, `budget_lines.fiscal_year`, `awards.awarded_at` year, and `contracts.signed_at` year when a public signed-deal count exists. Blank-year rows are excluded and counted. Federal allocated sums `budget_lines.allocated_amount`.
+- [ ] `federal_allocated_sum_kobo` is null on the national overview, including when no state is set. The honesty reason says the stored federal amounts are being checked. The public response does not include the stored federal allocated sum.
+- [ ] `federal_allocated_sum_kobo` is also null when `state` is set, with a reason that loaded budget lines are federal.
+- [ ] Year filter uses `tenders.fiscal_year`, payment `paid_at` year, `awards.awarded_at` year, and `contracts.signed_at` year when a public signed-deal count exists. Blank-year rows are excluded and counted. Federal allocated stays null while the stored amounts are checked; a year filter does not reveal a stored federal allocated sum.
 - [ ] State page `year` filters tender totals and LGA-as-stored groups with `tenders.fiscal_year`. Supplier award counts use `awards.awarded_at` year when that field is present.
 - [ ] `record_type=payments` nulls tender totals; `record_type=contracts` nulls payments recorded. `record_type=awards` returns `award_count` and nulls tender totals, payments recorded, and federal allocated. `record_type=signed_deals` returns `signed_deal_count` when a public count exists; otherwise `signed_deal_count` is null with reason “no public signed-deal list”. Other record types follow the spec 0060 table: metrics outside the selected type are null with a reason.
 - [ ] `money_in_kobo` stays null when `state` is set.
@@ -188,6 +189,7 @@ Row caps: supplier lists default 50, max 200. Series groups max 200 keys; remain
 | --- | --- |
 | `contract_volume` name reused as cash | New caption; keep the sum rule documented |
 | Double-counted budget TOTAL lines | Expose `federal_total_like_description_count`; do not claim a cleaned total |
+| Implausible stored federal allocated sum published as Budget allocated | Keep `federal_allocated_sum_kobo` null until the stored amounts are checked |
 | State filter silently ignored on payments | Null + reason |
 | Browser aggregation of 467k payments | Server aggregates only |
 
