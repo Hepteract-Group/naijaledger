@@ -1,5 +1,7 @@
 """Public response DTOs for the read API (spec 0023)."""
 
+from __future__ import annotations
+
 from datetime import datetime
 from typing import Annotated, Any, Generic, Literal, TypeVar
 from uuid import UUID
@@ -444,3 +446,58 @@ class PublicStory(BaseModel):
     next: PublicStoryNext
     published_at: datetime
     category: Literal["budget", "loan", "procurement", "oversight"] | None = None
+
+
+class AnalyticsHonesty(BaseModel):
+    metric: str
+    caption: str
+    unavailable_reason: str | None = None
+
+
+class AnalyticsOverview(BaseModel):
+    """National Analytics overview aggregates (spec 0063)."""
+
+    money_in_kobo: int | None = None
+    federal_allocated_sum_kobo: int | None = None
+    federal_allocated_blank_count: int
+    federal_total_like_description_count: int
+    tender_totals_kobo: int | None = None
+    tender_count: int
+    tender_blank_amount_count: int
+    payments_recorded_kobo: int | None = None
+    payments_recorded_unavailable_reason: str | None = None
+    award_count: int | None = None
+    award_blank_year_count: int
+    award_blank_state_count: int
+    signed_deal_count: int | None = None
+    signed_deal_unavailable_reason: str | None = None
+    signed_deal_blank_year_count: int
+    signed_deal_blank_state_count: int
+    tender_blank_year_count: int
+    payments_blank_year_count: int
+    federal_allocated_blank_year_count: int
+    source_families: list[str]
+    compare: Literal["none", "previous_year", "another_state"]
+    compare_overview: AnalyticsOverview | None = None
+    honesty: list[AnalyticsHonesty]
+
+
+AnalyticsOverview.model_rebuild()
+
+
+class AnalyticsSeriesPoint(BaseModel):
+    key: str
+    label: str
+    value: int | None
+    n: int
+
+
+class AnalyticsSeries(BaseModel):
+    metric: Literal["tender_totals", "payments_recorded", "federal_allocated", "award_count"]
+    group_by: Literal["state", "year", "agency", "supplier", "paid_month"]
+    points: list[AnalyticsSeriesPoint]
+    n: int
+    blank_count: int
+    truncated: bool
+    caption: str
+    unavailable_reason: str | None = None

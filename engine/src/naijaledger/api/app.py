@@ -39,6 +39,13 @@ OPENAPI_TAGS = [
         "description": "State-level map aggregates (tender value + open flag density)",
     },
     {
+        "name": "analytics",
+        "description": (
+            "Bounded Analytics aggregates. Tender totals are stored tender values. "
+            "Budget allocated stays null until the stored federal amounts are checked."
+        ),
+    },
+    {
         "name": "graph",
         "description": "Bounded live Memgraph finance subgraphs (read-only)",
     },
