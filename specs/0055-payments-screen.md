@@ -18,7 +18,7 @@ The founder accepted `docs/payments-screen-design.md` (Project store) on 2026-12
 
 ## 3. Design
 
-Reuse Explore’s kicker, civic title, lede, control bar, table, right-hand detail panel, kobo formatter, and provenance strip.
+Reuse Explore’s kicker, civic title, lede, control bar, table, kobo formatter, and provenance strip. Record layout is spec 0065: `/payments/{id}` is its own page, not a right-hand rail.
 
 List order stays the API order (`paid_at` descending, blanks last). Page size 50. Numbered pagination uses API `total` (Page N of M + jump links). Filters live in the URL (`q`, `agency_id`, `beneficiary_id`, `source_ref_prefix`, `offset`).
 

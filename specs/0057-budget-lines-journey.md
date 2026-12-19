@@ -19,7 +19,7 @@ The founder accepted the journey: exploration stays on budget lines, and on paym
 
 ## 3. Design
 
-Reuse Payments/Explore: kicker, civic title, lede, control bar, table, right-hand detail, kobo formatter, provenance strip.
+Reuse Payments/Explore: kicker, civic title, lede, control bar, table, kobo formatter, provenance strip. Record layout is spec 0065: `/budget-lines/{id}` is its own page, not a right-hand rail.
 
 Office is the stored `parties.canonical_name` for `agency_id`. After #326 is on main and the documents are loaded again, that stored name is the printed MDA name. The page does not copy a name out of the code and does not rewrite a stored `0`. A stored office name `0` displays as `0`.
 
