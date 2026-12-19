@@ -4,6 +4,7 @@ import { useTheme } from "../hooks/useTheme";
 
 const links = [
   { to: "/explore", label: "Explore" },
+  { to: "/analytics", label: "Analytics" },
   { to: "/graph", label: "Graph" },
   { to: "/map", label: "Map" },
   { to: "/stories", label: "Stories" },
@@ -82,6 +83,7 @@ export function AppShell() {
             <p className="site-footer__label">Investigate</p>
             <div className="site-footer__links">
               <NavLink to="/explore">Explore</NavLink>
+              <NavLink to="/analytics">Analytics</NavLink>
               <NavLink to="/map">Map</NavLink>
               <NavLink to="/graph">Graph</NavLink>
               <NavLink to="/stories">Stories</NavLink>
