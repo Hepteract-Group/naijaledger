@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { describeApiLoadError, type ApiLoadErrorCopy } from "../api/failureMessage";
 import { fetchFacets, type PublicFacets } from "../api/facets";
 import { fetchFlags, type PublicFlag } from "../api/flags";
@@ -12,9 +12,6 @@ import { DistributionChart } from "../components/DistributionChart";
 import { FacetBar } from "../components/FacetBar";
 import { InfoTip } from "../components/InfoTip";
 import { NumberedPager } from "../components/NumberedPager";
-import { PartyRoleChips } from "../components/PartyRoleChips";
-import { SubjectProvenanceStrip } from "../components/SubjectProvenanceStrip";
-import { TenderDetailPanel } from "../components/TenderDetailPanel";
 import { geoYearFacetPatch, parseFacetYear, parseGeoYearFacets } from "../explore/facets";
 import {
   countBy,
@@ -27,6 +24,9 @@ import {
 } from "../explore/helpers";
 import { formatAmountFromKobo } from "../money/format";
 import { parseOffset } from "../payments/helpers";
+import { compareQueryValue, parseCompareIds, parseRowId } from "../record/listQuery";
+import { openRecordFromList } from "../record/openRecord";
+import { useListRowRestore } from "../record/useListRowRestore";
 
 const EXPLORE_PAGE_SIZE = 50;
 
@@ -45,11 +45,6 @@ type LoadState =
       total: number;
     };
 
-type Detail =
-  | { resource: "parties"; row: PublicParty }
-  | { resource: "tenders"; row: PublicTender }
-  | { resource: "flags"; row: PublicFlag };
-
 const TAB_LABELS: Record<ExploreResource, string> = {
   parties: "People & orgs",
   tenders: "Contracts",
@@ -63,10 +58,21 @@ function parseResource(value: string | null): ExploreResource {
   return "parties";
 }
 
+function recordPath(resource: ExploreResource, id: string): string {
+  if (resource === "tenders") {
+    return `/explore/tenders/${id}`;
+  }
+  if (resource === "flags") {
+    return `/explore/flags/${id}`;
+  }
+  return `/explore/parties/${id}`;
+}
+
 /** API amounts are kobo; never label raw minor units as NGN. */
 const formatAmount = formatAmountFromKobo;
 
 export function ExplorePage() {
+  const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const resource = parseResource(params.get("resource"));
   const q = params.get("q") ?? "";
@@ -75,11 +81,11 @@ export function ExplorePage() {
   const sortDir = (params.get("dir") === "desc" ? "desc" : "asc") as SortDir;
   const { state: facetState, lga: facetLga, year: facetYear } = parseGeoYearFacets(params);
   const offset = parseOffset(params.get("offset"));
+  const selected = parseCompareIds(params.get("compare"));
+  const restoreRow = parseRowId(params.get("row"));
 
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [facets, setFacets] = useState<PublicFacets>({ states: [], years: [], lgas: [] });
-  const [selected, setSelected] = useState<string[]>([]);
-  const [detail, setDetail] = useState<Detail | null>(null);
   const [sourceCount, setSourceCount] = useState<number | null>(null);
   const [ledgerCounts, setLedgerCounts] = useState<{
     parties: number;
@@ -136,8 +142,6 @@ export function ExplorePage() {
   useEffect(() => {
     let cancelled = false;
     setState({ kind: "loading" });
-    setSelected([]);
-    setDetail(null);
 
     const load = async () => {
       try {
@@ -215,6 +219,10 @@ export function ExplorePage() {
       next.delete("offset");
     }
     setParams(next, { replace: true });
+  };
+
+  const openRow = (id: string) => {
+    openRecordFromList(navigate, "/explore", recordPath(resource, id), params.toString(), id);
   };
 
   const parties = useMemo(() => {
@@ -295,6 +303,8 @@ export function ExplorePage() {
     el.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "nearest" });
   }, [compareRows.length]);
 
+  useListRowRestore(restoreRow, state.kind === "ok");
+
   const rowCount =
     resource === "parties"
       ? parties.length
@@ -324,6 +334,8 @@ export function ExplorePage() {
     showMethodChart && methodDistribution.statedCount < methodDistribution.totalCount
       ? `${methodDistribution.statedCount} of ${methodDistribution.totalCount} contracts state a method.`
       : undefined;
+  const showCharts =
+    showMethodHonesty || showMethodChart || (showDistribution && resource !== "tenders");
 
   return (
     <div className="page page--explore">
@@ -371,6 +383,8 @@ export function ExplorePage() {
                     q: null,
                     sort: "name",
                     dir: "asc",
+                    compare: null,
+                    row: null,
                     ...(id === "tenders" ? {} : { state: null, lga: null, year: null }),
                   },
                   true,
@@ -501,7 +515,11 @@ export function ExplorePage() {
       ) : null}
 
       {state.kind === "ok" && !showEmptyPaths ? (
-        <div className="explore-grid" id="explore-tabpanel" role="tabpanel">
+        <div
+          className={`explore-grid${showCharts ? "" : " explore-grid--list"}`}
+          id="explore-tabpanel"
+          role="tabpanel"
+        >
           <div className="explore-main">
             {rowCount > 0 ? (
               <section
@@ -515,7 +533,7 @@ export function ExplorePage() {
                     <button
                       type="button"
                       className="btn btn--ghost compare-panel__clear"
-                      onClick={() => setSelected([])}
+                      onClick={() => patchParams({ compare: null })}
                     >
                       Clear selection
                     </button>
@@ -610,7 +628,8 @@ export function ExplorePage() {
                       parties.map((row) => (
                         <tr
                           key={row.id}
-                          className={detail?.row.id === row.id ? "is-active" : undefined}
+                          data-record-row={row.id}
+                          className={restoreRow === row.id ? "is-active" : undefined}
                         >
                           <td>
                             <input
@@ -618,24 +637,20 @@ export function ExplorePage() {
                               checked={selected.includes(row.id)}
                               aria-label={`Compare ${row.canonical_name}`}
                               onChange={() =>
-                                setSelected((prev) => toggleCompareSelection(prev, row.id))
+                                patchParams({
+                                  compare: compareQueryValue(
+                                    toggleCompareSelection(selected, row.id),
+                                  ),
+                                })
                               }
                             />
                           </td>
+                          <td>{row.party_type}</td>
                           <td>
                             <button
                               type="button"
                               className="linkish"
-                              onClick={() => setDetail({ resource: "parties", row })}
-                            >
-                              {row.party_type}
-                            </button>
-                          </td>
-                          <td>
-                            <button
-                              type="button"
-                              className="linkish"
-                              onClick={() => setDetail({ resource: "parties", row })}
+                              onClick={() => openRow(row.id)}
                             >
                               {row.canonical_name}
                             </button>
@@ -646,7 +661,8 @@ export function ExplorePage() {
                       tenders.map((row) => (
                         <tr
                           key={row.id}
-                          className={detail?.row.id === row.id ? "is-active" : undefined}
+                          data-record-row={row.id}
+                          className={restoreRow === row.id ? "is-active" : undefined}
                         >
                           <td>
                             <input
@@ -654,7 +670,11 @@ export function ExplorePage() {
                               checked={selected.includes(row.id)}
                               aria-label={`Compare ${row.title}`}
                               onChange={() =>
-                                setSelected((prev) => toggleCompareSelection(prev, row.id))
+                                patchParams({
+                                  compare: compareQueryValue(
+                                    toggleCompareSelection(selected, row.id),
+                                  ),
+                                })
                               }
                             />
                           </td>
@@ -662,7 +682,7 @@ export function ExplorePage() {
                             <button
                               type="button"
                               className="linkish"
-                              onClick={() => setDetail({ resource: "tenders", row })}
+                              onClick={() => openRow(row.id)}
                             >
                               {row.title}
                             </button>
@@ -678,7 +698,8 @@ export function ExplorePage() {
                       flags.map((row) => (
                         <tr
                           key={row.id}
-                          className={detail?.row.id === row.id ? "is-active" : undefined}
+                          data-record-row={row.id}
+                          className={restoreRow === row.id ? "is-active" : undefined}
                         >
                           <td>
                             <input
@@ -686,7 +707,11 @@ export function ExplorePage() {
                               checked={selected.includes(row.id)}
                               aria-label={`Compare ${row.rule}`}
                               onChange={() =>
-                                setSelected((prev) => toggleCompareSelection(prev, row.id))
+                                patchParams({
+                                  compare: compareQueryValue(
+                                    toggleCompareSelection(selected, row.id),
+                                  ),
+                                })
                               }
                             />
                           </td>
@@ -695,7 +720,7 @@ export function ExplorePage() {
                             <button
                               type="button"
                               className="linkish"
-                              onClick={() => setDetail({ resource: "flags", row })}
+                              onClick={() => openRow(row.id)}
                             >
                               {row.rule}
                             </button>
@@ -727,105 +752,35 @@ export function ExplorePage() {
             ) : null}
           </div>
 
-          <aside className="explore-side">
-            {showMethodHonesty ? (
-              <section
-                className="dist-chart dist-chart--honesty"
-                aria-label="How these were bought"
-              >
-                <h2 className="dist-chart__title">How these were bought</h2>
-                <p className="dist-chart__honesty">
-                  This source does not publish procurement method yet. We leave it blank rather than
-                  guess.
-                </p>
-              </section>
-            ) : null}
-            {showMethodChart ? (
-              <DistributionChart
-                title="How these were bought"
-                buckets={buckets}
-                caption={methodCaption}
-              />
-            ) : null}
-            {showDistribution && resource !== "tenders" ? (
-              <DistributionChart
-                title={resource === "parties" ? "Org types" : "Question severity"}
-                buckets={buckets}
-              />
-            ) : null}
-            {detail ? (
-              <section className="detail-panel" aria-label="Row detail">
-                <h2 className="detail-panel__title">Detail</h2>
-                {detail.resource === "parties" ? (
-                  <dl className="detail-panel__dl">
-                    <div>
-                      <dt>Name</dt>
-                      <dd>{detail.row.canonical_name}</dd>
-                    </div>
-                    <div>
-                      <dt>Type</dt>
-                      <dd>{detail.row.party_type}</dd>
-                    </div>
-                    <div>
-                      <dt>Roles</dt>
-                      <dd>
-                        {detail.row.roles?.length ? (
-                          <PartyRoleChips roles={detail.row.roles} />
-                        ) : (
-                          "—"
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Aliases</dt>
-                      <dd>{detail.row.aliases.length ? detail.row.aliases.join(", ") : "—"}</dd>
-                    </div>
-                    <div>
-                      <dt>Portal class</dt>
-                      <dd>{detail.row.portal_class?.trim() || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt>Portal asset range</dt>
-                      <dd>{detail.row.portal_asset_range?.trim() || "—"}</dd>
-                    </div>
-                    <div>
-                      <dt>Portal employees</dt>
-                      <dd>{detail.row.portal_employee_count?.trim() || "—"}</dd>
-                    </div>
-                    <div className="detail-panel__provenance">
-                      <SubjectProvenanceStrip kind="party" subjectId={detail.row.id} />
-                    </div>
-                  </dl>
-                ) : null}
-                {detail.resource === "tenders" ? (
-                  <TenderDetailPanel tender={detail.row} formatAmount={formatAmount} />
-                ) : null}
-                {detail.resource === "flags" ? (
-                  <dl className="detail-panel__dl">
-                    <div>
-                      <dt>Status</dt>
-                      <dd>Hypothesis ({detail.row.status})</dd>
-                    </div>
-                    <div>
-                      <dt>Rule</dt>
-                      <dd>{detail.row.rule}</dd>
-                    </div>
-                    <div>
-                      <dt>Severity</dt>
-                      <dd>{detail.row.severity}</dd>
-                    </div>
-                    <div>
-                      <dt>Provenance</dt>
-                      <dd>Automated open question — needs human review before any claim.</dd>
-                    </div>
-                  </dl>
-                ) : null}
-                <Link className="btn btn--ghost" to="/sources">
-                  Browse sources
-                </Link>
-              </section>
-            ) : null}
-          </aside>
+          {showCharts ? (
+            <aside className="explore-side">
+              {showMethodHonesty ? (
+                <section
+                  className="dist-chart dist-chart--honesty"
+                  aria-label="How these were bought"
+                >
+                  <h2 className="dist-chart__title">How these were bought</h2>
+                  <p className="dist-chart__honesty">
+                    This source does not publish procurement method yet. We leave it blank rather
+                    than guess.
+                  </p>
+                </section>
+              ) : null}
+              {showMethodChart ? (
+                <DistributionChart
+                  title="How these were bought"
+                  buckets={buckets}
+                  caption={methodCaption}
+                />
+              ) : null}
+              {showDistribution && resource !== "tenders" ? (
+                <DistributionChart
+                  title={resource === "parties" ? "Org types" : "Question severity"}
+                  buckets={buckets}
+                />
+              ) : null}
+            </aside>
+          ) : null}
         </div>
       ) : null}
     </div>

@@ -288,8 +288,11 @@ describe("Payments page", () => {
     expect(within(detail).getByText("—")).toBeTruthy();
     expect(await within(detail).findByText("BudgIT GovSpend federal payments")).toBeTruthy();
     expect(within(detail).getByText(/GovSpend payments page 1/)).toBeTruthy();
-    expect(within(detail).getByText("Source registry")).toBeTruthy();
-    expect(within(detail).queryByText("Browse sources")).toBeNull();
+    expect(screen.getByRole("link", { name: "Browse sources" }).getAttribute("href")).toBe(
+      "/sources",
+    );
+    expect(screen.queryByText("Source registry")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
     expect(window.location.pathname).toBe(`/payments/${paymentId}`);
   });
 

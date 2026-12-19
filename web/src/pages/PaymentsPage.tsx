@@ -1,26 +1,20 @@
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { isApiFailure } from "../api/client";
-import { fetchContract, type PublicContract } from "../api/contracts";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { describeApiLoadError, type ApiLoadErrorCopy } from "../api/failureMessage";
 import { fetchParty } from "../api/parties";
 import {
-  fetchPayment,
   fetchPaymentFilterOptions,
   fetchPayments,
   type PaymentFilterParty,
   type PublicPayment,
 } from "../api/payments";
 import { ApiErrorBanner } from "../components/ApiErrorBanner";
-import { CitedSource } from "../components/CitedSource";
 import { DataModeBanner } from "../components/DataModeBanner";
 import { NumberedPager } from "../components/NumberedPager";
 import { PaymentPartyFilter } from "../components/PaymentPartyFilter";
-import { SubjectProvenanceStrip } from "../components/SubjectProvenanceStrip";
 import {
   BLANK,
   PAYMENTS_PAGE_SIZE,
-  contractSlot,
   formatPaidDay,
   formatPaymentAmount,
   hasPaymentsFilters,
@@ -31,22 +25,14 @@ import {
   sourceFilterOptionsFromPrefixes,
   uniquePartyIds,
 } from "../payments/helpers";
+import { parseRowId } from "../record/listQuery";
+import { openRecordFromList } from "../record/openRecord";
+import { useListRowRestore } from "../record/useListRowRestore";
 
 type ListState =
   | { kind: "loading" }
   | { kind: "error"; copy: ApiLoadErrorCopy }
   | { kind: "ok"; items: PublicPayment[]; total: number };
-
-type DetailState =
-  | { kind: "idle" }
-  | { kind: "loading" }
-  | { kind: "missing" }
-  | { kind: "error"; copy: ApiLoadErrorCopy }
-  | {
-      kind: "ok";
-      payment: PublicPayment;
-      contract: PublicContract | null;
-    };
 
 async function loadPartyNames(ids: readonly string[]): Promise<Record<string, string>> {
   const entries = await Promise.all(
@@ -65,99 +51,13 @@ async function loadPartyNames(ids: readonly string[]): Promise<Record<string, st
   );
 }
 
-function PaymentDetailPanel({
-  detail,
-  names,
-  listHref,
-}: {
-  detail: DetailState;
-  names: Readonly<Record<string, string>>;
-  listHref: string;
-}) {
-  if (detail.kind === "idle") {
-    return null;
-  }
-  if (detail.kind === "loading") {
-    return <p>Loading payment…</p>;
-  }
-  if (detail.kind === "missing") {
-    return (
-      <section className="detail-panel" aria-label="This payment">
-        <h2 className="detail-panel__title">This payment</h2>
-        <p>This payment is not in the archive.</p>
-        <Link to={listHref}>Back to payments</Link>
-      </section>
-    );
-  }
-  if (detail.kind === "error") {
-    return <ApiErrorBanner copy={detail.copy} />;
-  }
-
-  return (
-    <section className="detail-panel" aria-label="This payment">
-      <h2 className="detail-panel__title">This payment</h2>
-      <dl className="detail-panel__dl">
-        <div>
-          <dt>Purpose</dt>
-          <dd>{detail.payment.purpose?.trim() || BLANK}</dd>
-        </div>
-        <div>
-          <dt>Amount</dt>
-          <dd>{formatPaymentAmount(detail.payment.amount, detail.payment.currency)}</dd>
-        </div>
-        <div>
-          <dt>Paid</dt>
-          <dd>{formatPaidDay(detail.payment.paid_at)}</dd>
-        </div>
-        <div>
-          <dt>Paid by</dt>
-          <dd>{partyNameOrBlank(detail.payment.agency_id, names)}</dd>
-        </div>
-        <div>
-          <dt>Paid to</dt>
-          <dd>{partyNameOrBlank(detail.payment.beneficiary_id, names)}</dd>
-        </div>
-        <div>
-          <dt>Contract</dt>
-          <dd>{contractSlot(detail.payment.contract_id, detail.contract)}</dd>
-        </div>
-        <div>
-          <dt>Source reference</dt>
-          <dd>{detail.payment.source_ref?.trim() || BLANK}</dd>
-        </div>
-        <div className="detail-panel__quiet">
-          <dt>Recorded</dt>
-          <dd>{formatPaidDay(detail.payment.created_at)}</dd>
-        </div>
-        <div className="detail-panel__quiet">
-          <dt>Last updated</dt>
-          <dd>{formatPaidDay(detail.payment.updated_at)}</dd>
-        </div>
-        <div className="detail-panel__provenance">
-          <SubjectProvenanceStrip kind="payment" subjectId={detail.payment.id} />
-        </div>
-      </dl>
-      <CitedSource
-        citation={{
-          id: "payments-sources",
-          label: "Source registry",
-          href: "/sources",
-          kind: "registry",
-          note: "Provenance catalog",
-        }}
-      />
-    </section>
-  );
-}
-
 export function PaymentsPage() {
-  const { id: paymentId } = useParams();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const filters = parsePaymentsFilters(params);
+  const restoreRow = parseRowId(params.get("row"));
   const [list, setList] = useState<ListState>({ kind: "loading" });
   const [names, setNames] = useState<Record<string, string>>({});
-  const [detail, setDetail] = useState<DetailState>({ kind: "idle" });
   const [agencies, setAgencies] = useState<PaymentFilterParty[]>([]);
   const [beneficiaries, setBeneficiaries] = useState<PaymentFilterParty[]>([]);
   const [sourcePrefixes, setSourcePrefixes] = useState<string[]>([]);
@@ -237,45 +137,7 @@ export function PaymentsPage() {
     filters.sourceRefPrefix,
   ]);
 
-  useEffect(() => {
-    if (!paymentId) {
-      setDetail({ kind: "idle" });
-      return;
-    }
-    let cancelled = false;
-    setDetail({ kind: "loading" });
-    void fetchPayment(paymentId)
-      .then(async (payment) => {
-        if (cancelled) {
-          return;
-        }
-        const ids = uniquePartyIds([payment]);
-        const [resolved, contract] = await Promise.all([
-          loadPartyNames(ids),
-          payment.contract_id
-            ? fetchContract(payment.contract_id).catch(() => null)
-            : Promise.resolve(null),
-        ]);
-        if (cancelled) {
-          return;
-        }
-        setNames((current) => ({ ...current, ...resolved }));
-        setDetail({ kind: "ok", payment, contract });
-      })
-      .catch((error: unknown) => {
-        if (cancelled) {
-          return;
-        }
-        if (isApiFailure(error) && (error.status === 404 || error.status === 422)) {
-          setDetail({ kind: "missing" });
-          return;
-        }
-        setDetail({ kind: "error", copy: describeApiLoadError(error) });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [paymentId]);
+  useListRowRestore(restoreRow, list.kind === "ok");
 
   const sourceOptions = useMemo(
     () => sourceFilterOptionsFromPrefixes(sourcePrefixes),
@@ -283,11 +145,9 @@ export function PaymentsPage() {
   );
 
   const openPayment = (id: string) => {
-    const search = params.toString();
-    navigate(search ? `/payments/${id}?${search}` : `/payments/${id}`);
+    openRecordFromList(navigate, "/payments", `/payments/${id}`, params.toString(), id);
   };
 
-  const listHref = params.toString() ? `/payments?${params.toString()}` : "/payments";
   const showLive = list.kind === "ok";
   const showEmptyArchive =
     list.kind === "ok" && list.items.length === 0 && !filtersOn && filters.offset === 0;
@@ -373,78 +233,67 @@ export function PaymentsPage() {
       ) : null}
 
       {showTable || showPager ? (
-        <div className="explore-grid">
-          <div className="explore-main">
-            {showTable ? (
-              <div className="explore-table-wrap">
-                <table className="explore-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Paid</th>
-                      <th scope="col">Amount</th>
-                      <th scope="col">Purpose</th>
-                      <th scope="col">Paid by</th>
-                      <th scope="col">Paid to</th>
-                      <th scope="col">Source</th>
+        <div className="explore-main">
+          {showTable ? (
+            <div className="explore-table-wrap">
+              <table className="explore-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Paid</th>
+                    <th scope="col">Amount</th>
+                    <th scope="col">Purpose</th>
+                    <th scope="col">Paid by</th>
+                    <th scope="col">Paid to</th>
+                    <th scope="col">Source</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {list.items.map((row) => (
+                    <tr
+                      key={row.id}
+                      data-record-row={row.id}
+                      className={restoreRow === row.id ? "is-active" : undefined}
+                      tabIndex={0}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") {
+                          openPayment(row.id);
+                        }
+                      }}
+                    >
+                      <td>{formatPaidDay(row.paid_at)}</td>
+                      <td>{formatPaymentAmount(row.amount, row.currency)}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="linkish"
+                          onClick={() => openPayment(row.id)}
+                        >
+                          {row.purpose?.trim() || BLANK}
+                        </button>
+                      </td>
+                      <td>{partyNameOrBlank(row.agency_id, names)}</td>
+                      <td>{partyNameOrBlank(row.beneficiary_id, names)}</td>
+                      <td>{paymentSourceLabel(row.source_ref)}</td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {list.items.map((row) => (
-                      <tr
-                        key={row.id}
-                        className={paymentId === row.id ? "is-active" : undefined}
-                        tabIndex={0}
-                        onKeyDown={(event) => {
-                          if (event.key === "Enter") {
-                            openPayment(row.id);
-                          }
-                        }}
-                      >
-                        <td>{formatPaidDay(row.paid_at)}</td>
-                        <td>{formatPaymentAmount(row.amount, row.currency)}</td>
-                        <td>
-                          <button
-                            type="button"
-                            className="linkish"
-                            onClick={() => openPayment(row.id)}
-                          >
-                            {row.purpose?.trim() || BLANK}
-                          </button>
-                        </td>
-                        <td>{partyNameOrBlank(row.agency_id, names)}</td>
-                        <td>{partyNameOrBlank(row.beneficiary_id, names)}</td>
-                        <td>{paymentSourceLabel(row.source_ref)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            ) : (
-              <p className="placeholder">No payments on this page.</p>
-            )}
-            {showPager && list.kind === "ok" ? (
-              <NumberedPager
-                total={list.total}
-                pageSize={PAYMENTS_PAGE_SIZE}
-                offset={filters.offset}
-                copy={pageRowCopy(list.items.length)}
-                onOffsetChange={(nextOffset) =>
-                  patchParams({ offset: nextOffset === 0 ? null : String(nextOffset) })
-                }
-              />
-            ) : null}
-          </div>
-
-          <aside className="explore-side">
-            <PaymentDetailPanel detail={detail} names={names} listHref={listHref} />
-          </aside>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="placeholder">No payments on this page.</p>
+          )}
+          {showPager && list.kind === "ok" ? (
+            <NumberedPager
+              total={list.total}
+              pageSize={PAYMENTS_PAGE_SIZE}
+              offset={filters.offset}
+              copy={pageRowCopy(list.items.length)}
+              onOffsetChange={(nextOffset) =>
+                patchParams({ offset: nextOffset === 0 ? null : String(nextOffset) })
+              }
+            />
+          ) : null}
         </div>
-      ) : null}
-
-      {paymentId && !showTable && !showPager ? (
-        <aside className="explore-side">
-          <PaymentDetailPanel detail={detail} names={names} listHref={listHref} />
-        </aside>
       ) : null}
     </div>
   );
