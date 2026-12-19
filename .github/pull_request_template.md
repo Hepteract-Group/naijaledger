@@ -26,7 +26,7 @@ A maintainer reviews and merges outside PRs. Self-merge never applies to them.
 - [ ] Every commit is signed off (`git commit -s`, DCO)
 
 ## Merge review (required before self-merge, in-org agents only)
-- Reviewer model: <!-- e.g. claude-opus-4-8-thinking-medium -->
+- Reviewer model: <!-- e.g. grok-4.7-xhigh -->
 - Implementer model: <!-- e.g. composer / session -->
 - Verdict: <!-- approve | approve-with-fixes (fixed in <sha>) | block → needs-human -->
 - Review comment: <!-- required: URL of PR comment with the full structured report -->

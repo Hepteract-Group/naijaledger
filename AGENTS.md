@@ -73,11 +73,11 @@ NaijaLedger is built by agents running a **self-directed loop**. One iteration:
    until a pass finds nothing. Verify against the spec's acceptance criteria.
 6. **PR** with `gh pr create`; body must `Closes #N`, summarise *what/why*, list how it was verified,
    and note rollback. Move ticket to **In review**.
-7. **Merge review.** Preferred reviewer is a stronger or cross-family Opus or GPT-5.6 model.
-   If those cannot be launched (quota or tooling), the best available Grok model reviews the
-   PR (see `.cursor/rules/merge-review.mdc`). Never skip the review. Implement must/should
-   fixes; escalate ambiguities with `needs-human`. Attest reviewer model + verdict on the PR
-   before merge. Do not self-merge without that attestation.
+7. **Merge review.** The reviewer is Grok only. Prefer `grok-4.7-xhigh`, then the next
+   highest Grok tier that launches (see `.cursor/rules/merge-review.mdc`). If no Grok model
+   can launch, do not self-merge; label `needs-human` and wait. Never skip the review.
+   Implement must/should fixes; escalate ambiguities with `needs-human`. Attest reviewer
+   model + verdict on the PR before merge. Do not self-merge without that attestation.
 8. **Merge policy** (see next section) — auto-merge if eligible (including merge-review gate),
    else request human review.
 9. **Reflect & seed the next iteration.** After merge, run a gap check: did you spot missing
@@ -99,9 +99,8 @@ You **may** merge your own PR **only if ALL of these hold**:
 - The PR body clearly explains what changed and why (auditable trail).
 - Self-review reached a clean pass and acceptance criteria are met.
 - Merge review is attested on the PR (`approve` or fixes landed after
-  `approve-with-fixes`). Preferred reviewer is Opus or GPT-5.6; the best available Grok model
-  counts only when those could not be launched (see `.cursor/rules/merge-review.mdc`). No
-  unresolved `ambiguous` / `block` findings. No self-merge without the attestation.
+  `approve-with-fixes`). The reviewer is Grok only (see `.cursor/rules/merge-review.mdc`).
+  No unresolved `ambiguous` / `block` findings. No self-merge without the attestation.
 
 Otherwise: open the PR, apply `needs-human`, and **wait**. Always prefer escalation when uncertain —
 the user has asked to be involved specifically in **areas of uncertainty**.
@@ -158,7 +157,7 @@ Hierarchy is expressed with sub-issues (gh api … addSubIssue) so the board sho
 | Rule file | Loaded when |
 | --- | --- |
 | `.cursor/rules/loop-workflow.mdc` | Always — the self-directed loop + merge policy |
-| `.cursor/rules/merge-review.mdc` | Always — merge review before self-merge (Opus/GPT-5.6 preferred; best Grok if those cannot run) |
+| `.cursor/rules/merge-review.mdc` | Always — merge review before self-merge (Grok only) |
 | `.cursor/rules/spec-driven.mdc` | When creating/refreshing a spec |
 | `.cursor/rules/functional-code.mdc` | Always |
 | `.cursor/rules/provenance-and-verification.mdc` | When touching ingestion/extraction/publication |
