@@ -103,10 +103,10 @@ function stubRecordApi(options?: {
           },
         });
       }
+      if (options?.journeyFail && (url.includes("/journey") || url.includes("/v1/awards"))) {
+        return { ok: false, status: 500 };
+      }
       if (url.includes(`/v1/tenders/${tenderId}/journey`)) {
-        if (options?.journeyFail) {
-          return { ok: false, status: 500 };
-        }
         return jsonOk({
           tender,
           agency: { id: agencyId, canonical_name: "MAFS", party_type: "agency", roles: ["buyer"] },
@@ -449,6 +449,8 @@ describe("own-page records", () => {
   });
 
   it("writes row onto the list, copies the query onto the record, and restores Back", async () => {
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
     stubMatchMedia();
     stubRecordApi();
     window.history.pushState(
@@ -480,6 +482,39 @@ describe("own-page records", () => {
       "checked",
       true,
     );
+    expect(document.querySelector(`tr[data-record-row="${tenderB}"].is-active`)).toBeTruthy();
+    expect(scrollIntoView).toHaveBeenCalled();
+  });
+
+  it("restores the same list state from browser Back", async () => {
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    stubMatchMedia();
+    stubRecordApi();
+    window.history.pushState(
+      {},
+      "",
+      `/explore?resource=tenders&state=EK&offset=50&compare=${tenderId},${tenderB}`,
+    );
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "Second page contract" }));
+    expect(await screen.findByRole("heading", { name: "Second page contract" })).toBeTruthy();
+    window.history.back();
+    expect(await screen.findByRole("heading", { name: "Follow a trail" })).toBeTruthy();
+    await waitFor(() => {
+      const listQuery = new URLSearchParams(window.location.search);
+      expect(listQuery.get("state")).toBe("EK");
+      expect(listQuery.get("offset")).toBe("50");
+      expect(listQuery.get("compare")).toBe(`${tenderId},${tenderB}`);
+      expect(listQuery.get("row")).toBe(tenderB);
+    });
+    expect(await screen.findByRole("button", { name: "Second page contract" })).toBeTruthy();
+    expect(screen.getByRole("checkbox", { name: /compare second page contract/i })).toHaveProperty(
+      "checked",
+      true,
+    );
+    expect(document.querySelector(`tr[data-record-row="${tenderB}"].is-active`)).toBeTruthy();
+    expect(scrollIntoView).toHaveBeenCalled();
   });
 
   it("keeps compare and row across page changes and clears them when the resource changes", async () => {
@@ -582,6 +617,18 @@ describe("own-page records", () => {
     expect(document.querySelector('input[type="file"]')).toBeNull();
     expect(screen.getByRole("link", { name: "Browse sources" })).toBeTruthy();
     expect(screen.queryByText("Source registry")).toBeNull();
+  });
+
+  it("shows Not available yet when the awards read fails, not the empty sentence", async () => {
+    stubMatchMedia();
+    stubRecordApi({ journeyFail: true });
+    window.history.pushState({}, "", `/explore/tenders/${tenderId}`);
+    render(<App />);
+    const sightings = await screen.findByRole("heading", { name: "Community sightings" });
+    const block = sightings.closest("section");
+    expect(block).toBeTruthy();
+    expect(await within(block as HTMLElement).findByText("Not available yet")).toBeTruthy();
+    expect(screen.queryByText("No community sightings yet.")).toBeNull();
   });
 
   it("shows Not available yet when sightings fail, not the empty sentence", async () => {
