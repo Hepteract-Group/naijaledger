@@ -131,8 +131,8 @@ function PendingView({ view }: { view: AnalyticsView }) {
       <section className="analytics-pending">
         <h2>Map</h2>
         <p>
-          The labelled Map view inside Analytics is not in this slice. The current Map page still
-          shows tender totals by state.
+          The labelled Map view is not on this page yet. The current Map page still shows tender
+          totals by state.
         </p>
         <p>
           <Link to="/map">Open Map</Link>
@@ -145,8 +145,8 @@ function PendingView({ view }: { view: AnalyticsView }) {
       <section className="analytics-pending">
         <h2>Connections</h2>
         <p>
-          Connections will draw stored procurement links from left to right. That view is not in
-          this slice. Graph filters that query the archive are still open work.
+          Connections will draw stored procurement links from left to right. That view is not on
+          this page yet. Graph still shows the current archive links.
         </p>
         <p>
           <Link to="/graph">Open Graph</Link>
@@ -157,7 +157,7 @@ function PendingView({ view }: { view: AnalyticsView }) {
   return (
     <section className="analytics-pending">
       <h2>Build a chart</h2>
-      <p>The public chart builder is not in this slice. Overview charts stay on this page.</p>
+      <p>The chart builder is not on this page yet. Overview charts stay here.</p>
     </section>
   );
 }
@@ -525,8 +525,9 @@ function OverviewBody({
           )}
           <p className="analytics-reading">
             How to read this: each bar is the sum of stored tender values in that state. This is not
-            cash paid. A state with tenders and no stored amount stays blank. Open a state to list
-            its tenders. Source family: tender records.
+            cash paid. A state with tenders and no stored amount stays blank. These bars follow the
+            selected state and year. Open a state to list its tenders. Source family: tender
+            records.
           </p>
         </section>
       ) : null}
@@ -543,8 +544,10 @@ function OverviewBody({
           )}
           <p className="analytics-reading">
             How to read this: each bar is the sum of recorded payment amounts in that paid month,
-            national only. This is not state spend, and it does not show that a budget funded a
-            payment. Source family: BudgIT GovSpend payments.
+            national only. A blank month or empty chart means the archive has no stored paid-month
+            amount for this filter. This is not state spend, and it does not show that a budget
+            funded a payment. These bars follow the selected year. Source family: BudgIT GovSpend
+            payments.
           </p>
         </section>
       ) : null}
