@@ -448,6 +448,23 @@ describe("App routes", () => {
             }),
           };
         }
+        if (url.includes(`/v1/parties/${companyId}`)) {
+          return {
+            ok: true,
+            json: async () => ({
+              id: companyId,
+              party_type: "company",
+              canonical_name: "Vendor B",
+              aliases: ["VB"],
+              merged_into_id: null,
+              portal_class: "LIMITED LIABILITY COMPANY (LIMITED BY SHARES)",
+              portal_asset_range: "₦5,000,001 to ₦10,000,000",
+              portal_employee_count: "8",
+              created_at: "2026-01-01T00:00:00Z",
+              updated_at: "2026-01-03T00:00:00Z",
+            }),
+          };
+        }
         if (url.includes("/v1/parties")) {
           return {
             ok: true,
@@ -483,18 +500,20 @@ describe("App routes", () => {
     render(<App />);
     clickNav("Explore");
     expect(await screen.findByText("Vendor B")).toBeTruthy();
-    fireEvent.click(screen.getByText("Vendor B"));
-    const detail = await screen.findByLabelText("Row detail");
-    expect(within(detail).getByText("Portal class")).toBeTruthy();
-    expect(within(detail).getByText("LIMITED LIABILITY COMPANY (LIMITED BY SHARES)")).toBeTruthy();
-    expect(within(detail).getByText("Portal asset range")).toBeTruthy();
-    expect(within(detail).getByText("₦5,000,001 to ₦10,000,000")).toBeTruthy();
-    expect(within(detail).getByText("Portal employees")).toBeTruthy();
-    expect(within(detail).getByText("8")).toBeTruthy();
-    expect(within(detail).getByRole("link", { name: "Browse sources" }).getAttribute("href")).toBe(
+    expect(screen.queryByLabelText("Row detail")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Vendor B" }));
+    expect(await screen.findByRole("heading", { name: "Vendor B" })).toBeTruthy();
+    expect(screen.getByText("Portal class")).toBeTruthy();
+    expect(screen.getByText("LIMITED LIABILITY COMPANY (LIMITED BY SHARES)")).toBeTruthy();
+    expect(screen.getByText("Portal asset range")).toBeTruthy();
+    expect(screen.getByText("₦5,000,001 to ₦10,000,000")).toBeTruthy();
+    expect(screen.getByText("Portal employees")).toBeTruthy();
+    expect(screen.getByText("8")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Browse sources" }).getAttribute("href")).toBe(
       "/sources",
     );
-    expect(within(detail).queryByText("Source registry")).toBeNull();
+    expect(screen.queryByText("Source registry")).toBeNull();
+    expect(window.location.pathname).toBe(`/explore/parties/${companyId}`);
   });
 
   it("shows agency name, OCID, and empty journey slots on tender detail", async () => {
@@ -552,6 +571,13 @@ describe("App routes", () => {
         if (url.includes("/v1/awards")) {
           return { ok: false, status: 404 };
         }
+        if (
+          url.includes(`/v1/tenders/${tender.id}`) &&
+          !url.includes("/provenance") &&
+          !url.includes("/journey")
+        ) {
+          return { ok: true, json: async () => tender };
+        }
         if (url.includes(`/v1/tenders/${tender.id}/provenance`)) {
           return {
             ok: true,
@@ -583,29 +609,32 @@ describe("App routes", () => {
     await screen.findByRole("heading", { name: "Follow a trail" });
     fireEvent.click(screen.getByRole("tab", { name: "Contracts" }));
     expect(await screen.findByText("Ekiti road works")).toBeTruthy();
-    fireEvent.click(screen.getByText("Ekiti road works"));
+    expect(screen.queryByLabelText("Row detail")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ekiti road works" }));
 
-    const detail = await screen.findByLabelText("Row detail");
-    expect(await within(detail).findByText("Ekiti State Ministry of Works")).toBeTruthy();
-    expect(within(detail).getByText("ocds-ekiti-road-1")).toBeTruthy();
-    expect(within(detail).getByText("Agency")).toBeTruthy();
-    expect(within(detail).getByText("OCID")).toBeTruthy();
-    expect(within(detail).getByText("Bidding window")).toBeTruthy();
-    expect(within(detail).getByText("Portal status")).toBeTruthy();
-    expect(within(detail).getByText("Publication date")).toBeTruthy();
-    expect(within(detail).getByText("Portal class")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Ekiti road works" })).toBeTruthy();
+    expect(await screen.findByText("Ekiti State Ministry of Works")).toBeTruthy();
+    expect(screen.getByText("ocds-ekiti-road-1")).toBeTruthy();
+    expect(screen.getByText("Agency")).toBeTruthy();
+    expect(screen.getByText("OCID")).toBeTruthy();
+    expect(screen.getByText("Bidding window")).toBeTruthy();
+    expect(screen.getByText("Portal status")).toBeTruthy();
+    expect(screen.getByText("Publication date")).toBeTruthy();
+    expect(screen.getByText("Portal class")).toBeTruthy();
     // Portal listing fields come from the tender DTO even when journey fails.
-    expect(await within(detail).findByText("Valid")).toBeTruthy();
-    expect(within(detail).getByText("2024-06-01")).toBeTruthy();
-    expect(within(detail).getByText("LIMITED LIABILITY COMPANY (LIMITED BY SHARES)")).toBeTruthy();
+    expect(await screen.findByText("Valid")).toBeTruthy();
+    expect(screen.getByText("2024-06-01")).toBeTruthy();
+    expect(screen.getByText("LIMITED LIABILITY COMPANY (LIMITED BY SHARES)")).toBeTruthy();
     // Awards/contract/Status APIs absent → unavailable; portal fields stay separate.
-    expect(within(detail).getAllByText("Not available yet").length).toBeGreaterThanOrEqual(3);
-    expect(within(detail).getByText("Not in this archive yet")).toBeTruthy();
-    expect(await within(detail).findByText("Provenance missing")).toBeTruthy();
-    expect(within(detail).getByRole("link", { name: "Browse sources" }).getAttribute("href")).toBe(
+    expect(screen.getAllByText("Not available yet").length).toBeGreaterThanOrEqual(3);
+    expect(screen.getByText("Not in this archive yet")).toBeTruthy();
+    expect(await screen.findByText("Provenance missing")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Community sightings" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Browse sources" }).getAttribute("href")).toBe(
       "/sources",
     );
-    expect(within(detail).queryByText("Source registry")).toBeNull();
+    expect(screen.queryByText("Source registry")).toBeNull();
+    expect(window.location.pathname).toBe(`/explore/tenders/${tender.id}`);
   });
 
   it("lists sources and drills into detail", async () => {

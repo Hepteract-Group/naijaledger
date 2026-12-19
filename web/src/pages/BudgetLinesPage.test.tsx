@@ -248,8 +248,11 @@ describe("Budget lines page", () => {
     ).toBeNull();
     expect(within(detail).queryByRole("link", { name: /explore/i })).toBeNull();
     expect(await within(detail).findByText("page 1567")).toBeTruthy();
-    expect(within(detail).getByText("Source registry")).toBeTruthy();
-    expect(within(detail).queryByText("Browse sources")).toBeNull();
+    expect(screen.getByRole("link", { name: "Browse sources" }).getAttribute("href")).toBe(
+      "/sources",
+    );
+    expect(screen.queryByText("Source registry")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
     expect(window.location.pathname).toBe(`/budget-lines/${lineId}`);
   });
 
