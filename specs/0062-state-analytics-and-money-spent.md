@@ -43,7 +43,7 @@ Heading: state name. Code in the URL. Same skeleton for every state.
 | Money in | Blank until receipt figures exist (#197). |
 | Money spent | Blank until the archive stores a state spend figure. Payments cannot be tied to a state. Do not parse purpose text into a state total. A reviewed contribution does not fill this slot. |
 | Reviewed contribution | Shown only after a human accepts the source and publishes the amount that source contains. Separate from Money spent. Source named. Caption: this is a reviewed contribution, not the official state money-spent total. |
-| Budget allocated | Blank on the state page. Loaded lines are federal. |
+| Budget allocated | Blank on the state page. Loaded lines are federal. National Overview also leaves Budget allocated blank until the stored federal amounts are checked. |
 | Tender totals | Sum of stored tender `value_amount` for this `state_code`. Label **tender totals**. |
 | LGA as stored | Only when `code` is `EK` or `BE`. Group tenders by stored LGA text. Caption: **LGA as stored**, not official gazetteer names. Other states: blank, with a short note that LGA text is not stored. |
 | LGA spend | Blank. |

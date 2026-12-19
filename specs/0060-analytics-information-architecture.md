@@ -1,9 +1,9 @@
 # Spec 0060 — Analytics information architecture
 
-- **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack
+- **Epic / Issue**: #336 epic: Analytics journeys / #337 spec: Analytics journeys pack / #345 feat: Analytics Overview with blank Budget allocated
 - **Status**: Draft
 - **Author**: product-manager agent
-- **Needs human decision?**: no — founder accepted collapse of Graph and Map, labelled tender totals, and default charts first on 2026-12-18
+- **Needs human decision?**: no — founder accepted collapse of Graph and Map, labelled tender totals, and default charts first on 2026-12-18. On the same night Wale accepted the revised screens as direction and decided Budget allocated stays blank until the stored federal amounts are checked.
 
 ## 1. Problem
 
@@ -18,7 +18,7 @@ Depends on: spec 0063 (aggregates) for charts; spec 0061 for Connections; spec 0
 - In scope:
   - Public nav item **Analytics** replacing separate **Graph** and **Map** items.
   - Routes and redirects listed in §3.
-  - National overview: filters, honest totals, labelled map, default charts, lenses.
+  - National overview: filters, honest totals, labelled map, default charts, View dropdown.
   - Civic copy and honesty rules for every total.
   - Map and Connections as views inside Analytics (map encoding; Connections behaviour is spec 0061).
   - Name Apache ECharts for default charts. Do not add the package in the spec PR.
@@ -41,15 +41,15 @@ Nav: Analytics  →  /analytics
 /analytics/build         →  redirect /analytics?view=build
 ```
 
-Lenses on `/analytics`: Overview (default), Map, Connections, Build a chart. Lens and filters live in the URL.
+Views on `/analytics` are chosen from a **View** dropdown. Options sort A–Z: Build a chart, Connections, Map, Overview. There is no All view. Overview is the default. The current view stays selected. View and filters live in the URL.
 
 Home and Explore links that currently open `/graph` or `/map` go to the matching Analytics view. Old URLs still redirect.
 
-Page title direction: **Follow the public money**. No coat of arms. Dropdowns: **All** first, then A–Z for names and chronological for years.
+Page title direction: **Follow the public money**. No coat of arms. Dropdowns: **All** first, then A–Z for names and chronological for years. View has no All option.
 
 ### 3.1 National overview
 
-Filters: State, Year, Record type, Compare. Record type values: All, Contracts, Awards, Signed deals, Payments, Budget lines (`record_type` = `all` | `contracts` | `awards` | `signed_deals` | `payments` | `budget_lines`). Compare values: None (default), Previous year, Another state. Another state also writes `compare_state`.
+Filters: State, Year, Record type, Compare. Record type values: All records, then A–Z: Awards, Budget lines, Contracts, Payments, Signed deals (`record_type` = `all` | `awards` | `budget_lines` | `contracts` | `payments` | `signed_deals`). Compare values: None (default), then Another state, Previous year. Another state also writes `compare_state`.
 
 Record type changes which totals stay on screen. A metric that the selected type cannot honour goes blank with a reason. It does not keep a leftover number from another type.
 
@@ -60,7 +60,7 @@ Record type changes which totals stay on screen. A metric that the selected type
 | Awards | `award_count` and award charts from spec 0063 | Tender totals, payments recorded, federal allocated |
 | Signed deals | `signed_deal_count` when a public count exists; otherwise blank with “no public signed-deal list” | Tender totals presented as signed-deal value |
 | Payments | National payments recorded | Tender totals, federal allocated; state-filtered payments stay blank |
-| Budget lines | Federal allocated | Tender totals, payments recorded |
+| Budget lines | Budget allocated stays blank while the stored federal amounts are checked | Tender totals, payments recorded |
 
 Award count and signed-deal count are record-type figures, not a fifth money total. They come from spec 0063 `GET /v1/analytics/overview`.
 
@@ -75,7 +75,7 @@ Four totals, each with a caption that names the record and the archive source fa
 | Slot | What the number is | Live status (18 Dec 2026) |
 | --- | --- | --- |
 | Money in | Receipts or allocations into states | Blank until FAAC or other receipt figures are loaded (#197) |
-| Budget allocated | Sum of stored `allocated_amount` on federal budget lines | Present as a **federal** total only. Caption: federal budget lines. State pages leave this blank. |
+| Budget allocated | Would be the sum of stored `allocated_amount` on federal budget lines, after those amounts are checked | Blank until the stored federal amounts are checked. Caption: The stored federal amounts are being checked. Do not print the stored federal allocated sum. State pages leave this blank because loaded lines are federal. |
 | Tender totals | `SUM(tenders.value_amount)` for the filter | Present where amounts exist. Caption: **tender totals**, not contract value as cash paid, not payments. |
 | Payments recorded | Sum of stored payment amounts for the filter | National figure present. Not a state figure. Caption: recorded payments, not “this budget funded that payment”. |
 
@@ -98,6 +98,7 @@ Open-flag density may stay as a secondary metric. Live open-flag count was 0; th
 - Payments have no state column. National payment totals must not be copied onto a state page as money spent.
 - A human-accepted contributed amount appears on the state page only as a reviewed contribution, with the source named. It is not the official state money-spent total.
 - Unknown stays blank (`—`). Never invent.
+- Budget allocated stays blank until the stored federal amounts are checked. Do not print the stored federal allocated sum.
 
 ## 4. Data contracts / schemas
 
@@ -125,7 +126,8 @@ These apply to the later implementation PR, not to the spec PR.
 
 - [ ] Nav shows **Analytics** and does not show separate **Graph** or **Map** items.
 - [ ] `/graph` lands on Connections inside Analytics; `/map` lands on Map inside Analytics. `/map?state=EK&year=2024` keeps those filters.
-- [ ] `/analytics` default lens is Overview, with State / Year / Record type / Compare filters. Dropdowns put All first.
+- [ ] `/analytics` default view is Overview, with a View dropdown whose options sort A–Z: Build a chart, Connections, Map, Overview. State / Year / Record type / Compare filters put All first where All exists.
+- [ ] Budget allocated stays blank until the stored federal amounts are checked. The public page and overview read do not print the stored federal allocated sum. The caption says the stored federal amounts are being checked.
 - [ ] Record type Payments hides tender totals and shows payments recorded, or a blank with a reason. Record type Contracts hides payments recorded.
 - [ ] Record type Awards shows `award_count` from the overview read and hides tender totals, payments recorded, and federal allocated. Record type Signed deals shows `signed_deal_count` when the overview returns a public count; otherwise the slot is blank with “no public signed-deal list”.
 - [ ] Compare Previous year with Year 2024 draws 2024 and 2023 only when both sides have data. The page does not request Previous year while Year is All. Compare Another state requires a selected State and a second state code.
@@ -148,7 +150,8 @@ These apply to the later implementation PR, not to the spec PR.
 | Old bookmarks to `/graph` and `/map` break | Redirects |
 | Map still unreadable | Labels plus ranking; polygons later |
 | Federal allocated shown as state budget | National caption says federal; state slot blank |
+| Implausible stored federal allocated sum printed as a public total | Budget allocated stays blank until the stored amounts are checked |
 
 ## 7. Open questions
 
-None blocking. Founder accepted: collapse Graph and Map; tender totals with that label; default charts first; ECharts for defaults.
+None blocking. Founder accepted: collapse Graph and Map; tender totals with that label; default charts first; ECharts for defaults; View dropdown; Budget allocated stays blank until the stored federal amounts are checked.

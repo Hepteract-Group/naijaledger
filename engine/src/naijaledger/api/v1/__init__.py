@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from naijaledger.api.v1 import (
+    analytics,
     awards,
     budget_lines,
     contracts,
@@ -29,6 +30,7 @@ router.include_router(budget_lines.router)
 router.include_router(flags.router)
 router.include_router(facets.router)
 router.include_router(map_states.router)
+router.include_router(analytics.router)
 router.include_router(graph.router)
 router.include_router(stories.router)
 router.include_router(export.router)
