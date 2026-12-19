@@ -167,6 +167,36 @@ def test_overview_record_type_awards_hides_money_totals(
     assert "123456" not in response.text
 
 
+def test_overview_record_type_signed_deals_stays_blank(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    _seed_overview_rows(db_connection)
+    response = api_client.get("/v1/analytics/overview", params={"record_type": "signed_deals"})
+    body = response.json()
+    assert body["signed_deal_count"] is None
+    assert body["signed_deal_unavailable_reason"] == "no public signed-deal list"
+    assert body["tender_totals_kobo"] is None
+    assert body["payments_recorded_kobo"] is None
+    assert body["federal_allocated_sum_kobo"] is None
+    assert "123456" not in response.text
+
+
+def test_overview_all_zero_tender_sum_stays_blank(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    _seed_overview_rows(db_connection)
+    response = api_client.get("/v1/analytics/overview", params={"state": "AB"})
+    body = response.json()
+    assert body["tender_count"] == 1
+    assert body["tender_totals_kobo"] is None
+    reasons = {row["metric"]: row["unavailable_reason"] for row in body["honesty"]}
+    assert reasons["tender_totals"] == "No stored tender amount for this filter."
+    assert body["federal_allocated_sum_kobo"] is None
+    assert "123456" not in response.text
+
+
 def test_overview_record_type_budget_lines_keeps_allocated_blank(
     api_client: TestClient,
     db_connection: Connection,

@@ -220,6 +220,8 @@ def _tender_totals(
     if count == 0:
         return None, 0, 0
     total = int(row.total) if row.total is not None else None
+    if total == 0:
+        total = None
     return total, count, int(row.blank_amount)
 
 

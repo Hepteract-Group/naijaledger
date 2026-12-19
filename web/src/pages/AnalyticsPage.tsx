@@ -34,6 +34,23 @@ type LoadState =
       paymentSeries: AnalyticsSeries;
     };
 
+function skippedSeries(
+  metric: AnalyticsSeries["metric"],
+  groupBy: AnalyticsSeries["group_by"],
+  caption: string,
+): AnalyticsSeries {
+  return {
+    metric,
+    group_by: groupBy,
+    points: [],
+    n: 0,
+    blank_count: 0,
+    truncated: false,
+    caption,
+    unavailable_reason: null,
+  };
+}
+
 function patchFilters(
   current: URLSearchParams,
   patch: Partial<Record<string, string>>,
@@ -189,22 +206,30 @@ export function AnalyticsPage() {
       compare_state:
         readyCompare && filters.compare === "another_state" ? filters.compareState : undefined,
     };
+    const showTenders = filters.recordType === "all" || filters.recordType === "contracts";
+    const showPayments = filters.recordType === "all" || filters.recordType === "payments";
+    const seriesState = filters.state || undefined;
+    const seriesYear = Number.isInteger(yearNumber) ? yearNumber : undefined;
     void Promise.all([
       fetchAnalyticsOverview(overviewParams),
-      fetchAnalyticsSeries({
-        metric: "tender_totals",
-        group_by: "state",
-        state: filters.state || undefined,
-        year: Number.isInteger(yearNumber) ? yearNumber : undefined,
-        record_type: filters.recordType,
-      }),
-      fetchAnalyticsSeries({
-        metric: "payments_recorded",
-        group_by: "paid_month",
-        state: filters.state || undefined,
-        year: Number.isInteger(yearNumber) ? yearNumber : undefined,
-        record_type: filters.recordType,
-      }),
+      showTenders
+        ? fetchAnalyticsSeries({
+            metric: "tender_totals",
+            group_by: "state",
+            state: seriesState,
+            year: seriesYear,
+            record_type: filters.recordType,
+          })
+        : Promise.resolve(skippedSeries("tender_totals", "state", "Tender totals")),
+      showPayments
+        ? fetchAnalyticsSeries({
+            metric: "payments_recorded",
+            group_by: "paid_month",
+            state: seriesState,
+            year: seriesYear,
+            record_type: filters.recordType,
+          })
+        : Promise.resolve(skippedSeries("payments_recorded", "paid_month", "Payments recorded")),
     ])
       .then(([overview, tenderSeries, paymentSeries]) => {
         if (!cancelled) {
