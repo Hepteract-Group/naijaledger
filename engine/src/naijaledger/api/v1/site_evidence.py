@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
@@ -20,6 +21,7 @@ from naijaledger.finance.site_evidence_upload import (
     SiteEvidenceUploadError,
     apply_agent_moderation,
     list_published_sightings,
+    load_published_sighting_photo,
     submit_site_evidence,
 )
 
@@ -157,6 +159,29 @@ def list_award_site_evidence_endpoint(
         )
         for item in items
     ]
+
+
+@router.get(
+    "/site-evidence/{evidence_id}/photo",
+    summary="Published community sighting photo bytes",
+    description=(
+        "Serves archived photo bytes only when the row is `published_sighting`. "
+        "Unknown, unpublished, and missing-archive ids all return 404. "
+        "Never returns `device_hash`. There is no public bytes route keyed by document id."
+    ),
+    responses={
+        200: {"content": {"image/jpeg": {}, "image/png": {}, "image/webp": {}}},
+        404: {"description": "Not found"},
+    },
+)
+def get_site_evidence_photo_endpoint(
+    evidence_id: UUID,
+    connection: Annotated[Connection, Depends(get_connection)],
+) -> Response:
+    photo = load_published_sighting_photo(connection, evidence_id)
+    if photo is None:
+        raise HTTPException(status_code=404, detail="not found")
+    return Response(content=photo.data, media_type=photo.content_type)
 
 
 @router.post(

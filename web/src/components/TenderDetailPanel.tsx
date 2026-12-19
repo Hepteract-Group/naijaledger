@@ -8,7 +8,7 @@ import {
   resolveTenderDrilldown,
   type TenderDrilldownView,
 } from "../explore/tenderDrilldown";
-import { CommunitySightingsStrip } from "./CommunitySightingsStrip";
+import { CommunitySightingsBlock } from "../record/CommunitySightingsBlock";
 import { PartyRoleChips } from "./PartyRoleChips";
 import { ProvenanceStrip } from "./ProvenanceStrip";
 
@@ -94,90 +94,97 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
     formatBiddingWindowSlot(tender.bidding_opens_at, tender.bidding_closes_at);
   const awardsText = awardsSlotLabel(view, loading);
   const showAwardList = Boolean(view?.awardsApiReady && view.awards.length > 0);
+  const sightingAwards =
+    view?.awards.map((award) => ({
+      id: award.id,
+      supplierName: award.supplierName === EMPTY_ARCHIVE_LABEL ? "" : award.supplierName,
+      placeAddress: award.placeAddress,
+    })) ?? [];
 
   return (
-    <dl className="detail-panel__dl">
-      <div>
-        <dt>Title</dt>
-        <dd>{tender.title}</dd>
-      </div>
-      <div>
-        <dt>Agency</dt>
-        <dd>
-          <span>{agencyLabel}</span>
-          {!loading && view?.agencyRoles?.length ? (
-            <PartyRoleChips roles={view.agencyRoles} label="Agency roles" />
-          ) : null}
-        </dd>
-      </div>
-      <div>
-        <dt>OCID</dt>
-        <dd className="detail-panel__mono">{ocidLabel}</dd>
-      </div>
-      <div>
-        <dt>Value</dt>
-        <dd>{formatAmount(tender.value_amount, tender.currency, tender.ocp_retrieved_on)}</dd>
-      </div>
-      <div>
-        <dt>State / LGA</dt>
-        <dd>{[tender.state_code, tender.lga].filter(Boolean).join(" · ") || "—"}</dd>
-      </div>
-      <div>
-        <dt>Year</dt>
-        <dd>{tender.fiscal_year ?? "—"}</dd>
-      </div>
-      <div>
-        <dt>Awards</dt>
-        <dd>
-          {showAwardList && view ? (
-            <ul className="detail-panel__awards">
-              {view.awards.map((award) => (
-                <li key={award.id}>
-                  <span className="detail-panel__award-date">{award.awardedAtLabel}</span>
-                  <span className="detail-panel__award-supplier">{award.supplierName}</span>
-                  {award.supplierRoles.length ? (
-                    <PartyRoleChips roles={award.supplierRoles} label="Supplier roles" />
-                  ) : null}
-                  {award.valueLabel ? (
-                    <span className="detail-panel__award-value">{award.valueLabel}</span>
-                  ) : null}
-                  <CommunitySightingsStrip
-                    label={award.communitySightingsLabel}
-                    placeAddress={award.placeAddress}
-                    corroborated={award.corroboratedSightings}
-                  />
-                </li>
-              ))}
-            </ul>
-          ) : (
-            awardsText
-          )}
-        </dd>
-      </div>
-      <div>
-        <dt>Contract</dt>
-        <dd>{loading ? "Loading…" : contractLabel}</dd>
-      </div>
-      <div>
-        <dt>Status</dt>
-        <dd>{loading ? "Loading…" : statusLabel}</dd>
-      </div>
-      <div>
-        <dt>Portal status</dt>
-        <dd>{loading ? "Loading…" : portalStatusLabel}</dd>
-      </div>
-      <div>
-        <dt>Publication date</dt>
-        <dd>{loading ? "Loading…" : publicationDateLabel}</dd>
-      </div>
-      <div>
-        <dt>Portal class</dt>
-        <dd>{loading ? "Loading…" : portalClassLabel}</dd>
-      </div>
-      <div>
-        <dt>Bidding window</dt>
-        <dd>{biddingWindowLabel}</dd>
-      </div>
+    <>
+      <dl className="detail-panel__dl">
+        <div>
+          <dt>Agency</dt>
+          <dd>
+            <span>{agencyLabel}</span>
+            {!loading && view?.agencyRoles?.length ? (
+              <PartyRoleChips roles={view.agencyRoles} label="Agency roles" />
+            ) : null}
+          </dd>
+        </div>
+        <div>
+          <dt>OCID</dt>
+          <dd className="detail-panel__mono">{ocidLabel}</dd>
+        </div>
+        <div>
+          <dt>Value</dt>
+          <dd>{formatAmount(tender.value_amount, tender.currency, tender.ocp_retrieved_on)}</dd>
+        </div>
+        <div>
+          <dt>State / LGA</dt>
+          <dd>{[tender.state_code, tender.lga].filter(Boolean).join(" · ") || "—"}</dd>
+        </div>
+        <div>
+          <dt>Year</dt>
+          <dd>{tender.fiscal_year ?? "—"}</dd>
+        </div>
+        <div>
+          <dt>Method</dt>
+          <dd>{tender.method?.trim() || "—"}</dd>
+        </div>
+        <div>
+          <dt>Portal status</dt>
+          <dd>{loading ? "Loading…" : portalStatusLabel}</dd>
+        </div>
+        <div>
+          <dt>Publication date</dt>
+          <dd>{loading ? "Loading…" : publicationDateLabel}</dd>
+        </div>
+        <div>
+          <dt>Portal class</dt>
+          <dd>{loading ? "Loading…" : portalClassLabel}</dd>
+        </div>
+        <div>
+          <dt>Bidding window</dt>
+          <dd>{biddingWindowLabel}</dd>
+        </div>
+      </dl>
+
+      <section className="record-block" aria-labelledby="award-heading">
+        <h2 id="award-heading">Award</h2>
+        {showAwardList && view ? (
+          <ul className="detail-panel__awards">
+            {view.awards.map((award) => (
+              <li key={award.id}>
+                <span className="detail-panel__award-date">{award.awardedAtLabel}</span>
+                <span className="detail-panel__award-supplier">{award.supplierName}</span>
+                {award.supplierRoles.length ? (
+                  <PartyRoleChips roles={award.supplierRoles} label="Supplier roles" />
+                ) : null}
+                {award.valueLabel ? (
+                  <span className="detail-panel__award-value">{award.valueLabel}</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>{awardsText}</p>
+        )}
+      </section>
+
+      <CommunitySightingsBlock
+        awardsReady={!loading && Boolean(view?.awardsApiReady)}
+        awardsFailed={!loading && view != null && !view.awardsApiReady}
+        awards={sightingAwards}
+      />
+
+      <section className="record-block" aria-labelledby="contract-heading">
+        <h2 id="contract-heading">Contract</h2>
+        <p>{loading ? "Loading…" : contractLabel}</p>
+        <p className="record-block__hint">{loading ? "Loading…" : statusLabel}</p>
+      </section>
+
       <div className="detail-panel__provenance">
         <ProvenanceStrip
           provenance={view?.provenance ?? null}
@@ -185,6 +192,6 @@ export function TenderDetailPanel({ tender, formatAmount }: TenderDetailPanelPro
           unavailable={!loading && view != null && !view.provenanceApiReady}
         />
       </div>
-    </dl>
+    </>
   );
 }

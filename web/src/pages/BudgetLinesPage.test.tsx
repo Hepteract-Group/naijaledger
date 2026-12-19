@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 
@@ -60,6 +60,8 @@ const bppLine = {
 
 function stubBudgetApi(options?: {
   items?: (typeof liveLine)[];
+  laterPageItems?: (typeof liveLine)[];
+  listTotal?: number;
   line?: typeof liveLine;
   payments?: boolean;
   provenance?: "present" | "missing" | "fail" | "multi";
@@ -78,14 +80,20 @@ function stubBudgetApi(options?: {
         if (options?.listStatus) {
           return { ok: false, status: options.listStatus };
         }
+        const parsed = new URL(url, "http://local.test");
+        const offset = Number(parsed.searchParams.get("offset") ?? "0");
+        const pageItems = offset > 0 && options?.laterPageItems ? options.laterPageItems : items;
+        const total =
+          options?.listTotal ??
+          (options?.laterPageItems != null ? items.length + 1 : pageItems.length);
         return {
           ok: true,
           json: async () => ({
-            items,
+            items: pageItems,
             limit: 50,
-            offset: 0,
-            count: items.length,
-            total: items.length,
+            offset,
+            count: pageItems.length,
+            total,
           }),
         };
       }
@@ -248,8 +256,11 @@ describe("Budget lines page", () => {
     ).toBeNull();
     expect(within(detail).queryByRole("link", { name: /explore/i })).toBeNull();
     expect(await within(detail).findByText("page 1567")).toBeTruthy();
-    expect(within(detail).getByText("Source registry")).toBeTruthy();
-    expect(within(detail).queryByText("Browse sources")).toBeNull();
+    expect(screen.getByRole("link", { name: "Browse sources" }).getAttribute("href")).toBe(
+      "/sources",
+    );
+    expect(screen.queryByText("Source registry")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
     expect(window.location.pathname).toBe(`/budget-lines/${lineId}`);
   });
 
@@ -279,6 +290,49 @@ describe("Budget lines page", () => {
     render(<App />);
 
     expect(await screen.findByText("This budget line is not in the archive.")).toBeTruthy();
+  });
+
+  it("restores budget-line filters, page, and row after Back", async () => {
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    stubMatchMedia();
+    stubBudgetApi({
+      items: [liveLine],
+      laterPageItems: [liveLine],
+      listTotal: 51,
+    });
+    window.history.pushState({}, "", "/budget-lines?q=0513001001&year=2026&offset=50");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: liveLine.code }));
+    expect(await screen.findByRole("heading", { name: liveLine.code })).toBeTruthy();
+    expect(window.location.pathname).toBe(`/budget-lines/${lineId}`);
+    expect(window.location.search).toContain("q=0513001001");
+    expect(window.location.search).toContain("year=2026");
+    expect(window.location.search).toContain("offset=50");
+    expect(window.location.search).toContain(`row=${lineId}`);
+
+    fireEvent.click(screen.getByRole("link", { name: "Back to budget lines" }));
+    expect(await screen.findByRole("heading", { name: "Follow the budget" })).toBeTruthy();
+    await waitFor(() => {
+      expect(window.location.search).toContain("q=0513001001");
+      expect(window.location.search).toContain("year=2026");
+      expect(window.location.search).toContain("offset=50");
+      expect(window.location.search).toContain(`row=${lineId}`);
+    });
+    expect(document.querySelector(`tr[data-record-row="${lineId}"].is-active`)).toBeTruthy();
+    expect(scrollIntoView).toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole("button", { name: liveLine.code }));
+    expect(await screen.findByRole("heading", { name: liveLine.code })).toBeTruthy();
+    window.history.back();
+    expect(await screen.findByRole("heading", { name: "Follow the budget" })).toBeTruthy();
+    await waitFor(() => {
+      expect(window.location.search).toContain("q=0513001001");
+      expect(window.location.search).toContain("year=2026");
+      expect(window.location.search).toContain("offset=50");
+      expect(window.location.search).toContain(`row=${lineId}`);
+    });
+    expect(document.querySelector(`tr[data-record-row="${lineId}"].is-active`)).toBeTruthy();
   });
 
   it("shows empty-archive copy without substitute rows", async () => {
