@@ -133,6 +133,7 @@ def test_published_photo_returns_bytes_and_content_type(
 def test_unpublished_photo_is_not_found(
     api_client: TestClient,
     db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
     status: str,
 ) -> None:
     stored: dict[str, bytes] = {}
@@ -141,6 +142,14 @@ def test_unpublished_photo_is_not_found(
     db_connection.execute(
         text("UPDATE site_evidence SET status = :status WHERE id = :id"),
         {"id": evidence_id, "status": status},
+    )
+
+    def fetch_bytes(archive_key: str) -> bytes:
+        return stored[archive_key]
+
+    monkeypatch.setattr(
+        "naijaledger.finance.site_evidence_upload._default_fetch_archive",
+        fetch_bytes,
     )
     response = api_client.get(f"/v1/site-evidence/{evidence_id}/photo")
     assert response.status_code == 404
