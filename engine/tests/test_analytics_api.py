@@ -137,6 +137,138 @@ def test_overview_record_type_payments_hides_tender_totals(
     assert body["payments_recorded_kobo"] == 1200
 
 
+def test_overview_record_type_contracts_hides_payments(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    _seed_overview_rows(db_connection)
+    response = api_client.get("/v1/analytics/overview", params={"record_type": "contracts"})
+    body = response.json()
+    assert body["tender_totals_kobo"] == 30000
+    assert body["payments_recorded_kobo"] is None
+    assert body["payments_recorded_unavailable_reason"] == (
+        "This record type does not report payments recorded."
+    )
+    assert body["federal_allocated_sum_kobo"] is None
+    assert "123456" not in response.text
+
+
+def test_overview_record_type_awards_hides_money_totals(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    _seed_overview_rows(db_connection)
+    response = api_client.get("/v1/analytics/overview", params={"record_type": "awards"})
+    body = response.json()
+    assert body["award_count"] == 1
+    assert body["tender_totals_kobo"] is None
+    assert body["payments_recorded_kobo"] is None
+    assert body["federal_allocated_sum_kobo"] is None
+    assert "123456" not in response.text
+
+
+def test_overview_record_type_budget_lines_keeps_allocated_blank(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    _seed_overview_rows(db_connection)
+    response = api_client.get("/v1/analytics/overview", params={"record_type": "budget_lines"})
+    body = response.json()
+    assert body["tender_totals_kobo"] is None
+    assert body["payments_recorded_kobo"] is None
+    assert body["federal_allocated_sum_kobo"] is None
+    reasons = {row["metric"]: row["unavailable_reason"] for row in body["honesty"]}
+    assert reasons["federal_allocated"] == "The stored federal amounts are being checked."
+    assert "123456" not in response.text
+
+
+def test_overview_year_filter_and_blank_payment_year(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    _seed_overview_rows(db_connection)
+    agency_id = db_connection.execute(
+        text("SELECT agency_id FROM tenders WHERE ocid = 'ocds-an-ek'")
+    ).scalar_one()
+    db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (
+                ocid, agency_id, title, value_amount, state_code, fiscal_year
+            ) VALUES ('ocds-an-2025', :agency_id, 'Prior year works', 4000, 'EK', 2025)
+            """
+        ),
+        {"agency_id": agency_id},
+    )
+    unfiltered = api_client.get("/v1/analytics/overview").json()
+    year_2026 = api_client.get("/v1/analytics/overview", params={"year": 2026}).json()
+    assert year_2026["tender_totals_kobo"] == 30000
+    assert year_2026["payments_recorded_kobo"] == 500
+    assert year_2026["federal_allocated_sum_kobo"] is None
+    assert (
+        year_2026["federal_allocated_blank_year_count"]
+        == unfiltered["federal_allocated_blank_year_count"]
+    )
+    year_2024 = api_client.get("/v1/analytics/overview", params={"year": 2024}).json()
+    assert year_2024["tender_totals_kobo"] is None
+    assert year_2024["payments_recorded_kobo"] is None
+    assert year_2024["payments_recorded_unavailable_reason"] == (
+        "No stored payment amount for this filter."
+    )
+    assert year_2024["federal_allocated_sum_kobo"] is None
+
+
+def test_compare_previous_year_and_another_state(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    _seed_overview_rows(db_connection)
+    agency_id = db_connection.execute(
+        text("SELECT agency_id FROM tenders WHERE ocid = 'ocds-an-ek'")
+    ).scalar_one()
+    db_connection.execute(
+        text(
+            """
+            INSERT INTO tenders (
+                ocid, agency_id, title, value_amount, state_code, fiscal_year
+            ) VALUES ('ocds-an-2025', :agency_id, 'Prior year works', 4000, 'EK', 2025)
+            """
+        ),
+        {"agency_id": agency_id},
+    )
+    previous = api_client.get(
+        "/v1/analytics/overview",
+        params={"year": 2026, "compare": "previous_year"},
+    )
+    assert previous.status_code == 200
+    previous_body = previous.json()
+    assert previous_body["tender_totals_kobo"] == 30000
+    assert previous_body["compare_overview"]["tender_totals_kobo"] == 4000
+    assert previous_body["federal_allocated_sum_kobo"] is None
+    assert previous_body["compare_overview"]["federal_allocated_sum_kobo"] is None
+    another = api_client.get(
+        "/v1/analytics/overview",
+        params={
+            "state": "EK",
+            "year": 2026,
+            "compare": "another_state",
+            "compare_state": "LA",
+        },
+    )
+    assert another.status_code == 200
+    another_body = another.json()
+    assert another_body["tender_totals_kobo"] == 20000
+    assert another_body["compare_overview"]["tender_totals_kobo"] == 10000
+    assert another_body["payments_recorded_kobo"] is None
+    assert another_body["compare_overview"]["payments_recorded_kobo"] is None
+    missing = api_client.get(
+        "/v1/analytics/overview",
+        params={"year": 2025, "compare": "previous_year"},
+    ).json()
+    assert missing["tender_totals_kobo"] == 4000
+    assert missing["compare_overview"]["tender_totals_kobo"] is None
+
+
 def test_overview_unknown_state_is_404(api_client: TestClient) -> None:
     response = api_client.get("/v1/analytics/overview", params={"state": "ZZ"})
     assert response.status_code == 404

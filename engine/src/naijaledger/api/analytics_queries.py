@@ -159,7 +159,7 @@ def _count_blank_award_states(connection: Connection) -> int:
     return int(row.n)
 
 
-def _federal_counts(connection: Connection, year: int | None) -> tuple[int, int, int]:
+def _federal_counts(connection: Connection, year: int | None) -> tuple[int, int]:
     clauses = ["jurisdiction = 'federal'"]
     params: dict[str, Any] = {}
     if year is not None:
@@ -173,15 +173,27 @@ def _federal_counts(connection: Connection, year: int | None) -> tuple[int, int,
               COUNT(*) FILTER (WHERE allocated_amount IS NULL) AS blank_count,
               COUNT(*) FILTER (
                 WHERE description IS NOT NULL AND description ILIKE '%TOTAL%'
-              ) AS total_like_count,
-              COUNT(*) FILTER (WHERE fiscal_year IS NULL) AS blank_year_count
+              ) AS total_like_count
             FROM budget_lines
             WHERE {where_sql}
             """
         ),
         params,
     ).one()
-    return int(row.blank_count), int(row.total_like_count), int(row.blank_year_count)
+    return int(row.blank_count), int(row.total_like_count)
+
+
+def _count_blank_federal_years(connection: Connection) -> int:
+    row = connection.execute(
+        text(
+            """
+            SELECT COUNT(*) AS n
+            FROM budget_lines
+            WHERE jurisdiction = 'federal' AND fiscal_year IS NULL
+            """
+        )
+    ).one()
+    return int(row.n)
 
 
 def _tender_totals(
@@ -362,6 +374,8 @@ def load_analytics_overview(
         payments_reason = "This record type does not report payments recorded."
     else:
         payments_recorded, _payment_n = _payments_recorded(connection, year=year)
+        if payments_recorded is None:
+            payments_reason = "No stored payment amount for this filter."
 
     award_count: int | None = None
     if record_type in {"all", "awards"}:
@@ -369,7 +383,7 @@ def load_analytics_overview(
     elif record_type != "all":
         award_count = None
 
-    blank_alloc, total_like, blank_year_alloc = _federal_counts(connection, year)
+    blank_alloc, total_like = _federal_counts(connection, year)
     overview = AnalyticsOverview(
         money_in_kobo=None,
         federal_allocated_sum_kobo=None,
@@ -389,7 +403,7 @@ def load_analytics_overview(
         signed_deal_blank_state_count=0,
         tender_blank_year_count=_count_blank_tender_years(connection, state),
         payments_blank_year_count=_count_blank_payment_years(connection),
-        federal_allocated_blank_year_count=blank_year_alloc,
+        federal_allocated_blank_year_count=_count_blank_federal_years(connection),
         source_families=_source_families(record_type, state),
         compare=compare,
         compare_overview=None,

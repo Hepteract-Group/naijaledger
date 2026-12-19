@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 
@@ -81,7 +81,57 @@ function stubAnalyticsApi(): void {
         };
       }
       if (url.includes("/v1/analytics/overview")) {
-        return { ok: true, json: async () => overview };
+        const parsed = new URL(url, "http://localhost");
+        const recordType = parsed.searchParams.get("record_type") ?? "all";
+        const compare = parsed.searchParams.get("compare") ?? "none";
+        const year = parsed.searchParams.get("year");
+        const body = {
+          ...overview,
+          tender_totals_kobo:
+            recordType === "all" || recordType === "contracts" ? overview.tender_totals_kobo : null,
+          payments_recorded_kobo:
+            recordType === "all" || recordType === "payments"
+              ? overview.payments_recorded_kobo
+              : null,
+          payments_recorded_unavailable_reason:
+            recordType === "all" || recordType === "payments"
+              ? null
+              : "This record type does not report payments recorded.",
+          honesty: overview.honesty.map((row) => {
+            if (
+              row.metric === "tender_totals" &&
+              recordType !== "all" &&
+              recordType !== "contracts"
+            ) {
+              return {
+                ...row,
+                unavailable_reason: "This record type does not report tender totals.",
+              };
+            }
+            if (
+              row.metric === "payments_recorded" &&
+              recordType !== "all" &&
+              recordType !== "payments"
+            ) {
+              return {
+                ...row,
+                unavailable_reason: "This record type does not report payments recorded.",
+              };
+            }
+            return row;
+          }),
+          compare,
+          compare_overview:
+            compare === "previous_year" && year
+              ? {
+                  ...overview,
+                  tender_totals_kobo: null,
+                  payments_recorded_kobo: null,
+                  payments_recorded_unavailable_reason: "No stored payment amount for this filter.",
+                }
+              : null,
+        };
+        return { ok: true, json: async () => body };
       }
       if (url.includes("metric=tender_totals")) {
         return {
@@ -145,8 +195,9 @@ describe("Analytics Overview", () => {
       expect(screen.getByText("Tender totals")).toBeTruthy();
     });
     expect(screen.getByText("₦300")).toBeTruthy();
-    expect(screen.getByText("Budget allocated")).toBeTruthy();
-    expect(screen.getAllByText("—").length).toBeGreaterThan(0);
+    const budgetCard = screen.getByText("Budget allocated").closest(".analytics-kpi");
+    expect(budgetCard).toBeTruthy();
+    expect(within(budgetCard as HTMLElement).getByText("—")).toBeTruthy();
     expect(screen.getByText(/The stored federal amounts are being checked/)).toBeTruthy();
     expect(screen.getAllByText(/not cash paid/i).length).toBeGreaterThan(0);
     expect(screen.getByText("States by tender totals")).toBeTruthy();
@@ -155,5 +206,68 @@ describe("Analytics Overview", () => {
     const ranking = screen.getByText("Abia").closest("li");
     expect(ranking).toBeTruthy();
     expect(within(ranking as HTMLElement).getByText(/1 tenders/)).toBeTruthy();
+  });
+
+  it("hides leftover totals when Record type changes", async () => {
+    stubMatchMedia();
+    stubAnalyticsApi();
+    window.history.pushState({}, "", "/analytics");
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("₦300")).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText("Record type"), { target: { value: "payments" } });
+    await waitFor(() => {
+      const tenderCard = screen.getByText("Tender totals").closest(".analytics-kpi");
+      expect(tenderCard).toBeTruthy();
+      expect(within(tenderCard as HTMLElement).getByText("—")).toBeTruthy();
+    });
+    expect(screen.queryByText("₦300")).toBeNull();
+    expect(screen.getByText("₦12")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Record type"), { target: { value: "contracts" } });
+    await waitFor(() => {
+      expect(screen.getByText("₦300")).toBeTruthy();
+    });
+    const paymentsCard = screen.getByText("Payments recorded").closest(".analytics-kpi");
+    expect(paymentsCard).toBeTruthy();
+    expect(within(paymentsCard as HTMLElement).getByText("—")).toBeTruthy();
+    expect(screen.queryByText("₦12")).toBeNull();
+  });
+
+  it("draws both compare sides and keeps a missing side blank", async () => {
+    stubMatchMedia();
+    stubAnalyticsApi();
+    window.history.pushState({}, "", "/analytics?year=2026&compare=previous_year");
+    render(<App />);
+
+    expect(await screen.findByRole("heading", { name: "2026" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "2025" })).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getAllByText("Tender totals").length).toBe(2);
+    });
+    const sides = screen
+      .getAllByText("Tender totals")
+      .map((node) => node.closest(".analytics-kpi"));
+    expect(within(sides[0] as HTMLElement).getByText("₦300")).toBeTruthy();
+    expect(within(sides[1] as HTMLElement).getByText("—")).toBeTruthy();
+    const budgetCards = screen.getAllByText("Budget allocated");
+    expect(budgetCards.length).toBe(2);
+    for (const label of budgetCards) {
+      const card = label.closest(".analytics-kpi");
+      expect(within(card as HTMLElement).getByText("—")).toBeTruthy();
+    }
+  });
+
+  it("keeps the selected year on ranking links", async () => {
+    stubMatchMedia();
+    stubAnalyticsApi();
+    window.history.pushState({}, "", "/analytics?year=2026");
+    render(<App />);
+
+    const ekiti = await screen.findByRole("link", { name: "Ekiti" });
+    expect(ekiti.getAttribute("href")).toBe("/explore?resource=tenders&state=EK&year=2026");
   });
 });

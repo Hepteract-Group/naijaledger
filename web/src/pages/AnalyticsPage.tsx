@@ -59,7 +59,15 @@ function TotalCard({ label, value, caption }: { label: string; value: string; ca
   );
 }
 
-function RankChart({ series }: { series: AnalyticsSeries }) {
+function rankingHref(state: string, year: string): string {
+  const params = new URLSearchParams({ resource: "tenders", state });
+  if (year) {
+    params.set("year", year);
+  }
+  return `/explore?${params.toString()}`;
+}
+
+function RankChart({ series, year }: { series: AnalyticsSeries; year: string }) {
   const max = Math.max(0, ...series.points.map((point) => point.value ?? 0));
   return (
     <ol className="analytics-bars">
@@ -67,7 +75,7 @@ function RankChart({ series }: { series: AnalyticsSeries }) {
         const width = max > 0 && point.value != null ? Math.round((point.value / max) * 100) : 0;
         return (
           <li key={point.key}>
-            <Link to={`/explore?resource=tenders&state=${point.key}`}>{point.label}</Link>
+            <Link to={rankingHref(point.key, year)}>{point.label}</Link>
             <div className="analytics-bars__track" aria-hidden>
               <div className="analytics-bars__fill" style={{ width: `${width}%` }} />
             </div>
@@ -351,16 +359,24 @@ export function AnalyticsPage() {
   );
 }
 
-function OverviewBody({
+function compareSideLabel(filters: AnalyticsFilters, side: "current" | "compare"): string {
+  if (filters.compare === "previous_year" && filters.year) {
+    const year = Number(filters.year);
+    return side === "current" ? String(year) : String(year - 1);
+  }
+  if (filters.compare === "another_state") {
+    return side === "current" ? filters.state : filters.compareState;
+  }
+  return side === "current" ? "This filter" : "Compare";
+}
+
+function OverviewTotals({
+  overview,
   filters,
-  load,
-  readyCompare,
 }: {
+  overview: AnalyticsOverview;
   filters: AnalyticsFilters;
-  load: Extract<LoadState, { kind: "ok" }>;
-  readyCompare: boolean;
 }) {
-  const { overview, tenderSeries, paymentSeries } = load;
   const showTenders = filters.recordType === "all" || filters.recordType === "contracts";
   const showPayments = filters.recordType === "all" || filters.recordType === "payments";
   const showAwards = filters.recordType === "awards";
@@ -370,16 +386,10 @@ function OverviewBody({
     "The stored federal amounts are being checked.";
   const moneyInCaption =
     honestyReason(overview.honesty, "money_in") ?? "FAAC and other receipt figures are not loaded.";
+  const paymentsBlank = overview.payments_recorded_kobo == null;
 
   return (
     <>
-      {filters.compare === "previous_year" && !filters.year ? (
-        <p className="analytics-note">Previous year needs a chosen year.</p>
-      ) : null}
-      {filters.compare === "another_state" && !readyCompare ? (
-        <p className="analytics-note">Another state needs a chosen state and a second state.</p>
-      ) : null}
-
       <div className="analytics-kpis">
         <TotalCard label="Money in" value={BLANK} caption={moneyInCaption} />
         <TotalCard
@@ -406,10 +416,13 @@ function OverviewBody({
         {showPayments ? (
           <TotalCard
             label="Payments recorded"
-            value={formatAnalyticsAmount(overview.payments_recorded_kobo)}
+            value={paymentsBlank ? BLANK : formatAnalyticsAmount(overview.payments_recorded_kobo)}
             caption={
-              overview.payments_recorded_unavailable_reason ??
-              "Sum of BudgIT GovSpend payments. Not linked to contracts. Not a state spend figure. Source family: BudgIT GovSpend payments."
+              paymentsBlank
+                ? (overview.payments_recorded_unavailable_reason ??
+                  honestyReason(overview.honesty, "payments_recorded") ??
+                  "No stored payment amount for this filter.")
+                : "Sum of BudgIT GovSpend payments. Not linked to contracts. Not a state spend figure. Source family: BudgIT GovSpend payments."
             }
           />
         ) : (
@@ -436,14 +449,46 @@ function OverviewBody({
           {overview.signed_deal_unavailable_reason ?? "no public signed-deal list"}.
         </p>
       ) : null}
+    </>
+  );
+}
+
+function OverviewBody({
+  filters,
+  load,
+  readyCompare,
+}: {
+  filters: AnalyticsFilters;
+  load: Extract<LoadState, { kind: "ok" }>;
+  readyCompare: boolean;
+}) {
+  const { overview, tenderSeries, paymentSeries } = load;
+  const showTenders = filters.recordType === "all" || filters.recordType === "contracts";
+  const showPayments = filters.recordType === "all" || filters.recordType === "payments";
+
+  return (
+    <>
+      {filters.compare === "previous_year" && !filters.year ? (
+        <p className="analytics-note">Previous year needs a chosen year.</p>
+      ) : null}
+      {filters.compare === "another_state" && !readyCompare ? (
+        <p className="analytics-note">Another state needs a chosen state and a second state.</p>
+      ) : null}
 
       {overview.compare_overview ? (
-        <p className="analytics-note">
-          Compare tender totals: {formatAnalyticsAmount(overview.tender_totals_kobo)} and{" "}
-          {formatAnalyticsAmount(overview.compare_overview.tender_totals_kobo)}. A missing side
-          stays blank.
-        </p>
-      ) : null}
+        <div className="analytics-compare">
+          <section>
+            <h2>{compareSideLabel(filters, "current")}</h2>
+            <OverviewTotals overview={overview} filters={filters} />
+          </section>
+          <section>
+            <h2>{compareSideLabel(filters, "compare")}</h2>
+            <OverviewTotals overview={overview.compare_overview} filters={filters} />
+          </section>
+        </div>
+      ) : (
+        <OverviewTotals overview={overview} filters={filters} />
+      )}
 
       {showTenders ? (
         <section className="analytics-card">
@@ -451,7 +496,7 @@ function OverviewBody({
           {tenderSeries.points.length === 0 ? (
             <p>{tenderSeries.unavailable_reason ?? "No stored tender totals for this filter."}</p>
           ) : (
-            <RankChart series={tenderSeries} />
+            <RankChart series={tenderSeries} year={filters.year} />
           )}
           <p className="analytics-reading">
             How to read this: each bar is the sum of stored tender values in that state. This is not
