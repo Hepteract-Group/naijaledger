@@ -151,6 +151,7 @@
   background: color-mix(in srgb, var(--bg-elevated) 86%, transparent);
   font-size: 12px;
   line-height: 16px;
+  text-align: center;
   white-space: nowrap;
   pointer-events: none;
 }

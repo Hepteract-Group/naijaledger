@@ -37,10 +37,17 @@ function assertYearSliceFits(width: number): void {
       expect(label.rotate).toBe(false);
       const ownGap = label.side === "above" ? point.y - label.box.bottom : label.box.top - point.y;
       expect(ownGap).toBeGreaterThanOrEqual(12);
-      expect(ownGap).toBeLessThanOrEqual(48);
+      expect(ownGap).toBeLessThanOrEqual(64);
       const center = (label.box.left + label.box.right) / 2;
-      const edge = label.key === "2025-02" || label.key === "2025-12";
-      expect(Math.abs(center - point.x)).toBeLessThanOrEqual(edge ? 70 : 40);
+      if (label.key === "2025-02") {
+        expect(label.box.left).toBeLessThanOrEqual(point.x + 4);
+      } else if (label.key === "2025-12") {
+        expect(label.box.right).toBeGreaterThanOrEqual(point.x - 4);
+      } else if (label.key === "2025-11") {
+        expect(Math.abs(center - point.x)).toBeLessThanOrEqual(24);
+      } else {
+        expect(Math.abs(center - point.x)).toBeLessThanOrEqual(12);
+      }
     }
   }
   expect(layout.rotateAmounts).toBe(false);

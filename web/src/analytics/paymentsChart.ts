@@ -296,10 +296,9 @@ export function chartPixelHeight(width: number, printAmounts: boolean): number {
 }
 
 export function estimateAmountLabelWidth(text: string, fontPx = AMOUNT_LABEL_FONT_PX): number {
-  // IBM Plex Sans 12px paints a 16-digit naira amount at about 109px. Keep a little slack
-  // so the collision box still covers the glyphs, without reserving unused width that
-  // stops two phone labels from sitting beside each other.
-  return Math.ceil(text.length * fontPx * 0.58) + 8;
+  // IBM Plex Sans 12px paints a 16-character naira amount at about 105px and the
+  // 18-character December amount at about 115px. The span adds 2px padding each side.
+  return Math.ceil(text.length * fontPx * 0.545) + 6;
 }
 
 export function isValleyPoint(
@@ -615,6 +614,98 @@ function monthAlignedCandidates(input: {
   });
 }
 
+function besideMonthLeft(
+  pointX: number,
+  boxWidth: number,
+  chartWidth: number,
+  printedIndex: number,
+  printedCount: number,
+): number {
+  const minLeft = 4;
+  const maxLeft = Math.max(minLeft, chartWidth - boxWidth - 4);
+  const preferred =
+    printedIndex === 0
+      ? pointX
+      : printedIndex === printedCount - 1
+        ? pointX - boxWidth
+        : pointX - boxWidth / 2;
+  return Math.min(maxLeft, Math.max(minLeft, Math.round(preferred)));
+}
+
+function besideMonthCandidates(input: {
+  point: PlottedPoint;
+  printedIndex: number;
+  printedCount: number;
+  boxWidth: number;
+  width: number;
+  labelHeight: number;
+  maxBottom: number;
+  maxGap: number;
+  maxCenterDx: number;
+  segments: readonly (readonly PlottedPoint[])[];
+}): Array<{ label: PlacedLabel; gap: number; dx: number; shift: number }> {
+  const preferred = besideMonthLeft(
+    input.point.x,
+    input.boxWidth,
+    input.width,
+    input.printedIndex,
+    input.printedCount,
+  );
+  const boundDx = Math.abs(preferred + input.boxWidth / 2 - input.point.x);
+  const dxLimit = Math.max(input.maxCenterDx, boundDx + 1);
+  const found: Array<{ label: PlacedLabel; gap: number; dx: number; shift: number }> = [];
+  for (const side of ["above", "below"] as const) {
+    for (let gap = 16; gap <= input.maxGap; gap += 4) {
+      const top = side === "above" ? input.point.y - gap - input.labelHeight : input.point.y + gap;
+      if (top < 4 || top + input.labelHeight > input.maxBottom) {
+        continue;
+      }
+      for (let shift = 0; shift <= 28; shift += 2) {
+        for (const rawLeft of shift === 0 ? [preferred] : [preferred - shift, preferred + shift]) {
+          const left = Math.min(
+            Math.max(4, Math.round(rawLeft)),
+            Math.max(4, input.width - input.boxWidth - 4),
+          );
+          if (left - 1 > input.point.x || input.point.x > left + input.boxWidth + 1) {
+            continue;
+          }
+          const dx = Math.abs(left + input.boxWidth / 2 - input.point.x);
+          if (dx > dxLimit) {
+            continue;
+          }
+          const label = makeLabel({
+            point: input.point,
+            left,
+            top,
+            boxWidth: input.boxWidth,
+            labelHeight: input.labelHeight,
+            side,
+          });
+          if (labelHitsLine(label, input.segments, 4)) {
+            continue;
+          }
+          found.push({ label, gap, dx, shift: Math.abs(left - preferred) });
+        }
+      }
+    }
+  }
+  const seen = new Set<string>();
+  const unique = found.filter((candidate) => {
+    const key = `${candidate.label.box.left}|${candidate.label.box.top}|${candidate.label.side}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+  const edge = input.printedIndex === 0 || input.printedIndex === input.printedCount - 1;
+  return unique.sort((left, right) =>
+    edge
+      ? left.shift - right.shift || left.gap - right.gap || left.dx - right.dx
+      : left.dx - right.dx || left.gap - right.gap || left.shift - right.shift,
+  );
+}
+
 function placeNarrowYearSliceLabels(input: {
   points: readonly PlottedPoint[];
   segments: readonly (readonly PlottedPoint[])[];
@@ -622,52 +713,39 @@ function placeNarrowYearSliceLabels(input: {
   maxBottom: number;
 }): PlacedLabel[] {
   const labelHeight = AMOUNT_LABEL_FONT_PX + 4;
-  const drafts = input.points.map((point, printedIndex) => {
-    const neighbors = neighborValues(input.segments, point.key);
-    const boxWidth = estimateAmountLabelWidth(point.amount);
-    return {
-      point,
-      printedIndex,
-      boxWidth,
-      lefts: monthAlignedLefts(point.x, boxWidth, input.width, printedIndex, input.points.length),
-      valley: isValleyPoint(neighbors.previous, point.value, neighbors.next),
-    };
-  });
-  const gapLimits = [36, 44, 52, 64, 76];
+  const drafts = input.points.map((point, printedIndex) => ({
+    point,
+    printedIndex,
+    boxWidth: estimateAmountLabelWidth(point.amount),
+  }));
+  const gapLimits = [48, 56, 64, 72];
   for (const maxGap of gapLimits) {
     const pool = new Map(
-      drafts.map((draft) => {
-        const hug =
-          draft.point.x < input.width / 2 ? 4 : Math.max(4, input.width - draft.boxWidth - 4);
-        const candidates = monthAlignedCandidates({
-          draft,
+      drafts.map((draft) => [
+        draft.point.key,
+        besideMonthCandidates({
+          point: draft.point,
+          printedIndex: draft.printedIndex,
+          printedCount: input.points.length,
+          boxWidth: draft.boxWidth,
+          width: input.width,
           labelHeight,
           maxBottom: input.maxBottom,
           maxGap,
-          placed: [],
+          maxCenterDx: 12,
           segments: input.segments,
-        }).sort((left, right) => {
-          const leftHug = Math.abs(left.label.box.left - hug);
-          const rightHug = Math.abs(right.label.box.left - hug);
-          return left.gap - right.gap || leftHug - rightHug;
-        });
-        const maxCenterDx =
-          draft.printedIndex === 0 || draft.printedIndex === input.points.length - 1 ? 68 : 36;
-        return [
-          draft.point.key,
-          candidates.filter((candidate) => {
-            const center = (candidate.label.box.left + candidate.label.box.right) / 2;
-            return Math.abs(center - draft.point.x) <= maxCenterDx;
-          }),
-        ];
-      }),
+        }),
+      ]),
     );
     if ([...pool.values()].some((candidates) => candidates.length === 0)) {
       continue;
     }
-    const budget = { left: 80000 };
+    const budget = { left: 160000 };
     const found: { labels: PlacedLabel[] | null } = { labels: null };
-    const openFor = (draft: MonthAlignedDraft, placed: readonly PlacedLabel[]) =>
+    const openFor = (
+      draft: (typeof drafts)[number],
+      placed: readonly PlacedLabel[],
+    ): Array<{ label: PlacedLabel; gap: number; dx: number; shift: number }> =>
       (pool.get(draft.point.key) ?? []).filter(
         (candidate) => !placed.some((other) => boxesOverlap(candidate.label.box, other.box, 3)),
       );
@@ -683,8 +761,8 @@ function placeNarrowYearSliceLabels(input: {
       const remaining = drafts.filter(
         (draft) => !placed.some((label) => label.key === draft.point.key),
       );
-      let chosenDraft: MonthAlignedDraft | null = null;
-      let chosenOpen: Array<{ label: PlacedLabel; gap: number }> = [];
+      let chosenDraft: (typeof drafts)[number] | null = null;
+      let chosenOpen: Array<{ label: PlacedLabel; gap: number; dx: number; shift: number }> = [];
       for (const draft of remaining) {
         const open = openFor(draft, placed);
         if (open.length === 0) {
