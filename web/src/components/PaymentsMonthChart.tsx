@@ -119,7 +119,7 @@ export function PaymentsMonthChart({
           const x = xForIndex(point.index, model.slots.length);
           const y = yForKobo(point.value, model.maxBillion);
           const row = labelRowForIndex(printedIndex, printedPoints.length);
-          const labelY = row === "low" ? y - 12 : y - 26;
+          const labelY = row === "low" ? y - 16 : row === "high" ? y - 34 : y - 28;
           return (
             <g key={point.key}>
               {printAmounts ? (
