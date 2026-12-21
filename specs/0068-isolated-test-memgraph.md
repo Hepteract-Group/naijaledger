@@ -1,7 +1,7 @@
 # Spec 0068 — Isolated test Memgraph and live-graph rebuild guard
 
 - **Epic / Issue**: E6 / #359
-- **Status**: Draft
+- **Status**: Implemented
 - **Author**: agent
 - **Needs human decision?**: no — the four connection decisions were recorded on #359 on 21 Dec 2026
 - **Successor to**: the Memgraph connection defaults in `specs/0016-graph-projection.md`
