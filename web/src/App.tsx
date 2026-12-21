@@ -6,6 +6,7 @@ import { HomePage } from "./pages/HomePage";
 import { MapPage } from "./pages/MapPage";
 import { MethodologyPage } from "./pages/MethodologyPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
+import { AnalyticsPage } from "./pages/AnalyticsPage";
 import { BudgetLinesPage } from "./pages/BudgetLinesPage";
 import { PaymentsPage } from "./pages/PaymentsPage";
 import { SourceDetailPage } from "./pages/SourceDetailPage";
@@ -21,6 +22,7 @@ export function App() {
         <Route element={<AppShell />}>
           <Route index element={<HomePage />} />
           <Route path="explore" element={<ExplorePage />} />
+          <Route path="analytics" element={<AnalyticsPage />} />
           <Route path="graph" element={<GraphPage />} />
           <Route path="map" element={<MapPage />} />
           <Route path="stories" element={<StoriesIndexPage />} />
