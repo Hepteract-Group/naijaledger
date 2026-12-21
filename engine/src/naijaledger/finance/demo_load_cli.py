@@ -24,7 +24,7 @@ from naijaledger.finance.demo_load_registry import (
 )
 from naijaledger.finance.loader_pacing import pace_between_publications, pacing_from_settings
 from naijaledger.finance.portal_load_cli import PortalSource, run_portal_vertical_slice
-from naijaledger.graph.client import LIVE_MEMGRAPH_URL
+from naijaledger.graph.client import LIVE_MEMGRAPH_URL, resolve_rebuild_memgraph_url
 from naijaledger.graph.rebuild_cli import main as graph_rebuild_main
 
 logger = logging.getLogger("naijaledger.finance.demo_load")
@@ -193,10 +193,8 @@ def run(argv: list[str] | None = None) -> None:
 
     if not args.skip_graph:
         _ensure_explicit_live_rebuild_uri()
-        logger.info(
-            "demo-load: graph-rebuild (MEMGRAPH_URI=%s)",
-            os.environ.get("MEMGRAPH_URI") or os.environ.get("MEMGRAPH_URL"),
-        )
+        rebuild_url = resolve_rebuild_memgraph_url()
+        logger.info("demo-load: graph-rebuild (%s)", rebuild_url)
         code = graph_rebuild_main([])
         if code != 0:
             print("demo-load failed: graph-rebuild exited non-zero", file=sys.stderr)

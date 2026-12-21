@@ -2,6 +2,7 @@ import os
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.engine import Connection
 
 from naijaledger.finance.models import PartyCreate
 from naijaledger.finance.service import create_party
@@ -33,17 +34,31 @@ def _isolated_memgraph_url() -> str:
     )
 
 
-def test_rebuild_finance_graph_idempotent(db_connection) -> None:
-    memgraph_url = _isolated_memgraph_url()
+@pytest.fixture
+def isolated_memgraph_url() -> str:
+    """Resolve the isolated graph before any Alembic fixture runs."""
+    return _isolated_memgraph_url()
+
+
+@pytest.fixture
+def graph_rebuild_db(isolated_memgraph_url: str, request: pytest.FixtureRequest) -> Connection:
+    # Request db_connection only after the isolated check succeeds. Sibling
+    # fixture params can still run Alembic first; getfixturevalue cannot.
+    return request.getfixturevalue("db_connection")
+
+
+def test_rebuild_finance_graph_idempotent(
+    isolated_memgraph_url: str, graph_rebuild_db: Connection
+) -> None:
     agency = create_party(
-        db_connection,
+        graph_rebuild_db,
         PartyCreate(party_type="agency", canonical_name="Graph Agency"),
     )
     company = create_party(
-        db_connection,
+        graph_rebuild_db,
         PartyCreate(party_type="company", canonical_name="Graph Supplier"),
     )
-    tender_id = db_connection.execute(
+    tender_id = graph_rebuild_db.execute(
         text(
             """
             INSERT INTO tenders (
@@ -59,7 +74,7 @@ def test_rebuild_finance_graph_idempotent(db_connection) -> None:
         ),
         {"agency_id": agency.id},
     ).scalar_one()
-    award_id = db_connection.execute(
+    award_id = graph_rebuild_db.execute(
         text(
             """
             INSERT INTO awards (
@@ -74,10 +89,10 @@ def test_rebuild_finance_graph_idempotent(db_connection) -> None:
         {"tender_id": tender_id, "supplier_id": company.id},
     ).scalar_one()
 
-    client = MemgraphClient.from_url(memgraph_url)
+    client = MemgraphClient.from_url(isolated_memgraph_url)
     try:
-        first = rebuild_finance_graph(db_connection, client)
-        second = rebuild_finance_graph(db_connection, client)
+        first = rebuild_finance_graph(graph_rebuild_db, client)
+        second = rebuild_finance_graph(graph_rebuild_db, client)
         assert first.nodes == second.nodes
         assert first.relationships == second.relationships
         assert client.count_nodes(("FinanceParty", "Tender", "Award")) >= 3
@@ -120,7 +135,7 @@ def test_missing_isolated_graph_fails_locally(monkeypatch: pytest.MonkeyPatch) -
     monkeypatch.delenv("MEMGRAPH_TEST_URI", raising=False)
     monkeypatch.setattr(
         "test_graph_rebuild.memgraph_reachable",
-        lambda _url=None: False,
+        lambda _url: False,
     )
     with pytest.raises(pytest.fail.Exception, match="bolt://127.0.0.1:17687"):
         _isolated_memgraph_url()
@@ -133,7 +148,7 @@ def test_missing_isolated_graph_skips_in_ci_when_unconfigured(
     monkeypatch.delenv("MEMGRAPH_TEST_URI", raising=False)
     monkeypatch.setattr(
         "test_graph_rebuild.memgraph_reachable",
-        lambda _url=None: False,
+        lambda _url: False,
     )
     with pytest.raises(pytest.skip.Exception, match="no isolated Memgraph"):
         _isolated_memgraph_url()
@@ -146,7 +161,7 @@ def test_ci_fails_when_isolated_graph_is_configured_but_down(
     monkeypatch.setenv("MEMGRAPH_TEST_URI", "bolt://127.0.0.1:17687")
     monkeypatch.setattr(
         "test_graph_rebuild.memgraph_reachable",
-        lambda _url=None: False,
+        lambda _url: False,
     )
     with pytest.raises(pytest.fail.Exception, match="bolt://127.0.0.1:17687"):
         _isolated_memgraph_url()

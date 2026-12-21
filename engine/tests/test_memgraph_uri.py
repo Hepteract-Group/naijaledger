@@ -6,6 +6,7 @@ from naijaledger.graph.client import (
     LIVE_MEMGRAPH_URL,
     effective_bolt_port,
     is_live_memgraph_url,
+    memgraph_reachable,
     resolve_api_memgraph_url,
     resolve_rebuild_memgraph_url,
     resolve_test_memgraph_url,
@@ -80,3 +81,8 @@ def test_rebuild_accepts_explicit_isolated_uri(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.delenv("MEMGRAPH_URL", raising=False)
     monkeypatch.setenv("MEMGRAPH_URI", "bolt://127.0.0.1:17687")
     assert resolve_rebuild_memgraph_url() == "bolt://127.0.0.1:17687"
+
+
+def test_memgraph_reachable_requires_explicit_url() -> None:
+    with pytest.raises(TypeError):
+        memgraph_reachable()  # type: ignore[call-arg]

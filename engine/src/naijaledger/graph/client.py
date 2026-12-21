@@ -196,7 +196,8 @@ def isolated_test_graph_configured() -> bool:
     return _env_url("MEMGRAPH_TEST_URI") is not None
 
 
-def memgraph_reachable(url: str | None = None) -> bool:
+def memgraph_reachable(url: str) -> bool:
+    """Probe an explicit Bolt URI. Never defaults to the live graph on 7687."""
     client: MemgraphClient | None = None
     try:
         client = MemgraphClient.from_url(url)
