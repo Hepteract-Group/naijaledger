@@ -353,6 +353,78 @@ def test_document_role_prefers_act_and_keeps_comparison_pdfs() -> None:
     )
     assert classify_appropriation_document(title="2024 Appropriation Amendment Act") == "comparison"
     assert classify_appropriation_document(title="2023 Appropriation Act") == "comparison"
+    assert (
+        classify_appropriation_document(title="2025 Appropriation ACT Implementation Guideline")
+        == "comparison"
+    )
+    assert (
+        classify_appropriation_document(
+            fetch_url=(
+                "https://budgetoffice.gov.ng/index.php/"
+                "2025-appropriation-act-implementation-guideline/"
+                "2025-appropriation-act-implementation-guideline/download"
+            )
+        )
+        == "comparison"
+    )
+    assert (
+        classify_appropriation_document(
+            title="download",
+            fetch_url=(
+                "https://budgetoffice.gov.ng/index.php/"
+                "2025-appropriation-act-implementation-guideline/"
+                "2025-appropriation-act-implementation-guideline/download"
+            ),
+        )
+        == "comparison"
+    )
+    assert (
+        classify_appropriation_document(
+            title="download",
+            fetch_url=(
+                "https://budgetoffice.gov.ng/index.php/2025-appropriation-act/"
+                "2025-appropriation-act/download"
+            ),
+        )
+        == "authoritative"
+    )
+    assert (
+        classify_appropriation_document(
+            title="download",
+            fetch_url=(
+                "https://budgetoffice.gov.ng/index.php/2026-appropriation-act-details/"
+                "2026-appropriation-act-details-pdf/download"
+            ),
+        )
+        == "authoritative"
+    )
+    year_catalog = (
+        "https://budgetoffice.gov.ng/index.php/resources/"
+        "internal-resources/budget-documents/2025-budget"
+    )
+    assert (
+        classify_appropriation_document(
+            title="download",
+            fetch_url=(
+                "https://budgetoffice.gov.ng/index.php/2025-appropriation-act/"
+                "2025-appropriation-act/download"
+            ),
+            catalog_url=year_catalog,
+        )
+        == "authoritative"
+    )
+    assert (
+        classify_appropriation_document(
+            title="download",
+            fetch_url=(
+                "https://budgetoffice.gov.ng/index.php/"
+                "2025-appropriation-act-implementation-guideline/"
+                "2025-appropriation-act-implementation-guideline/download"
+            ),
+            catalog_url=year_catalog,
+        )
+        == "comparison"
+    )
 
 
 def _budget_document(
@@ -964,6 +1036,83 @@ def test_amendment_act_load_does_not_write_canonical_rows(db_connection: Connect
             """
             SELECT count(*) FROM budget_lines
             WHERE fiscal_year = 2024
+              AND meta->>'status' = 'active'
+              AND meta->>'document_role' = 'comparison'
+            """
+        )
+    ).scalar_one()
+    assert canonical == 1
+    assert comparison == 1
+
+
+def test_implementation_guideline_load_does_not_write_canonical_rows(
+    db_connection: Connection,
+) -> None:
+    act, _act_prov = _budget_document(
+        db_connection,
+        title="2025 Appropriation Act",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/2025-appropriation-act/"
+            "2025-appropriation-act/download"
+        ),
+    )
+    guideline, _guide_prov = _budget_document(
+        db_connection,
+        title="2025 Appropriation ACT Implementation Guideline",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/"
+            "2025-appropriation-act-implementation-guideline/"
+            "2025-appropriation-act-implementation-guideline/download"
+        ),
+    )
+    grid = {
+        "tables": [
+            {
+                "data": {
+                    "grid": [
+                        ["0234001001", "NIGERIAN BULK ELECTRICITY TRADING", "2025 APPROPRIATION"],
+                        ["CODE", "LINE ITEM", "AMOUNT"],
+                        ["2", "TOTAL ALLOCATION", "858,693,153,585"],
+                    ]
+                },
+                "prov": [{"page_no": 732}],
+            }
+        ]
+    }
+    load_budget_pdf(
+        db_connection,
+        b"%PDF-act-2025",
+        document_id=act.id,
+        method_version="budget-office-appropriation-3",
+        fiscal_year=2025,
+        max_rows=None,
+        docling_override=grid,
+    )
+    loaded = load_budget_pdf(
+        db_connection,
+        b"%PDF-guideline-2025",
+        document_id=guideline.id,
+        method_version="budget-office-appropriation-3",
+        fiscal_year=2025,
+        max_rows=None,
+        docling_override=grid,
+    )
+    assert loaded["document_role"] == "comparison"
+    canonical = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM budget_lines
+            WHERE fiscal_year = 2025
+              AND meta->>'status' = 'active'
+              AND meta->>'document_role' = 'authoritative'
+            """
+        )
+    ).scalar_one()
+    comparison = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM budget_lines
+            WHERE fiscal_year = 2025
               AND meta->>'status' = 'active'
               AND meta->>'document_role' = 'comparison'
             """
