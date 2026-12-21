@@ -1246,7 +1246,10 @@ def _public_budget_lines_where(
     document: str | None = None,
     source_id: UUID | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    clauses = ["1 = 1"]
+    clauses = [
+        "COALESCE(bl.meta->>'status', '') = 'active'",
+        "COALESCE(bl.meta->>'document_role', '') = 'authoritative'",
+    ]
     params: dict[str, Any] = {}
     if q is not None and q.strip():
         clauses.append("(bl.code ILIKE :q OR bl.description ILIKE :q)")
@@ -1257,9 +1260,10 @@ def _public_budget_lines_where(
     if agency_id is not None:
         clauses.append("bl.agency_id = :agency_id")
         params["agency_id"] = agency_id
-    if jurisdiction is not None and jurisdiction.strip():
-        clauses.append("bl.jurisdiction = :jurisdiction")
-        params["jurisdiction"] = jurisdiction.strip()
+    clauses.append("bl.jurisdiction = :jurisdiction")
+    params["jurisdiction"] = (
+        jurisdiction.strip() if jurisdiction is not None and jurisdiction.strip() else "federal"
+    )
     if source_id is not None:
         clauses.append(
             """

@@ -23,8 +23,9 @@ router = APIRouter(tags=["budget-lines"])
     response_model=Page[PublicBudgetLine],
     summary="List public budget lines",
     description=(
-        "Archived appropriation lines. Amounts are integer kobo. "
-        "Office is the stored party name. No meta blob on the wire. "
+        "Canonical federal appropriation lines: active, authoritative Act rows. "
+        "Amounts are integer kobo. Office is the stored party name. "
+        "No meta blob on the wire. Comparison and superseded rows stay readable by id. "
         "`total` is the filtered archive size for pagination."
     ),
 )

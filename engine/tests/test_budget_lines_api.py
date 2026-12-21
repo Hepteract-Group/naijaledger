@@ -111,10 +111,11 @@ def _seed_line(
             """
             INSERT INTO budget_lines (
                 fiscal_year, agency_id, code, description,
-                allocated_amount, currency, jurisdiction
+                allocated_amount, currency, jurisdiction, meta
             ) VALUES (
                 :year, :agency_id, :code, :description,
-                :allocated, 'NGN', 'federal'
+                :allocated, 'NGN', 'federal',
+                CAST(:meta AS jsonb)
             )
             RETURNING id
             """
@@ -125,6 +126,10 @@ def _seed_line(
             "code": code,
             "description": description,
             "allocated": allocated,
+            "meta": (
+                '{"status":"active","document_role":"authoritative",'
+                '"row_class":"leaf","unit_scale":1}'
+            ),
         },
     ).scalar_one()
     extraction = create_extraction(
@@ -168,8 +173,8 @@ def test_budget_lines_list_detail_and_provenance(
         allocated=20_360_296_885_200,
         description=None,
         fetch_url=(
-            "https://budgetoffice.gov.ng/index.php/2026-appropriation-bill-details/"
-            "2026-appropriation-bill-details/download"
+            "https://budgetoffice.gov.ng/index.php/2026-appropriation-act-details/"
+            "2026-appropriation-act-details-pdf/download"
         ),
         page=1567,
     )
@@ -210,7 +215,7 @@ def test_budget_lines_list_detail_and_provenance(
     assert by_year.json()["total"] == 1
     by_doc = api_client.get(
         "/v1/budget-lines",
-        params={"document": "2026-appropriation-bill-details"},
+        params={"document": "2026-appropriation-act-details-pdf"},
     )
     assert by_doc.json()["count"] == 1
     assert by_doc.json()["total"] == 1
@@ -291,6 +296,40 @@ def test_budget_lines_list_detail_and_provenance(
     multi = api_client.get(f"/v1/budget-lines/{line_id}/provenance").json()
     assert multi["edge_count"] == 2
     assert {edge["page"] for edge in multi["edges"]} == {1567, 1568}
+
+    comparison_id, _ = _seed_line(
+        db_connection,
+        agency_name="DEBT MANAGEMENT OFFICE",
+        code="BILL-2",
+        year=2026,
+        allocated=1_591_226_924_731_000,
+        description="TOTAL ALLOCATION",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/2026-appropriation-bill-details/"
+            "2026-appropriation-bill-details/download"
+        ),
+        page=829,
+    )
+    db_connection.execute(
+        text(
+            """
+            UPDATE budget_lines
+            SET meta = CAST(:meta AS jsonb)
+            WHERE id = :id
+            """
+        ),
+        {
+            "id": UUID(comparison_id),
+            "meta": '{"status":"active","document_role":"comparison"}',
+        },
+    )
+    listed_after = api_client.get("/v1/budget-lines")
+    listed_ids = {item["id"] for item in listed_after.json()["items"]}
+    assert comparison_id not in listed_ids
+    comparison_detail = api_client.get(f"/v1/budget-lines/{comparison_id}")
+    assert comparison_detail.status_code == 200
+    comparison_prov = api_client.get(f"/v1/budget-lines/{comparison_id}/provenance")
+    assert comparison_prov.status_code == 200
 
     openapi = api_client.get("/openapi.json")
     paths = openapi.json()["paths"]
