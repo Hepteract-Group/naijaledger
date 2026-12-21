@@ -3,6 +3,11 @@ import { formatNairaSymbolFromKobo } from "../money/format";
 
 export const BLANK = "—";
 
+/** Presentable Overview slice accepted on 21 Dec 2026. */
+export const DEFAULT_OVERVIEW_YEAR = "2026";
+
+export const ALL_YEARS = "all";
+
 export const VIEW_OPTIONS = [
   { value: "build", label: "Build a chart" },
   { value: "connections", label: "Connections" },
@@ -43,13 +48,24 @@ export function parseAnalyticsView(raw: string | null): AnalyticsView {
     : "overview";
 }
 
+export function parseAnalyticsYear(raw: string | null): string {
+  const value = raw?.trim() ?? "";
+  if (value === ALL_YEARS) {
+    return "";
+  }
+  if (/^\d{4}$/.test(value)) {
+    return value;
+  }
+  return DEFAULT_OVERVIEW_YEAR;
+}
+
 export function parseAnalyticsFilters(params: URLSearchParams): AnalyticsFilters {
   const recordType = params.get("record_type")?.trim() || "all";
   const compare = params.get("compare")?.trim() || "none";
   return {
     view: parseAnalyticsView(params.get("view")),
     state: params.get("state")?.trim().toUpperCase() ?? "",
-    year: params.get("year")?.trim() ?? "",
+    year: parseAnalyticsYear(params.get("year")),
     recordType: RECORD_TYPE_OPTIONS.some((option) => option.value === recordType)
       ? recordType
       : "all",

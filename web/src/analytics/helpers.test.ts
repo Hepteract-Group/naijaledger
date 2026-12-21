@@ -36,9 +36,14 @@ describe("analytics helpers", () => {
     ]);
   });
 
-  it("defaults to Overview and keeps Previous year unused without a year", () => {
+  it("defaults to Overview and Year 2026, and keeps Previous year unused on All years", () => {
     const filters = parseAnalyticsFilters(new URLSearchParams("compare=previous_year"));
     expect(filters.view).toBe("overview");
-    expect(compareIsReady(filters)).toBe(false);
+    expect(filters.year).toBe("2026");
+    expect(compareIsReady(filters)).toBe(true);
+
+    const allYears = parseAnalyticsFilters(new URLSearchParams("year=all&compare=previous_year"));
+    expect(allYears.year).toBe("");
+    expect(compareIsReady(allYears)).toBe(false);
   });
 });

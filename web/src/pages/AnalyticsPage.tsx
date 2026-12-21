@@ -17,12 +17,15 @@ import {
   compareIsReady,
   formatAnalyticsAmount,
   honestyReason,
+  ALL_YEARS,
   parseAnalyticsFilters,
   sortedStateOptions,
   type AnalyticsFilters,
   type AnalyticsView,
 } from "../analytics/helpers";
+import { sortedYearOptions } from "../analytics/paymentsChart";
 import { ApiErrorBanner } from "../components/ApiErrorBanner";
+import { PaymentsMonthChart } from "../components/PaymentsMonthChart";
 
 type LoadState =
   | { kind: "loading" }
@@ -57,7 +60,14 @@ function patchFilters(
 ): URLSearchParams {
   const next = new URLSearchParams(current);
   for (const [key, value] of Object.entries(patch)) {
-    if (!value || value === "all" || value === "none" || (key === "view" && value === "overview")) {
+    if (key === "year" && (!value || value === ALL_YEARS)) {
+      next.set("year", ALL_YEARS);
+    } else if (
+      !value ||
+      value === "all" ||
+      value === "none" ||
+      (key === "view" && value === "overview")
+    ) {
       next.delete(key);
     } else {
       next.set(key, value);
@@ -100,24 +110,6 @@ function RankChart({ series, year }: { series: AnalyticsSeries; year: string }) 
               {point.value == null ? BLANK : formatAnalyticsAmount(point.value)}
               {point.value == null ? ` · ${point.n} tenders` : ""}
             </span>
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function MonthChart({ series }: { series: AnalyticsSeries }) {
-  const max = Math.max(0, ...series.points.map((point) => point.value ?? 0));
-  return (
-    <ol className="analytics-months">
-      {series.points.map((point) => {
-        const height = max > 0 && point.value != null ? Math.round((point.value / max) * 100) : 0;
-        return (
-          <li key={point.key}>
-            <div className="analytics-months__col" style={{ height: `${Math.max(height, 4)}%` }} />
-            <span>{point.label}</span>
-            <strong>{formatAnalyticsAmount(point.value)}</strong>
           </li>
         );
       })}
@@ -178,7 +170,7 @@ export function AnalyticsPage() {
       .then((data) => {
         if (!cancelled) {
           setStates(sortedStateOptions(data.states));
-          setYears([...data.years].sort((left, right) => right - left));
+          setYears(sortedYearOptions(data.years));
         }
       })
       .catch(() => {
@@ -311,10 +303,10 @@ export function AnalyticsPage() {
           <span>Year</span>
           <select
             aria-label="Year"
-            value={filters.year}
+            value={filters.year || ALL_YEARS}
             onChange={(event) => onFilter({ year: event.target.value })}
           >
-            <option value="">All years</option>
+            <option value={ALL_YEARS}>All years</option>
             {years.map((year) => (
               <option key={year} value={String(year)}>
                 {year}
@@ -540,13 +532,13 @@ function OverviewBody({
           ) : paymentSeries.points.length === 0 ? (
             <p>No stored paid-month rows for this filter.</p>
           ) : (
-            <MonthChart series={paymentSeries} />
+            <PaymentsMonthChart series={paymentSeries} yearFilter={filters.year} />
           )}
           <p className="analytics-reading">
-            How to read this: each bar is the sum of recorded payment amounts in that paid month,
+            How to read this: each point is the sum of recorded payment amounts in that paid month,
             national only. A blank month or empty chart means the archive has no stored paid-month
             amount for this filter. This is not state spend, and it does not show that a budget
-            funded a payment. These bars follow the selected year. Source family: BudgIT GovSpend
+            funded a payment. These points follow the selected year. Source family: BudgIT GovSpend
             payments.
           </p>
         </section>
