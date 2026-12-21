@@ -2,13 +2,25 @@
 
 from collections.abc import Generator
 
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.engine import Connection
 
 from naijaledger.api.app import create_app
 from naijaledger.api.deps import get_connection
 from naijaledger.api.rate_limit import client_key, create_fixed_window_limiter
+from naijaledger.api.v1.graph import get_memgraph_client
 from naijaledger.config import Settings
+from naijaledger.graph.client import MemgraphClient
+
+
+def _override_memgraph_unavailable(application: FastAPI) -> None:
+    """In-process API tests must not open live bolt://localhost:7687 (spec 0068)."""
+
+    def _none() -> Generator[MemgraphClient | None, None, None]:
+        yield None
+
+    application.dependency_overrides[get_memgraph_client] = _none
 
 
 def _settings(**overrides: object) -> Settings:
@@ -115,6 +127,7 @@ def test_default_rate_limit_allows_spa_primary_nav(
         yield db_connection
 
     application.dependency_overrides[get_connection] = _override
+    _override_memgraph_unavailable(application)
     client = TestClient(application)
 
     # Enough StrictMode-style passes to exceed the legacy 60/min ceiling while staying
@@ -152,6 +165,7 @@ def test_legacy_60_limit_trips_on_spa_primary_nav_burst(
         yield db_connection
 
     application.dependency_overrides[get_connection] = _override
+    _override_memgraph_unavailable(application)
     client = TestClient(application)
 
     saw_429 = False
