@@ -1,4 +1,4 @@
-import { apiGet } from "./client";
+import { apiBase, apiGet } from "./client";
 
 export type PublicSighting = {
   id: string;
@@ -13,4 +13,8 @@ export type PublicSighting = {
 
 export function fetchAwardSightings(awardId: string): Promise<PublicSighting[]> {
   return apiGet<PublicSighting[]>(`/v1/awards/${awardId}/site-evidence`);
+}
+
+export function sightingPhotoUrl(evidenceId: string): string {
+  return `${apiBase}/v1/site-evidence/${evidenceId}/photo`;
 }

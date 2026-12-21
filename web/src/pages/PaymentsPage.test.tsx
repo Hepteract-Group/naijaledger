@@ -288,8 +288,11 @@ describe("Payments page", () => {
     expect(within(detail).getByText("—")).toBeTruthy();
     expect(await within(detail).findByText("BudgIT GovSpend federal payments")).toBeTruthy();
     expect(within(detail).getByText(/GovSpend payments page 1/)).toBeTruthy();
-    expect(within(detail).getByText("Source registry")).toBeTruthy();
-    expect(within(detail).queryByText("Browse sources")).toBeNull();
+    expect(screen.getByRole("link", { name: "Browse sources" }).getAttribute("href")).toBe(
+      "/sources",
+    );
+    expect(screen.queryByText("Source registry")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
     expect(window.location.pathname).toBe(`/payments/${paymentId}`);
   });
 
@@ -421,6 +424,46 @@ describe("Payments page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Previous" }));
     expect(await screen.findByRole("table")).toBeTruthy();
     expect(await screen.findByText(/Page 1 of 2/)).toBeTruthy();
+  });
+
+  it("restores payment filters, page, and row after Back", async () => {
+    const scrollIntoView = vi.fn();
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    stubMatchMedia();
+    stubPaymentsApi({
+      items: [livePayment],
+      laterPageItems: [livePayment],
+      listTotal: 51,
+    });
+    window.history.pushState({}, "", "/payments?q=janitorial&offset=50");
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /janitorial cleaning/i }));
+    expect(await screen.findByRole("heading", { name: /janitorial cleaning/i })).toBeTruthy();
+    expect(window.location.pathname).toBe(`/payments/${paymentId}`);
+    expect(window.location.search).toContain("q=janitorial");
+    expect(window.location.search).toContain("offset=50");
+    expect(window.location.search).toContain(`row=${paymentId}`);
+
+    fireEvent.click(screen.getByRole("link", { name: "Back to payments" }));
+    expect(await screen.findByRole("heading", { name: "Follow the payment" })).toBeTruthy();
+    await waitFor(() => {
+      expect(window.location.search).toContain("q=janitorial");
+      expect(window.location.search).toContain("offset=50");
+      expect(window.location.search).toContain(`row=${paymentId}`);
+    });
+    expect(document.querySelector(`tr[data-record-row="${paymentId}"].is-active`)).toBeTruthy();
+    expect(scrollIntoView).toHaveBeenCalled();
+
+    fireEvent.click(await screen.findByRole("button", { name: /janitorial cleaning/i }));
+    expect(await screen.findByRole("heading", { name: /janitorial cleaning/i })).toBeTruthy();
+    window.history.back();
+    expect(await screen.findByRole("heading", { name: "Follow the payment" })).toBeTruthy();
+    await waitFor(() => {
+      expect(window.location.search).toContain("q=janitorial");
+      expect(window.location.search).toContain("offset=50");
+      expect(window.location.search).toContain(`row=${paymentId}`);
+    });
+    expect(document.querySelector(`tr[data-record-row="${paymentId}"].is-active`)).toBeTruthy();
   });
 
   it("lists real paying organisations and recipients in the filters", async () => {

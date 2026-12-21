@@ -15,6 +15,7 @@ from sqlalchemy.engine import Connection
 from naijaledger.archive.storage import (
     content_hash,
     create_minio_client,
+    fetch_raw_bytes,
     store_raw_bytes,
 )
 from naijaledger.archive.types import ArchiveStoreResult
@@ -242,6 +243,58 @@ def submit_site_evidence(
     )
 
 
+@dataclass(frozen=True)
+class PublishedSightingPhoto:
+    data: bytes
+    content_type: str
+
+
+def _default_fetch_archive(archive_key: str) -> bytes:
+    settings = load_settings()
+    client = create_minio_client(settings)
+    return fetch_raw_bytes(client, settings.minio_bucket, archive_key)
+
+
+def _stored_content_type(meta: object) -> str:
+    if isinstance(meta, dict):
+        value = meta.get("content_type")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return "application/octet-stream"
+
+
+def load_published_sighting_photo(
+    connection: Connection,
+    evidence_id: UUID,
+    *,
+    fetch_bytes: Callable[[str], bytes] | None = None,
+) -> PublishedSightingPhoto | None:
+    """Return archived bytes only for a published sighting. Same miss for every other case."""
+    row = connection.execute(
+        text(
+            """
+            SELECT se.status, d.archive_key, d.meta
+            FROM site_evidence se
+            JOIN documents d ON d.id = se.document_id
+            WHERE se.id = :id
+            """
+        ),
+        {"id": evidence_id},
+    ).first()
+    if row is None or row.status != "published_sighting":
+        return None
+    archive_key = str(row.archive_key or "").strip()
+    if not archive_key:
+        return None
+    try:
+        data = (fetch_bytes or _default_fetch_archive)(archive_key)
+    except Exception:  # noqa: BLE001 — unpublished, missing, or unreadable archive is the same public miss
+        return None
+    if not data:
+        return None
+    return PublishedSightingPhoto(data=data, content_type=_stored_content_type(row.meta))
+
+
 def list_published_sightings(
     connection: Connection,
     award_id: UUID,
@@ -396,21 +449,12 @@ def seed_fixture_sightings(
         Image.new("RGB", (1, 1), color).save(buf, format="PNG")
         return buf.getvalue()
 
-    def _fake_archive(data: bytes, content_type: str) -> ArchiveStoreResult:
-        _ = content_type
-        digest = content_hash(data)
-        return {
-            "archive_key": f"sha256/{digest}",
-            "content_hash": digest,
-            "byte_count": len(data),
-            "created": True,
-        }
-
-    store = archive or _fake_archive
+    store = archive or _default_archive
     colors = ((220, 60, 60), (60, 180, 80), (60, 100, 220))
     ids: list[UUID] = []
     for i, color in enumerate(colors):
         device = (f"fixture{i}" + ("0" * DEVICE_HASH_MIN_LEN))[:DEVICE_HASH_MIN_LEN]
+        photo_bytes = _tiny_png(color)
         existing = connection.execute(
             text(
                 """
@@ -424,12 +468,14 @@ def seed_fixture_sightings(
             {"award_id": award_id, "device_hash": device},
         ).first()
         if existing is not None:
+            # Re-seed repairs rows published before bytes were archived.
+            store(strip_exif_reencode(photo_bytes, "image/png"), "image/png")
             ids.append(existing.id)
             continue
         submitted = submit_site_evidence(
             connection,
             award_id=award_id,
-            photo_bytes=_tiny_png(color),
+            photo_bytes=photo_bytes,
             content_type="image/png",
             device_hash=device,
             caption=f"Fixture sighting {i + 1}",

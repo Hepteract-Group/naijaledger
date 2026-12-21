@@ -6,6 +6,7 @@ import "./styles/layout.css";
 import "./styles/civic.css";
 import "./styles/scrolly.css";
 import "./styles/explore.css";
+import "./styles/record.css";
 import "./styles/payments.css";
 import "./styles/pager.css";
 import "./styles/budget-lines.css";

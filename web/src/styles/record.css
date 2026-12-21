@@ -1,0 +1,64 @@
+.page--record {
+  max-width: 52rem;
+}
+
+.record-page__back {
+  margin: 0 0 var(--space-3);
+}
+
+.record-page__sources {
+  margin: var(--space-6) 0 0;
+}
+
+.record-block {
+  margin-top: var(--space-6);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line);
+}
+
+.record-block h2 {
+  margin: 0 0 var(--space-3);
+  font-size: 1.05rem;
+}
+
+.record-block__hint {
+  margin: var(--space-2) 0 0;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+}
+
+.explore-grid--list {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.sightings-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--space-4);
+}
+
+.sightings-gallery__item {
+  margin: 0;
+  display: grid;
+  gap: var(--space-2);
+}
+
+.sightings-gallery__item img,
+.sightings-gallery__blank {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  background: color-mix(in srgb, var(--ink-muted) 12%, transparent);
+}
+
+.sightings-gallery__count,
+.sightings-gallery__supplier {
+  margin: 0;
+  font-weight: 600;
+}
+
+.sightings-gallery__meta {
+  margin: 0;
+  color: var(--ink-muted);
+  font-size: 0.9rem;
+}
