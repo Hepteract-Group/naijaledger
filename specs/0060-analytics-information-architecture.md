@@ -45,7 +45,7 @@ Views on `/analytics` are chosen from a **View** dropdown. Options sort A–Z: B
 
 Home and Explore links that currently open `/graph` or `/map` go to the matching Analytics view. Old URLs still redirect.
 
-Page title direction: **Follow the public money**. No coat of arms. Dropdowns: **All** first, then A–Z for names and chronological for years. View has no All option.
+Page title direction: **Follow the public money**. No coat of arms. Dropdowns: **All** first, then A–Z for names and years. Year lists All years first, then years A–Z. Overview with no year defaults to 2026. View has no All option.
 
 ### 3.1 National overview
 
@@ -81,7 +81,7 @@ Four totals, each with a caption that names the record and the archive source fa
 
 A labelled state map of tender totals, with the ranking beside it. Click a state → `/analytics/states/{code}`.
 
-Default charts (ECharts in the later implementation): bar of states by tender totals; bar or line of payments by paid date at national level. Each chart has a one- or two-sentence reading note: what was counted, what a blank means, what the number is not, and the archive source family.
+Default charts: bar of states by tender totals; payments by paid month as the time series in spec 0067. Spec 0060 named Apache ECharts for later default charts. Spec 0067 draws the accepted payments chart in SVG and does not add that package. Each chart has a one- or two-sentence reading note: what was counted, what a blank means, what the number is not, and the archive source family. The payments note says point.
 
 Default charts ship before the builder is required for a civic reader.
 
@@ -126,7 +126,8 @@ These apply to the later implementation PR, not to the spec PR.
 
 - [ ] Nav shows **Analytics** and does not show separate **Graph** or **Map** items.
 - [ ] `/graph` lands on Connections inside Analytics; `/map` lands on Map inside Analytics. `/map?state=EK&year=2024` keeps those filters.
-- [ ] `/analytics` default view is Overview, with a View dropdown whose options sort A–Z: Build a chart, Connections, Map, Overview. State / Year / Record type / Compare filters put All first where All exists.
+- [ ] `/analytics` default view is Overview, with a View dropdown whose options sort A–Z: Build a chart, Connections, Map, Overview. State / Year / Record type / Compare filters put All first where All exists. Year lists All years first, then years A–Z. Overview with no year defaults to 2026.
+- [ ] Payments by paid month follows spec 0067: line and area, ₦ billion axis, full stored naira amounts on a year slice, All years year ticks without 87 printed labels, missing months break the line.
 - [ ] Budget allocated stays blank until the stored federal amounts are checked. The public page and overview read do not print the stored federal allocated sum. The caption says the stored federal amounts are being checked.
 - [ ] Record type Payments hides tender totals and shows payments recorded, or a blank with a reason. Record type Contracts hides payments recorded.
 - [ ] Record type Awards shows `award_count` from the overview read and hides tender totals, payments recorded, and federal allocated. Record type Signed deals shows `signed_deal_count` when the overview returns a public count; otherwise the slot is blank with “no public signed-deal list”.
