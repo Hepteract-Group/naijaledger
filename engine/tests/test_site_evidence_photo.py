@@ -19,6 +19,7 @@ from naijaledger.finance.models import PartyCreate
 from naijaledger.finance.service import create_party
 from naijaledger.finance.site_evidence_upload import (
     load_published_sighting_photo,
+    seed_fixture_sightings,
     submit_site_evidence,
 )
 
@@ -191,6 +192,63 @@ def test_no_public_bytes_route_keyed_by_document_id(api_client: TestClient) -> N
     assert response.status_code == 404
     photo = api_client.get(f"/v1/documents/{uuid4()}/photo")
     assert photo.status_code == 404
+
+
+def _pin_award(connection: Connection, award_id: str) -> None:
+    connection.execute(
+        text(
+            """
+            UPDATE awards
+            SET place_lat = 7.621000,
+                place_lng = 5.221000,
+                place_address = 'Photo place',
+                place_confidence = 'manual'
+            WHERE id = :id
+            """
+        ),
+        {"id": award_id},
+    )
+
+
+def test_seeded_fixture_photo_is_served(
+    api_client: TestClient,
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stored: dict[str, bytes] = {}
+    award_id = _seed_award(db_connection)
+    _pin_award(db_connection, award_id)
+
+    def archive(data: bytes, content_type: str) -> dict[str, object]:
+        digest = content_hash(data)
+        key = f"sha256/{digest}"
+        stored[key] = data
+        return {
+            "archive_key": key,
+            "content_hash": digest,
+            "byte_count": len(data),
+            "created": True,
+        }
+
+    monkeypatch.setattr(
+        "naijaledger.finance.site_evidence_upload._default_archive",
+        archive,
+    )
+    ids = seed_fixture_sightings(db_connection, award_id=UUID(award_id))
+    assert len(ids) == 3
+
+    def fetch_bytes(archive_key: str) -> bytes:
+        return stored[archive_key]
+
+    monkeypatch.setattr(
+        "naijaledger.finance.site_evidence_upload._default_fetch_archive",
+        fetch_bytes,
+    )
+    response = api_client.get(f"/v1/site-evidence/{ids[0]}/photo")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/png")
+    assert response.content.startswith(b"\x89PNG")
+    assert b"device_hash" not in response.content
 
 
 def test_loader_skips_unpublished_rows(db_connection: Connection) -> None:

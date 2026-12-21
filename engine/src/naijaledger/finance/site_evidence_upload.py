@@ -449,21 +449,12 @@ def seed_fixture_sightings(
         Image.new("RGB", (1, 1), color).save(buf, format="PNG")
         return buf.getvalue()
 
-    def _fake_archive(data: bytes, content_type: str) -> ArchiveStoreResult:
-        _ = content_type
-        digest = content_hash(data)
-        return {
-            "archive_key": f"sha256/{digest}",
-            "content_hash": digest,
-            "byte_count": len(data),
-            "created": True,
-        }
-
-    store = archive or _fake_archive
+    store = archive or _default_archive
     colors = ((220, 60, 60), (60, 180, 80), (60, 100, 220))
     ids: list[UUID] = []
     for i, color in enumerate(colors):
         device = (f"fixture{i}" + ("0" * DEVICE_HASH_MIN_LEN))[:DEVICE_HASH_MIN_LEN]
+        photo_bytes = _tiny_png(color)
         existing = connection.execute(
             text(
                 """
@@ -477,12 +468,14 @@ def seed_fixture_sightings(
             {"award_id": award_id, "device_hash": device},
         ).first()
         if existing is not None:
+            # Re-seed repairs rows published before bytes were archived.
+            store(strip_exif_reencode(photo_bytes, "image/png"), "image/png")
             ids.append(existing.id)
             continue
         submitted = submit_site_evidence(
             connection,
             award_id=award_id,
-            photo_bytes=_tiny_png(color),
+            photo_bytes=photo_bytes,
             content_type="image/png",
             device_hash=device,
             caption=f"Fixture sighting {i + 1}",
