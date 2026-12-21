@@ -27,6 +27,12 @@ replace the live projection.
 Bolt also treats an omitted port as `7687`. `bolt://localhost`,
 `bolt://127.0.0.1`, and `bolt://[::1]` still open the live graph.
 
+In-process API tests can open the same live graph. `get_memgraph_client`
+calls `MemgraphClient.from_url()` with no URL. `test_api_hardening.py`
+requests `/v1/graph/subgraph` without overriding that dependency, so pytest
+opens `bolt://localhost:7687`. Those calls are read-only, but engine tests
+still must not open port 7687.
+
 Derives from `SYSTEM_DESIGN.md` graph projection (rebuildable from Postgres)
 and #359.
 
@@ -36,6 +42,7 @@ and #359.
   - Isolated test graph URI `bolt://127.0.0.1:17687`.
   - A separate Memgraph instance and a separate data volume for that graph.
   - Engine tests that connect to Memgraph, especially wipe/rebuild tests.
+  - In-process API tests, including `get_memgraph_client`.
   - Default local `naijaledger-graph-rebuild` / `make graph-rebuild`.
   - Explicit live rebuild when `MEMGRAPH_URI` (or `MEMGRAPH_URL`) is set to
     the live URI.
@@ -93,7 +100,13 @@ effective port, not only the hostname `localhost` and not only an explicit
 - Every Memgraph call in engine tests must pass the resolved test URI.
   That includes `MemgraphClient.from_url(...)` and `memgraph_reachable(...)`.
   Test code must not call those helpers with no URL. The no-arg client
-  default stays for the local-run API only.
+  default stays for the local-run API process only.
+- In-process API tests count as engine tests. They must not use the no-arg
+  live default. `get_memgraph_client` currently calls
+  `MemgraphClient.from_url()` with no URL, and
+  `test_api_hardening.py` hits `/v1/graph/subgraph` without overriding that
+  dependency. Pytest must override `get_memgraph_client`, or that dependency
+  must be pointed at the isolated test URI, so pytest never opens port 7687.
 - `test_graph_neighbors_unreachable_ok_false` must not probe the live graph.
 - Engine tests must not open port 7687. The check that a default engine test
   run left the live graph unchanged is a local QA / regression step outside
@@ -119,22 +132,24 @@ effective port, not only the hostname `localhost` and not only an explicit
 
 - `make demo-load` / `bootstrap` / `local-up` rebuild the live local-run graph
   after source loads. Local startup rebuilds through `naijaledger-demo-load`,
-  which calls `graph_rebuild_main([])` in process. `make demo-load` must pass
-  the explicit live URI `bolt://localhost:7687` into the demo-load process,
-  or demo-load itself must set that URI before rebuild. That explicit URI is
-  the live rebuild, not a silent default.
+  which calls `graph_rebuild_main([])` in process. Prefer demo-load itself
+  setting `MEMGRAPH_URI=bolt://localhost:7687` before rebuild, so both
+  `make demo-load` and `uv run naijaledger-demo-load` keep working. That
+  explicit URI is the live rebuild, not a silent default.
 - Direct `make graph-rebuild` does not inject a URI. Without an explicit env
   var it refuses.
 
 ### 3.4 Isolated graph process
 
 Default `docker compose up` still starts only the live Memgraph on 7687.
-That live service keeps volume `memgraph_data` and publishes host port 7687.
-It must not publish host port 17687.
+That live service keeps volume `memgraph_data` and Bolt host port 7687.
+Leave host port 7444 as it is today. The live service must not publish
+host port 17687.
 
 An optional compose profile `test` starts a second Memgraph instance. That
 test instance uses a separate data volume, not `memgraph_data`. It publishes
-host `127.0.0.1:17687` and must not bind host port 7687.
+host `127.0.0.1:17687` and must not bind host ports 7687 or 7444. A test
+service that also published 7444 would collide with the live service.
 
 Publishing 17687 on the live container, or sharing `memgraph_data` with the
 test graph, would let the rebuild test wipe the live finance graph while
@@ -180,10 +195,10 @@ Env:
 
 Compose:
 
-| Service | Host port | Volume |
-| --- | --- | --- |
-| Live `memgraph` | `7687` only | `memgraph_data` |
-| Test Memgraph (`test` profile) | `17687` only | separate volume, e.g. `memgraph_test_data` |
+| Service | Bolt host port | Other host ports | Volume |
+| --- | --- | --- | --- |
+| Live `memgraph` | `7687` | keep `7444` as today; must not publish `17687` | `memgraph_data` |
+| Test Memgraph (`test` profile) | `17687` | must not bind `7687` or `7444` | separate volume, e.g. `memgraph_test_data` |
 
 ## 5. Acceptance criteria (testable)
 
@@ -200,7 +215,12 @@ Compose:
 - [ ] Engine tests pass the resolved test URI into every Memgraph call.
       They do not call `MemgraphClient.from_url()` or `memgraph_reachable()`
       with no URL. The no-arg client default remains for the local-run API
-      only.
+      process only.
+- [ ] In-process API tests count as engine tests. They must not use the
+      no-arg live default. Pytest overrides `get_memgraph_client`, or that
+      dependency is pointed at the isolated test URI, so pytest never opens
+      port 7687. `test_api_hardening.py` must not hit live 7687 through
+      `/v1/graph/subgraph`.
 - [ ] Unit tests: default rebuild resolution refuses an unset URI and does not
       return `bolt://localhost:7687`. Explicit `MEMGRAPH_URI=bolt://localhost:7687`
       is accepted for rebuild. An unset rebuild exits without probing
@@ -211,13 +231,15 @@ Compose:
       rebuild path refuses `bolt://localhost:7687`.
 - [ ] An operator may rebuild the live graph only when `MEMGRAPH_URI` is set
       explicitly to `bolt://localhost:7687`.
-- [ ] `make demo-load` passes `bolt://localhost:7687` into the demo-load
-      process, or demo-load itself sets that URI before rebuild. Direct
-      `make graph-rebuild` still refuses when the URI is unset.
+- [ ] Demo-load itself sets `MEMGRAPH_URI=bolt://localhost:7687` before
+      rebuild, so both `make demo-load` and `uv run naijaledger-demo-load`
+      keep working. Direct `make graph-rebuild` still refuses when the URI
+      is unset.
 - [ ] The local-run engine API keeps `bolt://localhost:7687`.
 - [ ] The isolated graph is a separate Memgraph instance with a separate data
-      volume. The live 7687 service does not publish host port 17687. The test
-      service does not bind host port 7687.
+      volume. The live service keeps Bolt host port 7687, leaves 7444 as it
+      is today, and does not publish host port 17687. The test service does
+      not bind host ports 7687 or 7444.
 - [ ] CI still has no Memgraph. The rebuild test may skip in CI only when no
       isolated graph is configured. It never connects to port 7687. CI does not
       turn red solely because CI has no Memgraph.
@@ -237,16 +259,21 @@ Compose:
 - **Another test run replaces the live finance graph** — tests never resolve
   to port 7687; omitted Bolt ports count as 7687; live `MEMGRAPH_URI` is
   ignored by tests; every test Memgraph call passes the resolved test URI.
+- **In-process API tests still open live 7687** — override
+  `get_memgraph_client`, or point that dependency at the isolated test URI.
+  Keep the no-arg live default for the local-run API process only.
 - **Default rebuild change breaks an intentional live restore** — explicit
   `MEMGRAPH_URI=bolt://localhost:7687` still rebuilds live.
-- **Default rebuild change breaks local-run startup** — `make demo-load`
-  passes the live URI into the demo-load process, or demo-load sets it
-  before rebuild. Direct `make graph-rebuild` still refuses when unset.
+- **Default rebuild change breaks local-run startup** — demo-load itself
+  sets `MEMGRAPH_URI=bolt://localhost:7687` before rebuild, so both
+  `make demo-load` and `uv run naijaledger-demo-load` keep working. Direct
+  `make graph-rebuild` still refuses when unset.
 - **Unset rebuild still probes live 7687** — resolve the rebuild URI first;
   if unset, exit without probing.
 - **Port 17687 still reaches live storage** — separate Memgraph instance and
-  separate volume; live service must not publish 17687; test service must
-  not bind host port 7687.
+  separate volume; live service keeps Bolt host port 7687 and must not
+  publish 17687; leave 7444 as it is today; test service must not bind host
+  ports 7687 or 7444.
 - **Failing closed in CI would turn today's skip into a red check** — skip in
   CI only when no isolated graph is configured.
 - **A live-graph-unchanged pytest would open 7687** — keep that check outside
