@@ -557,6 +557,76 @@ def drilldown_leaf_lines(lines: list[NormalizedBudgetLine]) -> list[NormalizedBu
     return [line for line in lines if line.row_class == "leaf"]
 
 
+def finalize_document_budget_lines(
+    lines: list[NormalizedBudgetLine],
+    *,
+    document_id: UUID | None = None,
+) -> list[NormalizedBudgetLine]:
+    """Classify across the MDA block and count occurrence_index across each page."""
+    occurrence: dict[tuple[int | None, str, str, str], int] = {}
+    finalized: list[NormalizedBudgetLine] = []
+    for index, line in enumerate(lines):
+        later: list[str] = []
+        for other in lines[index + 1 :]:
+            if other.printed_mda_title != line.printed_mda_title:
+                break
+            later.append(other.printed_code)
+        row_class = classify_budget_row(
+            description=line.description,
+            printed_code=line.printed_code,
+            later_printed_codes=later,
+        )
+        identity = (
+            line.page,
+            line.printed_mda_title,
+            line.printed_code,
+            line.description or "",
+        )
+        occurrence_index = occurrence.get(identity, 0)
+        occurrence[identity] = occurrence_index + 1
+        source_id = document_id if document_id is not None else line.source_document_id
+        finalized.append(
+            line.model_copy(
+                update={
+                    "row_class": row_class,
+                    "source_document_id": source_id,
+                    "source_row_key": source_row_key(
+                        document_id=source_id,
+                        page=line.page,
+                        printed_mda_title=line.printed_mda_title,
+                        printed_code=line.printed_code,
+                        line_item=line.description or "",
+                        occurrence_index=occurrence_index,
+                    ),
+                }
+            )
+        )
+    return finalized
+
+
+def _table_stat_from_lines(
+    *,
+    page: int | None,
+    amount_header: str,
+    unit_scale: int,
+    agency_header: str,
+    description_header: str,
+    lines: list[NormalizedBudgetLine],
+) -> BudgetTableMapStat:
+    return BudgetTableMapStat(
+        page=page,
+        amount_header=amount_header,
+        unit_scale=unit_scale,
+        agency_header=agency_header,
+        description_header=description_header,
+        line_count=len(lines),
+        blank_description_count=sum(1 for line in lines if not line.description),
+        leaf_count=sum(1 for line in lines if line.row_class == "leaf"),
+        parent_count=sum(1 for line in lines if line.row_class == "parent"),
+        total_count=sum(1 for line in lines if line.row_class == "total"),
+    )
+
+
 def _printed_code_for_identity(explicit_code: str) -> str:
     text = explicit_code.strip()
     if not text or text.startswith("SYN-"):
@@ -609,6 +679,7 @@ def map_table_grid_to_budget_result(
     document_role: DocumentRole = "authoritative",
     carried_agency: str | None = None,
     seen_agencies: set[str] | None = None,
+    finalize: bool = True,
 ) -> BudgetMapResult:
     """Map a Docling-style table grid (row 0 = headers) to lines and amount skips."""
     if len(grid) < 2:
@@ -617,6 +688,10 @@ def map_table_grid_to_budget_result(
     columns: dict[str, Any] | None = None
     table_agency = default_agency
     saw_title = False
+    grid_has_title = any(_mda_title_from_row([str(cell) for cell in raw_row]) for raw_row in grid)
+    if carried_agency and not grid_has_title and not _table_starts_new_mda_block(grid):
+        table_agency = carried_agency
+        saw_title = True
     amount_header = ""
     unit_scale: UnitScale = 1
     agency_header = ""
@@ -750,53 +825,15 @@ def map_table_grid_to_budget_result(
                 )
             )
 
-    occurrence: dict[tuple[str, str, str], int] = {}
-    lines: list[NormalizedBudgetLine] = []
-    for index, line in enumerate(drafts):
-        later: list[str] = []
-        for other in drafts[index + 1 :]:
-            if other.printed_mda_title != line.printed_mda_title:
-                break
-            later.append(other.printed_code)
-        row_class = classify_budget_row(
-            description=line.description,
-            printed_code=line.printed_code,
-            later_printed_codes=later,
-        )
-        identity = (
-            line.printed_mda_title,
-            line.printed_code,
-            line.description or "",
-        )
-        occurrence_index = occurrence.get(identity, 0)
-        occurrence[identity] = occurrence_index + 1
-        lines.append(
-            line.model_copy(
-                update={
-                    "row_class": row_class,
-                    "source_row_key": source_row_key(
-                        document_id=document_id,
-                        page=page,
-                        printed_mda_title=line.printed_mda_title,
-                        printed_code=line.printed_code,
-                        line_item=line.description or "",
-                        occurrence_index=occurrence_index,
-                    ),
-                }
-            )
-        )
+    lines = finalize_document_budget_lines(drafts, document_id=document_id) if finalize else drafts
 
-    stat = BudgetTableMapStat(
+    stat = _table_stat_from_lines(
         page=page,
         amount_header=amount_header,
         unit_scale=unit_scale,
         agency_header=agency_header or ("MDA title" if saw_title else ""),
         description_header=description_header,
-        line_count=len(lines),
-        blank_description_count=sum(1 for line in lines if not line.description),
-        leaf_count=sum(1 for line in lines if line.row_class == "leaf"),
-        parent_count=sum(1 for line in lines if line.row_class == "parent"),
-        total_count=sum(1 for line in lines if line.row_class == "total"),
+        lines=lines,
     )
     logger.info(
         "appropriation table mapped document_id=%s page=%s amount_header=%s "
@@ -872,6 +909,7 @@ def map_docling_dict_to_budget_result(
             document_role=document_role,
             carried_agency=carried_agency,
             seen_agencies=seen_agencies,
+            finalize=False,
         )
         if batch.lines:
             carried_agency = batch.lines[-1].printed_mda_title or carried_agency
@@ -885,7 +923,23 @@ def map_docling_dict_to_budget_result(
             remaining -= len(batch.lines)
             if remaining <= 0:
                 break
-    return BudgetMapResult(lines=lines, skipped=skipped, tables=tables)
+    finalized = finalize_document_budget_lines(lines, document_id=document_id)
+    offset = 0
+    refreshed: list[BudgetTableMapStat] = []
+    for stat in tables:
+        chunk = finalized[offset : offset + stat.line_count]
+        offset += stat.line_count
+        refreshed.append(
+            _table_stat_from_lines(
+                page=stat.page,
+                amount_header=stat.amount_header,
+                unit_scale=stat.unit_scale,
+                agency_header=stat.agency_header,
+                description_header=stat.description_header,
+                lines=chunk,
+            )
+        )
+    return BudgetMapResult(lines=finalized, skipped=skipped, tables=refreshed)
 
 
 def map_docling_dict_to_budget_lines(
