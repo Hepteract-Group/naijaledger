@@ -155,6 +155,15 @@
   pointer-events: none;
 }
 
+.analytics-series__amount-svg {
+  fill: var(--ink);
+  font-size: 12px;
+  paint-order: stroke;
+  stroke: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}
+
 .analytics-series__point {
   fill: var(--accent, #0f6b4c);
   cursor: pointer;

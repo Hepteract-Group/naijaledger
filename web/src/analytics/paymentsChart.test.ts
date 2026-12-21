@@ -23,11 +23,39 @@ function assertYearSliceFits(width: number): void {
   expect(layout.labels).toHaveLength(11);
   expect(layout.rotateMonths).toBe(true);
   expect(layout.captionY - layout.monthLabelY).toBeGreaterThanOrEqual(40);
+  const points = Object.fromEntries(layout.segments.flat().map((point) => [point.key, point]));
   for (const label of layout.labels) {
+    const point = points[label.key];
+    expect(point).toBeDefined();
     expect(label.box.bottom).toBeLessThanOrEqual(layout.monthLabelY - 4);
     expect(labelHitsLine(label, layout.segments)).toBe(false);
     expect(label.box.left).toBeGreaterThanOrEqual(0);
     expect(label.box.right).toBeLessThanOrEqual(layout.width);
+    if (point) {
+      expect(label.box.left).toBeLessThanOrEqual(point.x + 2);
+      expect(label.box.right).toBeGreaterThanOrEqual(point.x - 2);
+      expect(Math.abs((label.box.left + label.box.right) / 2 - point.x)).toBeLessThanOrEqual(
+        layout.rotateAmounts ? 2 : 80,
+      );
+    }
+  }
+  if (width <= 360) {
+    expect(layout.rotateAmounts).toBe(true);
+    for (const label of layout.labels) {
+      const point = points[label.key];
+      expect(label.rotate).toBe(true);
+      if (point) {
+        const nearest = layout.segments
+          .flat()
+          .reduce((best, candidate) =>
+            Math.abs(candidate.x - (label.box.left + label.box.right) / 2) <
+            Math.abs(best.x - (label.box.left + label.box.right) / 2)
+              ? candidate
+              : best,
+          );
+        expect(nearest.key).toBe(point.key);
+      }
+    }
   }
   for (let i = 0; i < layout.labels.length; i += 1) {
     for (let j = i + 1; j < layout.labels.length; j += 1) {

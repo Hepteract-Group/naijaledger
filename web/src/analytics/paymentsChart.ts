@@ -248,6 +248,7 @@ export type PlacedLabel = {
   side: "above" | "below";
   box: LabelBox;
   amount: string;
+  rotate: boolean;
 };
 
 export type AxisTick = {
@@ -272,6 +273,7 @@ export type PaymentsChartLayout = {
   yearTicks: PlottedYearTick[];
   printAmounts: boolean;
   rotateMonths: boolean;
+  rotateAmounts: boolean;
   monthLabelY: number;
   captionY: number;
   baseline: number;
@@ -279,13 +281,14 @@ export type PaymentsChartLayout = {
 
 export const ROTATED_MONTH_EXTRA_PX = 52;
 export const AXIS_CAPTION_INSET_PX = 8;
+export const ROTATED_AMOUNT_THICKNESS_PX = 15;
 
 export function chartPixelHeight(width: number, printAmounts: boolean): number {
   if (!printAmounts) {
     return width < 480 ? 260 : Math.max(280, Math.round(width * 0.38));
   }
   if (width < 400) {
-    return 440;
+    return 620;
   }
   if (width < 720) {
     return 400;
@@ -382,11 +385,11 @@ export function labelHitsLine(
   );
 }
 
-function chartPad(width: number, printAmounts: boolean): ChartPad {
+function chartPad(width: number, printAmounts: boolean, rotateAmounts = false): ChartPad {
   return {
-    left: width < 400 ? 42 : 56,
-    right: width < 400 ? 12 : 18,
-    top: printAmounts ? (width < 400 ? 78 : 64) : 24,
+    left: rotateAmounts ? 64 : width < 400 ? 42 : 56,
+    right: rotateAmounts ? 14 : width < 400 ? 12 : 18,
+    top: printAmounts ? (rotateAmounts ? 176 : width < 400 ? 78 : 64) : 24,
     bottom: printAmounts ? 78 : 46,
   };
 }
@@ -491,7 +494,65 @@ function makeLabel(input: {
     side: input.side,
     box,
     amount: input.point.amount,
+    rotate: false,
   };
+}
+
+function placeRotatedYearSliceLabels(input: {
+  points: readonly PlottedPoint[];
+  segments: readonly (readonly PlottedPoint[])[];
+  width: number;
+  maxBottom: number;
+}): PlacedLabel[] {
+  const placed: PlacedLabel[] = [];
+  const thickness = ROTATED_AMOUNT_THICKNESS_PX;
+  input.points.forEach((point) => {
+    const length = estimateAmountLabelWidth(point.amount);
+    const left = Math.min(
+      Math.max(point.x - thickness / 2, 2),
+      Math.max(2, input.width - thickness - 2),
+    );
+    let chosen: PlacedLabel | null = null;
+    for (const side of ["above", "below"] as const) {
+      for (let gap = 16; gap <= 320; gap += 4) {
+        const top = side === "above" ? point.y - gap - length : point.y + gap;
+        if (top < 4 || top + length > input.maxBottom) {
+          continue;
+        }
+        const candidate: PlacedLabel = {
+          key: point.key,
+          x: point.x,
+          y: top,
+          anchor: "middle",
+          side,
+          box: {
+            left,
+            top,
+            right: left + thickness,
+            bottom: top + length,
+          },
+          amount: point.amount,
+          rotate: true,
+        };
+        const hitsLabel = placed.some((other) => boxesOverlap(candidate.box, other.box, 2));
+        if (!hitsLabel && !labelHitsLine(candidate, input.segments, 4)) {
+          chosen = candidate;
+          break;
+        }
+      }
+      if (chosen) {
+        break;
+      }
+    }
+    if (chosen) {
+      placed.push(chosen);
+    }
+  });
+  return placed;
+}
+
+function labelCoversPointX(label: PlacedLabel, point: PlottedPoint, slack = 2): boolean {
+  return label.box.left - slack <= point.x && point.x <= label.box.right + slack;
 }
 
 function candidateScore(
@@ -502,8 +563,17 @@ function candidateScore(
 ): number {
   const hitsLine = labelHitsLine(candidate, segments, 5);
   const hitsLabel = placed.some((other) => boxesOverlap(candidate.box, other.box, 4));
-  const distance = Math.abs((candidate.box.left + candidate.box.right) / 2 - point.x);
-  return (hitsLine ? 100 : 0) + (hitsLabel ? 40 : 0) + distance / 80;
+  const horizontal = Math.abs((candidate.box.left + candidate.box.right) / 2 - point.x);
+  const vertical =
+    candidate.side === "above" ? point.y - candidate.box.bottom : candidate.box.top - point.y;
+  const awayFromMonth = labelCoversPointX(candidate, point) ? 0 : 200;
+  return (
+    (hitsLine ? 100 : 0) +
+    (hitsLabel ? 40 : 0) +
+    awayFromMonth +
+    horizontal / 80 +
+    Math.max(vertical, 0) / 40
+  );
 }
 
 function candidateFits(score: number): boolean {
@@ -513,24 +583,32 @@ function candidateFits(score: number): boolean {
 function crowdedOffsets(pointY: number, labelHeight: number, maxBottom: number): number[] {
   const room = Math.max(pointY - 4, maxBottom - pointY);
   const offsets: number[] = [];
-  for (let offset = 16; offset <= room + labelHeight; offset += 16) {
+  for (let offset = 16; offset <= room + labelHeight; offset += 8) {
     offsets.push(offset);
   }
   return offsets;
 }
 
-function crowdedLefts(pointX: number, boxWidth: number, chartWidth: number): number[] {
+function alignedLefts(pointX: number, boxWidth: number, chartWidth: number): number[] {
   const minLeft = 4;
   const maxLeft = chartWidth - boxWidth - 4;
   if (maxLeft < minLeft) {
     return [Math.max(0, minLeft)];
   }
+  const coverMin = Math.max(minLeft, Math.ceil(pointX - boxWidth));
+  const coverMax = Math.min(maxLeft, Math.floor(pointX));
+  const start = coverMin <= coverMax ? coverMin : minLeft;
+  const end = coverMin <= coverMax ? coverMax : maxLeft;
   const lefts: number[] = [];
-  for (let left = minLeft; left <= maxLeft; left += 8) {
+  for (let left = start; left <= end; left += 4) {
     lefts.push(left);
   }
-  if (lefts[lefts.length - 1] !== maxLeft) {
-    lefts.push(maxLeft);
+  if (lefts[lefts.length - 1] !== end) {
+    lefts.push(end);
+  }
+  const centered = Math.min(maxLeft, Math.max(minLeft, Math.round(pointX - boxWidth / 2)));
+  if (centered >= start && centered <= end && !lefts.includes(centered)) {
+    lefts.push(centered);
   }
   return lefts.sort(
     (left, right) =>
@@ -547,7 +625,7 @@ function repairCrowdedLabel(input: {
   placed: readonly PlacedLabel[];
   segments: readonly (readonly PlottedPoint[])[];
 }): PlacedLabel | null {
-  const lefts = crowdedLefts(input.point.x, input.boxWidth, input.width);
+  const lefts = alignedLefts(input.point.x, input.boxWidth, input.width);
   let best: PlacedLabel | null = null;
   let bestScore = Number.POSITIVE_INFINITY;
   for (let top = 4; top + input.labelHeight <= input.maxBottom; top += 4) {
@@ -578,10 +656,19 @@ export function placeYearSliceLabels(input: {
   height: number;
   pad: ChartPad;
   maxBottom?: number;
+  rotateAmounts?: boolean;
 }): PlacedLabel[] {
+  const maxBottom = input.maxBottom ?? input.height - 36;
+  if (input.rotateAmounts) {
+    return placeRotatedYearSliceLabels({
+      points: input.points,
+      segments: input.segments,
+      width: input.width,
+      maxBottom,
+    });
+  }
   const placed: PlacedLabel[] = [];
   const labelHeight = AMOUNT_LABEL_FONT_PX + 4;
-  const maxBottom = input.maxBottom ?? input.height - 36;
   const crowded =
     input.points.length > 1 &&
     (input.width - input.pad.left - input.pad.right) / (input.points.length - 1) <
@@ -607,7 +694,7 @@ export function placeYearSliceLabels(input: {
 
     if (crowded) {
       const offsets = crowdedOffsets(point.y, labelHeight, maxBottom);
-      const lefts = crowdedLefts(point.x, boxWidth, input.width);
+      const lefts = alignedLefts(point.x, boxWidth, input.width);
       for (const side of candidateSides(valley)) {
         for (const offset of offsets) {
           const top = side === "above" ? point.y - offset - labelHeight : point.y + offset;
@@ -654,6 +741,7 @@ export function placeYearSliceLabels(input: {
               side,
               box,
               amount: point.amount,
+              rotate: false,
             };
             if (consider(candidate)) {
               placed.push(candidate);
@@ -716,13 +804,15 @@ export function layoutPaymentsChart(input: {
   const segments = lineSegments(slots);
   const printAmounts = showPrintedPointAmounts(input.yearFilter);
   const width = Math.max(input.width, 240);
-  const basePad = chartPad(width, printAmounts);
+  const probePad = chartPad(width, printAmounts);
   const printedCount = segments.flat().length;
   const monthSlot =
-    printedCount > 1 ? (width - basePad.left - basePad.right) / (printedCount - 1) : width;
+    printedCount > 1 ? (width - probePad.left - probePad.right) / (printedCount - 1) : width;
   const rotateMonths = printAmounts && monthSlot < 36;
+  const rotateAmounts = rotateMonths;
   const extraBottom = rotateMonths ? ROTATED_MONTH_EXTRA_PX : 0;
   const height = (input.height ?? chartPixelHeight(width, printAmounts)) + extraBottom;
+  const basePad = chartPad(width, printAmounts, rotateAmounts);
   const pad = { ...basePad, bottom: basePad.bottom + extraBottom };
   const maxKobo = Math.max(0, ...stored.map((point) => point.value));
   const maxBillion = niceBillionMax(maxKobo);
@@ -759,6 +849,7 @@ export function layoutPaymentsChart(input: {
           height,
           pad,
           maxBottom: rotateMonths ? monthLabelY - 8 : height - 36,
+          rotateAmounts,
         })
       : [],
     yearTicks: printAmounts
@@ -769,6 +860,7 @@ export function layoutPaymentsChart(input: {
         })),
     printAmounts,
     rotateMonths,
+    rotateAmounts,
     monthLabelY,
     captionY: height - AXIS_CAPTION_INSET_PX,
     baseline,
