@@ -509,6 +509,21 @@ def load_budget_lines(
     year = fiscal_year
     if year is None and lines:
         year = lines[0].fiscal_year
+    if not lines:
+        logger.warning(
+            "appropriation reload skipped empty remap document_id=%s fiscal_year=%s",
+            provenance.document_id,
+            year,
+        )
+        return {
+            "budget_lines_upserted": 0,
+            "budget_line_ids": [],
+            "budget_lines_superseded": 0,
+            "comparison_leftovers_marked": 0,
+            "dual_linked_marked_comparison": 0,
+            "reload_skipped": True,
+            "reload_skip_reason": "empty_remap",
+        }
     comparison_marked = 0
     if year is not None:
         comparison_marked = mark_comparison_leftovers(connection, fiscal_year=year)

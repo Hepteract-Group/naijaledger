@@ -17,12 +17,16 @@ depends_on: str | Sequence[str] | None = None
 
 def upgrade() -> None:
     op.drop_constraint("uq_budget_lines_natural", "budget_lines", type_="unique")
+    # Existing rows have no status/document_role yet. Treat unmarked rows as
+    # occupying the natural key until reload stamps meta, so the live table
+    # is never left without uniqueness. Comparison and superseded rows stay
+    # outside the index and may share a key with the canonical row.
     op.execute(
         """
         CREATE UNIQUE INDEX uq_budget_lines_canonical
         ON budget_lines (fiscal_year, agency_id, code, jurisdiction)
-        WHERE COALESCE(meta->>'status', '') = 'active'
-          AND COALESCE(meta->>'document_role', '') = 'authoritative'
+        WHERE COALESCE(meta->>'status', 'active') = 'active'
+          AND COALESCE(meta->>'document_role', 'authoritative') = 'authoritative'
         """
     )
 

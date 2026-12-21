@@ -252,6 +252,7 @@ class PublicBudgetLine(BaseModel):
     region: str | None = None
     source_id: UUID | None = None
     source_name: str | None = None
+    row_class: Literal["leaf", "parent", "total", "unclassified"] | None = None
     created_at: datetime
     updated_at: datetime
 

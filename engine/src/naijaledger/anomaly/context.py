@@ -62,6 +62,8 @@ def load_rule_context(connection: Connection) -> RuleContext:
             SELECT id, fiscal_year, agency_id, code, allocated_amount, utilised_amount,
                    currency, jurisdiction
             FROM budget_lines
+            WHERE COALESCE(meta->>'status', '') = 'active'
+              AND COALESCE(meta->>'document_role', '') = 'authoritative'
             """,
         ),
         party_relationships=_rows(
