@@ -39,7 +39,7 @@ Year field per metric:
 | --- | --- | --- |
 | Tender totals | `tenders.fiscal_year` | Excluded from a year filter; counted in `tender_blank_year_count` |
 | Payments recorded | year of `payments.paid_at` | Excluded from a year filter; counted in `payments_blank_year_count` |
-| Federal allocated | `budget_lines.fiscal_year` | Excluded from a year filter; counted in `federal_allocated_blank_year_count` |
+| Federal allocated | While the figure stays blank, year filter uses `budget_lines.fiscal_year` only for the blank-year count. When a later change shows the printed Act total, year is that Act's fiscal year, not a sum over `budget_lines`. | Excluded from a year filter; counted in `federal_allocated_blank_year_count` |
 | Award count | year of `awards.awarded_at` when present | Excluded from a year filter; counted in `award_blank_year_count` |
 | Signed-deal count | year of `contracts.signed_at` when a public count exists | Excluded from a year filter; counted in `signed_deal_blank_year_count` when the count is public |
 
@@ -68,7 +68,7 @@ Sums use stored kobo integers. Null amounts are omitted from the sum and counted
 
 Tender totals: `SUM(tenders.value_amount)` where `state_code` matches, same rule as spec 0035 `contract_volume`. OpenAPI and response captions say tender totals.
 
-Federal allocated: `federal_allocated_sum_kobo` stays null until the stored federal amounts are checked. Do not return the stored `SUM(budget_lines.allocated_amount)` on the public overview, series, or state reads. The honesty caption is “The stored federal amounts are being checked.” Counts such as `federal_allocated_blank_count` and `federal_total_like_description_count` may still be returned. When a later change shows Budget allocated, spec 0066 requires the printed total on that year's authoritative Appropriation Act, with page provenance. It is not a sum of stored line rows. Until then, do not present a stored federal allocated total.
+Federal allocated: `federal_allocated_sum_kobo` stays null until the stored federal amounts are checked. Do not return the stored `SUM(budget_lines.allocated_amount)` on the public overview, series, or state reads. The honesty caption is “The stored federal amounts are being checked.” Counts such as `federal_allocated_blank_count` and `federal_total_like_description_count` may still be returned. When a later change shows Budget allocated, spec 0066 requires the printed total on that year's authoritative Appropriation Act, with page provenance. The later year of that figure is the Act year. It is not a sum over `budget_lines`, even if the JSON field stays named `federal_allocated_sum_kobo`. Until then, do not present a stored federal allocated total.
 
 Signed-deal count: there is no public signed-deal list (`GET /v1/contracts` list was absent). Until a public count exists, `signed_deal_count` is null with reason “no public signed-deal list”. Do not count contracts in the browser. If a later public aggregate can count stored `contracts` rows, year uses `contracts.signed_at`.
 
@@ -164,7 +164,7 @@ Row caps: supplier lists default 50, max 200. Series groups max 200 keys; remain
 - [ ] `payments_recorded_kobo` is null when `state` is set, with a reason that payments have no state.
 - [ ] `federal_allocated_sum_kobo` is null on the national overview, including when no state is set. The honesty reason says the stored federal amounts are being checked. The public response does not include the stored federal allocated sum.
 - [ ] `federal_allocated_sum_kobo` is also null when `state` is set, with a reason that loaded budget lines are federal.
-- [ ] Year filter uses `tenders.fiscal_year`, payment `paid_at` year, `awards.awarded_at` year, and `contracts.signed_at` year when a public signed-deal count exists. Blank-year rows are excluded and counted. Federal allocated stays null while the stored amounts are checked; a year filter does not reveal a stored federal allocated sum.
+- [ ] Year filter uses `tenders.fiscal_year`, payment `paid_at` year, `awards.awarded_at` year, and `contracts.signed_at` year when a public signed-deal count exists. Blank-year rows are excluded and counted. Federal allocated stays null while the stored amounts are checked; a year filter does not reveal a stored federal allocated sum. When a later change shows Budget allocated, that figure is the printed Act total for the Act year, not a sum over `budget_lines`.
 - [ ] State page `year` filters tender totals and LGA-as-stored groups with `tenders.fiscal_year`. Supplier award counts use `awards.awarded_at` year when that field is present.
 - [ ] `record_type=payments` nulls tender totals; `record_type=contracts` nulls payments recorded. `record_type=awards` returns `award_count` and nulls tender totals, payments recorded, and federal allocated. `record_type=signed_deals` returns `signed_deal_count` when a public count exists; otherwise `signed_deal_count` is null with reason “no public signed-deal list”. Other record types follow the spec 0060 table: metrics outside the selected type are null with a reason.
 - [ ] `money_in_kobo` stays null when `state` is set.

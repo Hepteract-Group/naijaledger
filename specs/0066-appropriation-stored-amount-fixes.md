@@ -28,13 +28,13 @@ Wale decided on 18 Dec 2026 to leave Budget allocated blank until the stored amo
 
 This spec is the contract for the later mapper and reload work. It does not implement the mapper, reload a database, delete archived PDFs or fetch records, or publish a national total.
 
-Proof used for the defect facts: GitHub issues #348–#352, and the 19 Dec 2026 stored-amount notes. Sample pages were also read as images: 2024 Act PDF pages 32, 632, 636, and 637; 2025 Act PDF page 732. Stored `page` is the PDF page index, starting at 1. It is not always the printed footer.
+Proof used for the defect facts: GitHub issues #348–#352, and the 19 Dec 2026 stored-amount notes. Sample pages were also read as images: 2024 Act PDF pages 32, 632, 636, and 637; 2025 Act PDF page 732. The 19 Dec 2026 notes also record 2026 Act PDF page 32 STATE HOUSE as a 1× sample, and 2026 Act PDF page 930 DMO `EXPENDITURE` as a 1,000× sample. Stored `page` is the PDF page index, starting at 1. It is not always the printed footer.
 
 ## 2. Scope & non-scope
 
 - **In scope**
   - Scale rule from a printed appropriation amount to stored kobo, including a real thousands header and a false `000` match.
-  - Column map: printed MDA as agency, printed LINE ITEM as description, printed CODE as code.
+  - Column map: printed MDA as agency, printed LINE ITEM or PROJECT NAME as description, printed CODE as code.
   - Row class for leaf, parent, and TOTAL rows, and the drill-down rule that those rows are not extra money.
   - Reload identity that survives a mapper-version change, and leftover-row handling that keeps provenance.
   - Authoritative document for each loaded federal year, including the 2025 choice.
@@ -55,10 +55,10 @@ Proof used for the defect facts: GitHub issues #348–#352, and the 19 Dec 2026 
 ```text
 Archived Appropriation PDF
   → classify document role for its fiscal year
-  → if comparison-only: keep the PDF; do not write canonical year lines
+  → if comparison-only: keep the PDF; do not write canonical year lines; a later comparison load may write document_role=comparison rows
   → if authoritative Act: Docling tables
-  → find CODE / LINE ITEM / AMOUNT header
-  → map MDA title → agency, LINE ITEM → description, CODE → code
+  → find CODE / LINE ITEM / AMOUNT header, or CODE / PROJECT NAME / TYPE / AMOUNT header
+  → map MDA title → agency, LINE ITEM or PROJECT NAME → description, CODE → code
   → scale only from the amount-column header
   → classify leaf | parent | total
   → upsert on source-row identity
@@ -71,7 +71,7 @@ Archived Appropriation PDF
 
 Printed sample headers say `AMOUNT` or `ACT AMOUNT`. They do not say that the figures are in thousands. Sample pages store displayed naira equal to the printed naira on some rows and 1,000 times that figure on others. One page can hold both scales.
 
-The live mapper multiplies by 1,000 when the joined header text contains `000` or `thousand`. That rule is a plausible cause. MDA codes on these pages contain `000`, for example `0220001001` and `0111001001`. Spec 0056 already finds the column-header row after an MDA title. Scale must not use the title row, and must not use any column except the amount header.
+The live mapper multiplies by 1,000 when the joined header text contains `000` or `thousand`. That joined-header match is a plausible cause only. The 19 Dec 2026 notes did not confirm the trigger page by page. Some inflated 2026 Act pages have printed MDA codes that do not contain `000`, and some 1× pages do have codes that contain `000`. MDA codes such as `0220001001` and `0111001001` remain examples of why scale must ignore non-amount cells. Spec 0056 already finds the column-header row after an MDA title. Scale must not use the title row, and must not use any column except the amount header. Page-level Docling confirmation belongs in the later implementation log.
 
 Rule:
 
@@ -98,12 +98,15 @@ On the sample Act pages the printed columns are:
 | --- | --- |
 | MDA title row, organisation name | agency (`parties.canonical_name`) |
 | `LINE ITEM` | `description` |
+| `PROJECT NAME` on a project block | `description` |
 | `CODE` | `code` when the cell is a printed code |
 | `AMOUNT` / `ACT AMOUNT` | `allocated_amount` in kobo |
 
 The MDA title row is not a line item. `EXPENDITURE`, `PERSONNEL COST`, `OVERHEAD COST`, and `TOTAL ALLOCATION` are line items. They are descriptions. They are not agencies.
 
 If the header row is `CODE | LINE ITEM | AMOUNT`, there is no agency column on the item rows. The office comes from the MDA title above that header, as spec 0056 already requires. The default `Federal Government of Nigeria` is used only when the table prints no organisation name.
+
+The cited sample pages also print a project block after the line-item table. On 2024 Act PDF pages 632 and 637, and on 2025 Act PDF page 732, that block prints `CODE | PROJECT NAME | TYPE | AMOUNT`. Map printed MDA as agency, `PROJECT NAME` as description, project `CODE` as code, and `AMOUNT` as allocated amount. `TYPE` (`NEW` / `ONGOING`) is not the description. A mapper that only reads `LINE ITEM` must not skip or mis-store those printed project rows.
 
 Do not fill a blank description by copying the current agency name. The current agency name is often the line item.
 
@@ -121,15 +124,15 @@ Classify every mapped row:
 
 | Class | Printed examples on the sample pages |
 | --- | --- |
-| `leaf` | `210101 SALARY`, `22020301 OFFICE STATIONERIES / COMPUTER CONSUMABLES`, a project line with an ERGP code |
-| `parent` | `EXPENDITURE`, `PERSONNEL COST`, `OVERHEAD COST`, `CAPITAL EXPENDITURE`, `OTHER RECURRENT COSTS`, `PUBLIC DEBT CHARGES` |
+| `leaf` | `21010101 SALARY`, `22020301 OFFICE STATIONERIES / COMPUTER CONSUMABLES`, a project line with an ERGP code and no later code that extends it |
+| `parent` | `EXPENDITURE`, `PERSONNEL COST`, `OVERHEAD COST`, `CAPITAL EXPENDITURE`, `2101 SALARY`, `210101 SALARIES AND WAGES`, `2202 OVERHEAD COST`, `230101 PURCHASE OF FIXED ASSETS` |
 | `total` | `TOTAL PERSONNEL`, `TOTAL OVERHEAD`, `TOTAL RECURRENT`, `TOTAL CAPITAL`, `TOTAL ALLOCATION` |
 
-A row whose LINE ITEM starts with `TOTAL` is `total`. A heading whose printed code is a short group code (`2`, `21`, `22`, `23`, `2301`) and whose children carry longer codes is `parent`. An item with its own economic or ERGP code is `leaf`. When the class is unclear, store the row, set class `unclassified`, and keep it out of any line sum.
+A row whose LINE ITEM starts with `TOTAL` is `total`. A heading is `parent` when its printed code is a prefix of a later printed code in the same MDA block, not only when the code is one of `2`, `21`, `22`, `23`, or `2301`. On 2024 Act PDF page 636, `2101 SALARY`, `210101 SALARIES AND WAGES`, and `21010101 SALARY` all print `845,131,167`. The nested salary headings are parents of the longer code. On 2024 Act PDF page 637, `230101 PURCHASE OF FIXED ASSETS - GENERAL` includes the later `23010108`, `23010112`, and `23010114` amounts. An item whose printed code is not a prefix of a later code in that MDA block, and that is not a TOTAL row, is `leaf`. An ERGP project code is `leaf` unless a later code in the same MDA block extends it. When the class is unclear, store the row, set class `unclassified`, and keep it out of any line sum.
 
 On 2025 Act PDF page 732 the page prints NBET `EXPENDITURE`, `CAPITAL EXPENDITURE`, `TOTAL CAPITAL`, and `TOTAL ALLOCATION` all as `858,693,153,585`. Drill-down may show those labels. It must not present four copies of that printed total as four separate amounts of extra money.
 
-On 2026 Act PDF pages 930–931, and on 2024 Act PDF pages 636–637, DMO `EXPENDITURE` includes the child personnel, overhead, and debt lines. Drill-down shows the parent and the children as a table. It does not add the parent amount to the child amounts.
+On 2026 Act PDF pages 930–931, and on 2024 Act PDF pages 636–637, DMO `EXPENDITURE` includes the child personnel, overhead, and debt lines. Drill-down shows the parent and the children as a table. It does not add the parent amount to the child amounts. Nested salary or capital headings in the same MDA block follow the same rule: do not add `210101 SALARIES AND WAGES` to `21010101 SALARY`, and do not add `230101 PURCHASE OF FIXED ASSETS` to the later furniture, vehicle, and printer lines that sum to it.
 
 Budget allocated, when it is later shown, is the printed total on the year's authoritative Appropriation Act, with document and page provenance. It is not a sum of stored lines, leaf lines, MDA totals, or parent totals plus children. This spec does not name that printed figure, and it does not publish it. If the Act prints no single total that can be cited, Budget allocated stays blank.
 
@@ -141,19 +144,20 @@ The current natural key is `(fiscal_year, agency_id, code, jurisdiction)`. `_sta
 
 Source-row identity for an appropriation line:
 
-`(document_id, page, printed_code or empty, line_item, occurrence_index)`
+`(document_id, page, printed_mda_title, printed_code or empty, line_item, occurrence_index)`
 
-`occurrence_index` is 0 for the first row with that page, code, and line item, then 1, and so on. The identity does not include mapper version, synthetic code, agency name, or amount.
+`printed_mda_title` is the organisation name printed on the MDA title row. The cited sample pages print more than one MDA, and those MDAs reuse `CODE` `2` and `LINE ITEM` `EXPENDITURE` (2024 Act PDF pages 636–637; 2025 Act PDF page 732). `occurrence_index` is 0 for the first row with that printed MDA, page, code, and line item, then 1, and so on. The identity does not include mapper version, synthetic code, the currently stored agency name, or amount. Today's stored office is often the line item, so the stored agency name is not a stable key. The printed MDA title is stable.
 
 On reload of one document:
 
-1. Map the new rows.
-2. Match an existing row by source-row identity.
-3. Update that row in place when a match exists.
-4. Insert only when no match exists.
-5. Mark unmatched earlier rows from that same document `superseded`.
-6. Keep superseded rows, their provenance edges, the source PDF, and the fetch record.
-7. Exclude superseded rows from default budget-line lists and from any allocated sum.
+1. Treat current rows linked by provenance to that `document_id` as earlier rows of that document. The first post-fix reload does not require those leftover rows to already carry `source_row_key` or the other new meta keys. A leftover row may have a blank `description` and the line-item text in the stored office name.
+2. Map the new rows.
+3. Match an existing row by source-row identity when that leftover already has `source_row_key`.
+4. Update that row in place when a match exists.
+5. Insert only when no match exists.
+6. Mark unmatched earlier rows from that same document `superseded`.
+7. Keep superseded rows, their provenance edges, the source PDF, and the fetch record.
+8. Exclude superseded rows from default budget-line lists and from any allocated sum.
 
 Do not hard-delete `budget_lines` as the lasting fix. Do not delete archived PDFs or fetch records. A one-off manual delete in the demo database is not the fix.
 
@@ -175,9 +179,9 @@ Canonical `budget_lines` for a year come only from that year's authoritative doc
 
 The 2026 bill DMO total `15,912,269,247,310` and the 2026 Act DMO total `15,812,269,247,310` must not both sit in the 2026 allocated set used for a sum.
 
-Already stored bill or as-passed lines are marked comparison-only or superseded on the later reload. They stay linked to their source document. They are excluded from the year set.
+Already stored bill or as-passed lines are marked `document_role=comparison` on the later reload. They keep `status=active` so they stay readable as comparison rows. They are not marked `superseded` merely because they came from a bill or as-passed PDF. `superseded` is the mark for an unmatched earlier row of the same document after a remap. Comparison rows stay linked to their source document. They are excluded from the canonical year set.
 
-A later comparison read may open the comparison PDF. This spec does not build that comparison UI.
+A later load of a comparison document may write `document_role=comparison` rows. It does not write canonical year lines. A later comparison read may open the comparison PDF or those comparison rows by id and provenance. This spec does not build that comparison UI.
 
 ### 3.6 What later work must not do
 
@@ -215,9 +219,9 @@ document_role: Literal["authoritative", "comparison"]
 
 Extraction payload stores `fiscal_year`, `line_count`, `skipped_rows`, and a per-table list of page, amount header, scale, agency header, description header, leaf count, parent count, and TOTAL count.
 
-Canonical year set: `status=active`, `document_role=authoritative`, `jurisdiction=federal`. Default list and any later allocated read use that set. Comparison and superseded rows stay readable by id and provenance.
+Canonical year set: `status=active`, `document_role=authoritative`, `jurisdiction=federal`. The public list `GET /v1/budget-lines` uses that set by default. Comparison and superseded rows stay readable by id (`GET /v1/budget-lines/{id}`) and by provenance. Any later allocated read also uses the canonical year set, and still must not sum those lines for Budget allocated.
 
-Natural key `(fiscal_year, agency_id, code, jurisdiction)` stays for the canonical Act row. Reload matching uses `source_row_key` first, so a changed synthetic code does not insert a second active row.
+Natural key `(fiscal_year, agency_id, code, jurisdiction)` stays. Uniqueness of that key applies only among rows with `status=active` and `document_role=authoritative`. A superseded row, or a comparison row, may keep the same year, agency, code, and jurisdiction without blocking the active canonical row. Reload matching uses `source_row_key` first when that key is present, so a changed synthetic code does not insert a second active row. On the first post-fix reload, if a leftover row already holds the remapped natural key, update that leftover in place when it is the only earlier row of that document with that key, write `source_row_key` and the new meta, and mark any extra copies `superseded`. Do not fail the reload, and do not overwrite without that rule.
 
 Printed naira `N` stores `allocated_amount = N * 100` when `unit_scale=1`. Sample checks:
 
@@ -226,6 +230,8 @@ Printed naira `N` stores `allocated_amount = N * 100` when `unit_scale=1`. Sampl
 | 2024 Act PDF page 636, DMO `EXPENDITURE` | 8,272,658,252,119 | 827,265,825,211,900 |
 | 2024 Act PDF page 632, `TOTAL ALLOCATION` | 184,210,111,530 | 18,421,011,153,000 |
 | 2025 Act PDF page 732, NBET `TOTAL ALLOCATION` | 858,693,153,585 | 85,869,315,358,500 |
+| 2026 Act PDF page 930, DMO `EXPENDITURE` | 15,812,269,247,310 | 1,581,226,924,731,000 |
+| 2026 Act PDF page 32, STATE HOUSE HQTRS total | 43,191,309,690 | 4,319,130,969,000 |
 | Fixture `Amount (₦'000)`, cell `100` | 100 thousand naira | 10,000,000 |
 
 ## 5. Acceptance criteria (testable)
@@ -234,17 +240,24 @@ These criteria bind the later implementation. This spec PR does not change mappe
 
 - [ ] A grid whose amount header is `AMOUNT` stores printed naira as kobo with scale `1`, including when an MDA title code contains `000`.
 - [ ] A grid whose amount header is `Amount (₦'000)` still stores `100` as `10_000_000` kobo.
-- [ ] Sample fixture rows for 2024 Act page 636 DMO `EXPENDITURE`, 2024 Act page 632 `TOTAL ALLOCATION`, and 2025 Act page 732 NBET `TOTAL ALLOCATION` store the printed naira figures in the table above, not 1,000 times those figures.
+- [ ] Sample fixture rows for 2024 Act page 636 DMO `EXPENDITURE`, 2024 Act page 632 `TOTAL ALLOCATION`, 2025 Act page 732 NBET `TOTAL ALLOCATION`, and 2026 Act page 930 DMO `EXPENDITURE` store the printed naira figures in the table above, not 1,000 times those figures.
+- [ ] The 2026 Act page 32 STATE HOUSE HQTRS 1× sample stays at the printed naira amount `43,191,309,690` after remap.
 - [ ] Those sample rows store the printed LINE ITEM in `description` and the printed MDA in the agency name.
+- [ ] A project-block fixture from 2024 Act page 637 or 2025 Act page 732 stores `PROJECT NAME` in `description`, the project `CODE` in `code`, and the printed MDA in the agency name.
 - [ ] `EXPENDITURE` and `TOTAL ALLOCATION` are not stored as agency names.
 - [ ] Parent and TOTAL rows on the 2025 Act page 732 fixture are stored with `row_class` `parent` or `total`, and a drill-down fixture does not treat the four NBET labels as four extra amounts.
 - [ ] A 2024 Act pages 636–637 fixture does not add DMO `EXPENDITURE` to the child lines that sum to it.
+- [ ] The same 2024 Act pages 636–637 fixture classifies nested salary or capital headings such as `210101 SALARIES AND WAGES` and `230101 PURCHASE OF FIXED ASSETS` as `parent`, and a drill-down fixture does not add those headings to the child lines that sum to them.
 - [ ] Budget allocated is not computed by summing stored lines. When a later change shows it, the value is the printed total on the authoritative Act, with page provenance. Until stored amounts are fixed, the value stays blank.
 - [ ] Reloading a fixture document updates the same source row when the mapper version, synthetic code, or office name changes, and marks unmatched earlier rows from that document `superseded`.
+- [ ] Two MDAs on one fixture page that both print `CODE` `2` and `LINE ITEM` `EXPENDITURE` keep separate `source_row_key` values, because the printed MDA title is part of the identity.
+- [ ] The first post-fix reload of a fixture document finds leftover rows by provenance `document_id` even when those leftovers have no `source_row_key`, then marks unmatched leftovers `superseded`.
+- [ ] After remap, an active canonical row can be stored when a superseded leftover already holds the same `(fiscal_year, agency_id, code, jurisdiction)`.
 - [ ] After that reload, the 2026 Act page 930 `EXPENDITURE` sample is not two active rows, one per mapper version.
+- [ ] Default `GET /v1/budget-lines` returns only `status=active`, `document_role=authoritative`, `jurisdiction=federal` rows. A comparison or superseded row remains readable by id and provenance.
 - [ ] Superseded rows keep provenance to document, fetch, and page. Archived PDFs and fetch records are not deleted.
-- [ ] 2025 canonical lines come from the 2025 Appropriation Act. The 2025 Appropriation Act as passed stays archived and stays out of the 2025 year set.
-- [ ] 2024 and 2026 canonical lines come from the Act documents named in §3.5. Bill lines are not added to those year sets.
+- [ ] 2025 canonical lines come from the 2025 Appropriation Act. The 2025 Appropriation Act as passed stays archived and stays out of the 2025 year set. Already stored as-passed lines are `document_role=comparison`.
+- [ ] 2024 and 2026 canonical lines come from the Act documents named in §3.5. Bill lines are not added to those year sets. Already stored bill lines are `document_role=comparison`.
 - [ ] The 2026 bill DMO total and the 2026 Act DMO total are not both in the 2026 allocated set used for a sum.
 - [ ] Each mapped row stores `unit_scale`, `amount_header`, `row_class`, `source_row_key`, `document_role`, and `status`.
 - [ ] Lint, typecheck, and tests pass on the later implementation, using an isolated database. This spec PR changes no mapper and reloads no database.
@@ -269,11 +282,11 @@ None blocking. Design answers for the questions that were open on the issues:
 | --- | --- | --- |
 | #348 | Which Docling header text caused the 1,000× scale on each inflated table? | Not required to settle the rule. Scale uses only the amount-column header. Implementation logs that header. |
 | #348 | Do any of the six archived PDFs print a real thousands header? | Sample pages print naira under `AMOUNT` / `ACT AMOUNT`. No real thousands header is recorded on those samples. The `Amount (₦'000)` fixture remains the thousands test. |
-| #349 | Which Docling header cells were treated as agency and description on the sample tables? | Contract: MDA title is agency, `LINE ITEM` is description, `CODE` is code. Implementation confirms Docling cells against that contract. |
+| #349 | Which Docling header cells were treated as agency and description on the sample tables? | Contract: MDA title is agency, `LINE ITEM` or `PROJECT NAME` is description, `CODE` is code. Implementation confirms Docling cells against that contract. |
 | #350 | Store parent and TOTAL rows, or not store them? | Store them, classify them, use them for drill-down, and keep them out of any line sum. Budget allocated is the printed Act total. |
 | #351 | Delete leftover rows, or keep and mark superseded? | Keep and mark superseded. Do not delete PDFs or fetch records. |
-| #351 | What identity survives a synthetic-code or office-name change? | `(document_id, page, printed_code or empty, line_item, occurrence_index)`. |
-| #352 | Keep bill lines stored, excluded from the year sum, or not loaded? | Keep the bill PDFs. Do not write bill lines into the canonical year set. Already stored bill lines stay linked to their source and stay out of any year sum. |
+| #351 | What identity survives a synthetic-code or office-name change? | `(document_id, page, printed_mda_title, printed_code or empty, line_item, occurrence_index)`. |
+| #352 | Keep bill lines stored, excluded from the year sum, or not loaded? | Keep the bill PDFs. Do not write bill lines into the canonical year set. Already stored bill lines stay linked to their source, are marked `document_role=comparison`, and stay out of any year sum. A later comparison load may write comparison rows. |
 | #352 | For 2024 and 2026, is the Act authoritative beyond spec 0037? | No new rule. Spec 0037 prefers Act. Canonical 2024 lines come from the 2024 Appropriation Act. Canonical 2026 lines come from the 2026 Appropriation Act details. |
 
 Founder answers already recorded: 2025 authoritative PDF is the 2025 Appropriation Act; keep the as-passed PDF for comparison and out of any year sum; Budget allocated, when later shown, is the printed Appropriation Act total; line rows are drill-down only after the mapper is fixed; Budget allocated stays blank until the stored amounts are fixed.

@@ -70,7 +70,7 @@ Compare draws two sides only when both sides have data for the metric. If one si
 - Previous year: requires a selected Year. Compares that year with the year before, using the year field for each metric in spec 0063. If Year is All, the page does not send `compare=previous_year`; Previous year stays unused and the page says a year must be chosen. The API rejects `compare=previous_year` without `year`.
 - Another state: requires a selected State and `compare_state`. Both sides use the same year and record type. Tender totals and other state-capable metrics show both states. Payments recorded stay blank for both sides, with the reason that payments have no state. If State is All, Another state stays unused and the page says a state must be chosen. The API rejects `compare=another_state` without `state` or without `compare_state`.
 
-Four totals, each with a caption that names the record and the archive source family (tender records, BudgIT GovSpend payments, federal budget lines). Do not invent a document page for an aggregate.
+Four totals, each with a caption that names the record and the archive source family (tender records, BudgIT GovSpend payments, federal budget lines). Do not invent a document page for an aggregate. When Budget allocated is later shown, that figure cites the authoritative Appropriation Act document and page named by spec 0066. That citation is the printed Act page. It is not an invented page for a sum of stored lines.
 
 | Slot | What the number is | Live status (18 Dec 2026) |
 | --- | --- | --- |
@@ -131,7 +131,7 @@ These apply to the later implementation PR, not to the spec PR.
 - [ ] Record type Payments hides tender totals and shows payments recorded, or a blank with a reason. Record type Contracts hides payments recorded.
 - [ ] Record type Awards shows `award_count` from the overview read and hides tender totals, payments recorded, and federal allocated. Record type Signed deals shows `signed_deal_count` when the overview returns a public count; otherwise the slot is blank with “no public signed-deal list”.
 - [ ] Compare Previous year with Year 2024 draws 2024 and 2023 only when both sides have data. The page does not request Previous year while Year is All. Compare Another state requires a selected State and a second state code.
-- [ ] Each public total names its archive source family. No invented document page.
+- [ ] Each public total names its archive source family. No invented document page. While Budget allocated stays blank, the page does not invent an Act page for it. When a later change shows Budget allocated, the figure cites the authoritative Act document and page from spec 0066.
 - [ ] Tender-total figures are labelled **tender totals** and are not labelled cash paid or money spent.
 - [ ] Money in is blank when no receipt figures are loaded.
 - [ ] National payments recorded is labelled as recorded payments, not as state spend.
