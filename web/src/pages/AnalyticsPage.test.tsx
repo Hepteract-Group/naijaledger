@@ -175,6 +175,15 @@ function stubAnalyticsApi(): void {
             ? [
                 { key: "2025-02", label: "2025-02", value: 74069992421600, n: 1 },
                 { key: "2025-03", label: "2025-03", value: 22084693457100, n: 1 },
+                { key: "2025-04", label: "2025-04", value: 47988759806700, n: 1 },
+                { key: "2025-05", label: "2025-05", value: 37063519108600, n: 1 },
+                { key: "2025-06", label: "2025-06", value: 60028162378100, n: 1 },
+                { key: "2025-07", label: "2025-07", value: 56921436917100, n: 1 },
+                { key: "2025-08", label: "2025-08", value: 60882795109800, n: 1 },
+                { key: "2025-09", label: "2025-09", value: 58180414902400, n: 1 },
+                { key: "2025-10", label: "2025-10", value: 60211972876300, n: 1 },
+                { key: "2025-11", label: "2025-11", value: 38763768976900, n: 1 },
+                { key: "2025-12", label: "2025-12", value: 197720599163700, n: 1 },
               ]
             : year === "2026"
               ? [
@@ -323,6 +332,60 @@ describe("Analytics Overview", () => {
 
     const ekiti = await screen.findByRole("link", { name: "Ekiti" });
     expect(ekiti.getAttribute("href")).toBe("/explore?resource=tenders&state=EK&year=2026");
+  });
+
+  it("prints all eleven 2025 amounts with valley labels off the line", async () => {
+    stubMatchMedia();
+    stubAnalyticsApi();
+    window.history.pushState({}, "", "/analytics?year=2025");
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: /recorded payments by paid month/i })).toBeTruthy();
+    });
+    expect((screen.getByLabelText("Year") as HTMLSelectElement).value).toBe("2025");
+    for (const amount of [
+      "₦740,699,924,216",
+      "₦220,846,934,571",
+      "₦479,887,598,067",
+      "₦370,635,191,086",
+      "₦600,281,623,781",
+      "₦569,214,369,171",
+      "₦608,827,951,098",
+      "₦581,804,149,024",
+      "₦602,119,728,763",
+      "₦387,637,689,769",
+      "₦1,977,205,991,637",
+    ]) {
+      expect(screen.getByText(amount)).toBeTruthy();
+    }
+    expect(screen.getByText("Mar")).toBeTruthy();
+    expect(screen.getByText("Nov")).toBeTruthy();
+  });
+
+  it("choosing All years from the default 2026 control writes year=all and requests the unfiltered series", async () => {
+    stubMatchMedia();
+    stubAnalyticsApi();
+    window.history.pushState({}, "", "/analytics");
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("₦252,061,946,641")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByLabelText("Year"), { target: { value: "all" } });
+    await waitFor(() => {
+      expect((screen.getByLabelText("Year") as HTMLSelectElement).value).toBe("all");
+    });
+    expect(window.location.search).toContain("year=all");
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    await waitFor(() => {
+      const paymentCalls = fetchMock.mock.calls
+        .map((call) => String(call[0]))
+        .filter((url) => url.includes("metric=payments_recorded"));
+      const last = paymentCalls[paymentCalls.length - 1] ?? "";
+      expect(last).not.toMatch(/[?&]year=/);
+    });
+    expect(screen.queryByText("₦252,061,946,641")).toBeNull();
   });
 
   it("draws All years without printing every full naira label, and shows an amount on focus", async () => {
