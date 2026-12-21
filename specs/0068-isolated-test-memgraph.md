@@ -1,4 +1,4 @@
-# Spec 0067 — Isolated test Memgraph and live-graph rebuild guard
+# Spec 0068 — Isolated test Memgraph and live-graph rebuild guard
 
 - **Epic / Issue**: E6 / #359
 - **Status**: Draft
