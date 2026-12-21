@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { AnalyticsSeries } from "../api/analytics";
 import {
   CHART_FALLBACK_WIDTH,
-  chartPixelHeight,
   layoutPaymentsChart,
   placeFocusCallout,
 } from "../analytics/paymentsChart";
@@ -17,24 +16,17 @@ export function PaymentsMonthChart({
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(CHART_FALLBACK_WIDTH);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const printAmounts = yearFilter !== "";
-  const height = chartPixelHeight(width, printAmounts);
   const layout = useMemo(
     () =>
       layoutPaymentsChart({
         points: series.points,
         yearFilter,
         width,
-        height,
       }),
-    [series.points, yearFilter, width, height],
+    [series.points, yearFilter, width],
   );
   const printedPoints = layout.segments.flat();
-  const monthSlot =
-    printedPoints.length > 1
-      ? (layout.width - layout.pad.left - layout.pad.right) / (printedPoints.length - 1)
-      : layout.width;
-  const rotateMonths = layout.printAmounts && monthSlot < 36;
+  const rotateMonths = layout.rotateMonths;
   const active = printedPoints.find((point) => point.key === activeKey) ?? null;
   const focusText = active ? `${active.month} ${active.key.slice(0, 4)} · ${active.amount}` : "";
   const callout =
@@ -151,11 +143,11 @@ export function PaymentsMonthChart({
             {layout.printAmounts ? (
               <text
                 x={point.x}
-                y={layout.height - 28}
+                y={layout.monthLabelY}
                 className="analytics-series__month"
                 textAnchor={rotateMonths ? "end" : "middle"}
                 transform={
-                  rotateMonths ? `rotate(-55 ${point.x} ${layout.height - 28})` : undefined
+                  rotateMonths ? `rotate(-55 ${point.x} ${layout.monthLabelY})` : undefined
                 }
               >
                 {point.month}
@@ -182,7 +174,7 @@ export function PaymentsMonthChart({
           <text
             key={`year-${tick.label}`}
             x={tick.x}
-            y={layout.height - 28}
+            y={layout.monthLabelY}
             className="analytics-series__month"
             textAnchor="middle"
           >
@@ -191,7 +183,7 @@ export function PaymentsMonthChart({
         ))}
         <text
           x={(layout.pad.left + layout.width - layout.pad.right) / 2}
-          y={layout.height - 8}
+          y={layout.captionY}
           className="analytics-series__axis-caption"
           textAnchor="middle"
         >

@@ -271,8 +271,14 @@ export type PaymentsChartLayout = {
   labels: PlacedLabel[];
   yearTicks: PlottedYearTick[];
   printAmounts: boolean;
+  rotateMonths: boolean;
+  monthLabelY: number;
+  captionY: number;
   baseline: number;
 };
+
+export const ROTATED_MONTH_EXTRA_PX = 52;
+export const AXIS_CAPTION_INSET_PX = 8;
 
 export function chartPixelHeight(width: number, printAmounts: boolean): number {
   if (!printAmounts) {
@@ -506,10 +512,11 @@ export function placeYearSliceLabels(input: {
   width: number;
   height: number;
   pad: ChartPad;
+  maxBottom?: number;
 }): PlacedLabel[] {
   const placed: PlacedLabel[] = [];
   const labelHeight = AMOUNT_LABEL_FONT_PX + 4;
-  const maxBottom = input.height - 36;
+  const maxBottom = input.maxBottom ?? input.height - 36;
   const crowded =
     input.points.length > 1 &&
     (input.width - input.pad.left - input.pad.right) / (input.points.length - 1) <
@@ -626,8 +633,14 @@ export function layoutPaymentsChart(input: {
   const segments = lineSegments(slots);
   const printAmounts = showPrintedPointAmounts(input.yearFilter);
   const width = Math.max(input.width, 280);
-  const height = input.height ?? chartPixelHeight(width, printAmounts);
-  const pad = chartPad(width, printAmounts);
+  const basePad = chartPad(width, printAmounts);
+  const printedCount = segments.flat().length;
+  const monthSlot =
+    printedCount > 1 ? (width - basePad.left - basePad.right) / (printedCount - 1) : width;
+  const rotateMonths = printAmounts && monthSlot < 36;
+  const extraBottom = rotateMonths ? ROTATED_MONTH_EXTRA_PX : 0;
+  const height = (input.height ?? chartPixelHeight(width, printAmounts)) + extraBottom;
+  const pad = { ...basePad, bottom: basePad.bottom + extraBottom };
   const maxKobo = Math.max(0, ...stored.map((point) => point.value));
   const maxBillion = niceBillionMax(maxKobo);
   const plotted = segments.map((segment) =>
@@ -642,6 +655,8 @@ export function layoutPaymentsChart(input: {
     })),
   );
   const printed = plotted.flat();
+  const baseline = height - pad.bottom;
+  const monthLabelY = rotateMonths ? baseline + 50 : height - 28;
   return {
     width,
     height,
@@ -660,6 +675,7 @@ export function layoutPaymentsChart(input: {
           width,
           height,
           pad,
+          maxBottom: rotateMonths ? monthLabelY - 8 : height - 36,
         })
       : [],
     yearTicks: printAmounts
@@ -669,6 +685,9 @@ export function layoutPaymentsChart(input: {
           x: xForIndex(tick.index, slots.length, width, pad),
         })),
     printAmounts,
-    baseline: height - pad.bottom,
+    rotateMonths,
+    monthLabelY,
+    captionY: height - AXIS_CAPTION_INSET_PX,
+    baseline,
   };
 }

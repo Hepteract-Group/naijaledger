@@ -125,6 +125,11 @@ describe("payments chart model", () => {
       height: chartPixelHeight(width, true),
     });
     expect(layout.labels).toHaveLength(11);
+    expect(layout.rotateMonths).toBe(true);
+    expect(layout.captionY - layout.monthLabelY).toBeGreaterThanOrEqual(40);
+    for (const label of layout.labels) {
+      expect(label.box.bottom).toBeLessThanOrEqual(layout.monthLabelY - 4);
+    }
     for (const label of layout.labels) {
       expect(labelHitsLine(label, layout.segments)).toBe(false);
       expect(label.box.left).toBeGreaterThanOrEqual(0);

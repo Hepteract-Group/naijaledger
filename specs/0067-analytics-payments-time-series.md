@@ -36,7 +36,7 @@ The chart reads the existing public series `GET /v1/analytics/series?metric=paym
 
 **Drawing.** Horizontal axis is paid month. Vertical axis is recorded payments in ₦ billion. The line and area follow stored month totals. Axis ticks are a scale of the same stored amounts.
 
-**One year chosen.** Each stored point shows the full stored naira amount, in the same naira format as the rest of Overview. When neighbouring amounts would collide, labels stagger with a short leader to the point. Year 2025 is that case. A valley label sits off the stroke, below the low point when that keeps the amount readable. The line must not cross a printed amount. Year-slice amounts use CSS-pixel type so they stay readable on a card about 360px wide, without a panning strip.
+**One year chosen.** Each stored point shows the full stored naira amount, in the same naira format as the rest of Overview. When neighbouring amounts would collide, labels stagger with a short leader to the point. Year 2025 is that case. A valley label sits off the stroke, below the low point when that keeps the amount readable. The line must not cross a printed amount. Year-slice amounts use CSS-pixel type so they stay readable on a card about 360px wide, without a panning strip. On that narrow year slice, rotated paid-month labels stay clear of the axis caption.
 
 **All years.** The same time series stays in the card. The card shows the line, the ₦ billion axis, and year ticks. It does not print 87 full naira labels. A point shows its full stored amount on focus or hover, next to that point.
 
@@ -72,7 +72,7 @@ Client helpers:
 - [ ] Choosing All years from the default 2026 control writes `year=all`, requests the unfiltered payments series, and does not fall back to 2026.
 - [ ] Payments recorded by paid month is a line and area with a ₦ billion axis. The old vertical bar list is gone.
 - [ ] A year slice prints the full stored naira amount on each stored point. Eleven 2025 points keep every stored amount, with valley labels off the stroke.
-- [ ] Year-slice amounts stay readable on a card about 360px wide. The chart does not use a panning strip.
+- [ ] Year-slice amounts stay readable on a card about 360px wide. The chart does not use a panning strip. Rotated paid-month labels stay clear of the axis caption.
 - [ ] All years prints year ticks and does not print a full naira label on every point. Focus or hover shows that point’s full stored amount next to the point.
 - [ ] A missing month between two stored months breaks the line and is not drawn as zero.
 - [ ] The reading note says point. Budget allocated stays blank.
