@@ -4,6 +4,7 @@
 - **Status**: Draft
 - **Author**: agent
 - **Needs human decision?**: no
+- **Later stored-amount defects**: `specs/0066-appropriation-stored-amount-fixes.md`
 
 ## 1. Problem
 

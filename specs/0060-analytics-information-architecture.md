@@ -75,7 +75,7 @@ Four totals, each with a caption that names the record and the archive source fa
 | Slot | What the number is | Live status (18 Dec 2026) |
 | --- | --- | --- |
 | Money in | Receipts or allocations into states | Blank until FAAC or other receipt figures are loaded (#197) |
-| Budget allocated | Would be the sum of stored `allocated_amount` on federal budget lines, after those amounts are checked | Blank until the stored federal amounts are checked. Caption: The stored federal amounts are being checked. Do not print the stored federal allocated sum. State pages leave this blank because loaded lines are federal. |
+| Budget allocated | When later shown, the printed total on that year's authoritative Appropriation Act (spec 0066). Not a sum of stored line rows. | Blank until the stored federal amounts are checked. Caption: The stored federal amounts are being checked. Do not print the stored federal allocated sum. State pages leave this blank because loaded lines are federal. |
 | Tender totals | `SUM(tenders.value_amount)` for the filter | Present where amounts exist. Caption: **tender totals**, not contract value as cash paid, not payments. |
 | Payments recorded | Sum of stored payment amounts for the filter | National figure present. Not a state figure. Caption: recorded payments, not “this budget funded that payment”. |
 
