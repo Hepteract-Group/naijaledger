@@ -27,36 +27,23 @@ function assertYearSliceFits(width: number): void {
   for (const label of layout.labels) {
     const point = points[label.key];
     expect(point).toBeDefined();
-    expect(label.box.bottom).toBeLessThanOrEqual(layout.monthLabelY - 4);
+    expect(label.box.bottom).toBeLessThanOrEqual(layout.baseline - 2);
     expect(labelHitsLine(label, layout.segments)).toBe(false);
     expect(label.box.left).toBeGreaterThanOrEqual(0);
     expect(label.box.right).toBeLessThanOrEqual(layout.width);
     if (point) {
       expect(label.box.left).toBeLessThanOrEqual(point.x + 2);
       expect(label.box.right).toBeGreaterThanOrEqual(point.x - 2);
-      expect(Math.abs((label.box.left + label.box.right) / 2 - point.x)).toBeLessThanOrEqual(
-        layout.rotateAmounts ? 2 : 80,
-      );
+      expect(label.rotate).toBe(false);
+      const ownGap = label.side === "above" ? point.y - label.box.bottom : label.box.top - point.y;
+      expect(ownGap).toBeGreaterThanOrEqual(12);
+      expect(ownGap).toBeLessThanOrEqual(48);
+      const center = (label.box.left + label.box.right) / 2;
+      const edge = label.key === "2025-02" || label.key === "2025-12";
+      expect(Math.abs(center - point.x)).toBeLessThanOrEqual(edge ? 70 : 40);
     }
   }
-  if (width <= 360) {
-    expect(layout.rotateAmounts).toBe(true);
-    for (const label of layout.labels) {
-      const point = points[label.key];
-      expect(label.rotate).toBe(true);
-      if (point) {
-        const nearest = layout.segments
-          .flat()
-          .reduce((best, candidate) =>
-            Math.abs(candidate.x - (label.box.left + label.box.right) / 2) <
-            Math.abs(best.x - (label.box.left + label.box.right) / 2)
-              ? candidate
-              : best,
-          );
-        expect(nearest.key).toBe(point.key);
-      }
-    }
-  }
+  expect(layout.rotateAmounts).toBe(false);
   for (let i = 0; i < layout.labels.length; i += 1) {
     for (let j = i + 1; j < layout.labels.length; j += 1) {
       const left = layout.labels[i];
@@ -167,8 +154,10 @@ describe("payments chart model", () => {
     }
     const march = layout.labels.find((label) => label.key === "2025-03");
     const november = layout.labels.find((label) => label.key === "2025-11");
-    expect(march?.side).toBe("below");
-    expect(november?.side).toBe("below");
+    expect(march).toBeDefined();
+    expect(november).toBeDefined();
+    expect(march?.box.bottom).toBeLessThanOrEqual(layout.baseline - 2);
+    expect(november?.box.bottom).toBeLessThanOrEqual(layout.baseline - 2);
   });
 
   it("keeps 2025 labels readable and uncrossed on a 360px card", () => {
@@ -176,7 +165,7 @@ describe("payments chart model", () => {
   });
 
   it("keeps 2025 labels readable on phone card widths from 390, 375, and 360 viewports", () => {
-    for (const width of [308, 293, 278]) {
+    for (const width of [376, 361, 346]) {
       assertYearSliceFits(width);
     }
   });

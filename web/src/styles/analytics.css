@@ -155,15 +155,6 @@
   pointer-events: none;
 }
 
-.analytics-series__amount-svg {
-  fill: var(--ink);
-  font-size: 12px;
-  paint-order: stroke;
-  stroke: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
-  stroke-width: 3px;
-  stroke-linejoin: round;
-}
-
 .analytics-series__point {
   fill: var(--accent, #0f6b4c);
   cursor: pointer;
@@ -198,5 +189,17 @@
 @media (max-width: 720px) {
   .analytics-bars li {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 480px) {
+  .page--analytics {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+
+  .page--analytics .analytics-card {
+    padding-left: 2px;
+    padding-right: 2px;
   }
 }

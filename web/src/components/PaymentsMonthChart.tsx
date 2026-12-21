@@ -92,7 +92,7 @@ export function PaymentsMonthChart({
               className="analytics-series__grid"
             />
             <text
-              x={layout.pad.left - (layout.rotateAmounts ? 16 : 8)}
+              x={layout.pad.left - 8}
               y={tick.y + 4}
               className="analytics-series__tick"
               textAnchor="end"
@@ -126,9 +126,7 @@ export function PaymentsMonthChart({
             return null;
           }
           const leaderY = label.side === "above" ? label.box.bottom : label.box.top;
-          const leaderX = label.rotate
-            ? point.x
-            : Math.min(Math.max(point.x, label.box.left + 4), label.box.right - 4);
+          const leaderX = Math.min(Math.max(point.x, label.box.left + 4), label.box.right - 4);
           return (
             <line
               key={`leader-${label.key}`}
@@ -140,29 +138,6 @@ export function PaymentsMonthChart({
             />
           );
         })}
-        {layout.rotateAmounts
-          ? layout.labels.map((label) => {
-              const point = printedPoints.find((item) => item.key === label.key);
-              if (!point) {
-                return null;
-              }
-              const textX = (label.box.left + label.box.right) / 2;
-              const textY = (label.box.top + label.box.bottom) / 2;
-              return (
-                <text
-                  key={`amount-${label.key}`}
-                  className="analytics-series__amount-svg"
-                  x={textX}
-                  y={textY}
-                  textAnchor="middle"
-                  dominantBaseline="middle"
-                  transform={`rotate(-90 ${textX} ${textY})`}
-                >
-                  {label.amount}
-                </text>
-              );
-            })
-          : null}
         {printedPoints.map((point) => (
           <g key={point.key}>
             {layout.printAmounts ? (
@@ -215,21 +190,19 @@ export function PaymentsMonthChart({
           Paid month. A missing month breaks the line.
         </text>
       </svg>
-      {layout.rotateAmounts
-        ? null
-        : layout.labels.map((label) => (
-            <span
-              key={`amount-${label.key}`}
-              className="analytics-series__amount"
-              style={{
-                left: label.box.left,
-                top: label.box.top,
-                width: label.box.right - label.box.left,
-              }}
-            >
-              {label.amount}
-            </span>
-          ))}
+      {layout.labels.map((label) => (
+        <span
+          key={`amount-${label.key}`}
+          className="analytics-series__amount"
+          style={{
+            left: label.box.left,
+            top: label.box.top,
+            width: label.box.right - label.box.left,
+          }}
+        >
+          {label.amount}
+        </span>
+      ))}
       {callout && active ? (
         <p
           className="analytics-series__callout"
