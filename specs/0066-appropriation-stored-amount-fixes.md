@@ -144,20 +144,22 @@ The current natural key is `(fiscal_year, agency_id, code, jurisdiction)`. `_sta
 
 Source-row identity for an appropriation line:
 
-`(document_id, page, printed_mda_title, printed_code or empty, line_item, occurrence_index)`
+`(document_id, page, printed_mda_title, printed_code or empty, line_item or project_name, occurrence_index)`
 
-`printed_mda_title` is the organisation name printed on the MDA title row. The cited sample pages print more than one MDA, and those MDAs reuse `CODE` `2` and `LINE ITEM` `EXPENDITURE` (2024 Act PDF pages 636–637; 2025 Act PDF page 732). `occurrence_index` is 0 for the first row with that printed MDA, page, code, and line item, then 1, and so on. The identity does not include mapper version, synthetic code, the currently stored agency name, or amount. Today's stored office is often the line item, so the stored agency name is not a stable key. The printed MDA title is stable.
+`printed_mda_title` is the organisation name printed on the MDA title row. `line_item or project_name` is the printed `LINE ITEM`, or the printed `PROJECT NAME` on a project block. The cited sample pages print more than one MDA, and those MDAs reuse `CODE` `2` and `LINE ITEM` `EXPENDITURE` (2024 Act PDF pages 636–637; 2025 Act PDF page 732). `occurrence_index` is 0 for the first row with that printed MDA, page, code, and line item or project name, then 1, and so on. The identity does not include mapper version, synthetic code, the currently stored agency name, or amount. Today's stored office is often the line item, so the stored agency name is not a stable key. The printed MDA title is stable.
 
-On reload of one document:
+On reload of one authoritative document:
 
-1. Treat current rows linked by provenance to that `document_id` as earlier rows of that document. The first post-fix reload does not require those leftover rows to already carry `source_row_key` or the other new meta keys. A leftover row may have a blank `description` and the line-item text in the stored office name.
-2. Map the new rows.
-3. Match an existing row by source-row identity when that leftover already has `source_row_key`.
-4. Update that row in place when a match exists.
-5. Insert only when no match exists.
-6. Mark unmatched earlier rows from that same document `superseded`.
-7. Keep superseded rows, their provenance edges, the source PDF, and the fetch record.
-8. Exclude superseded rows from default budget-line lists and from any allocated sum.
+1. Treat current rows linked by provenance only to that `document_id` as earlier rows of that document. The first post-fix reload does not require those leftover rows to already carry `source_row_key` or the other new meta keys. A leftover row may have a blank `description` and the line-item text in the stored office name.
+2. A leftover linked to both an authoritative document and a comparison document is not an earlier canonical row of the Act. The 19 Dec 2026 check found 55,987 lines linked to two documents, including 55,208 lines linked to both 2025 Act PDFs. Do not update that leftover in place as the canonical Act row. Do not mark it `superseded` on the Act remap. Mark it `document_role=comparison`, keep `status=active`, keep both provenance edges, and keep the comparison PDF archived. Write the remapped Act row as a separate canonical row. Comparison amounts stay on the comparison row, or are rewritten later from the archived comparison PDF.
+3. Map the new rows.
+4. Match an existing row by source-row identity when that leftover already has `source_row_key`.
+5. On the first post-fix reload, if no `source_row_key` match exists and exactly one leftover linked only to this document already holds the remapped natural key `(fiscal_year, agency_id, code, jurisdiction)`, update that leftover in place and write `source_row_key`. Do not use this fallback for a leftover linked to both an authoritative document and a comparison document.
+6. Update that row in place when a match exists.
+7. Insert only when no match exists.
+8. Mark unmatched earlier rows linked only to that same document `superseded`.
+9. Keep superseded rows, their provenance edges, the source PDF, and the fetch record.
+10. Exclude superseded rows from default budget-line lists and from any allocated sum.
 
 Do not hard-delete `budget_lines` as the lasting fix. Do not delete archived PDFs or fetch records. A one-off manual delete in the demo database is not the fix.
 
@@ -179,7 +181,7 @@ Canonical `budget_lines` for a year come only from that year's authoritative doc
 
 The 2026 bill DMO total `15,912,269,247,310` and the 2026 Act DMO total `15,812,269,247,310` must not both sit in the 2026 allocated set used for a sum.
 
-Already stored bill or as-passed lines are marked `document_role=comparison` on the later reload. They keep `status=active` so they stay readable as comparison rows. They are not marked `superseded` merely because they came from a bill or as-passed PDF. `superseded` is the mark for an unmatched earlier row of the same document after a remap. Comparison rows stay linked to their source document. They are excluded from the canonical year set.
+The later fix marks already stored bill and as-passed leftovers `document_role=comparison` even when those comparison PDFs are not remapped. An Act remap alone does not visit bill-only leftovers, because those leftovers are not earlier rows of the Act. Until that mark is written, unmarked leftovers stay out of the canonical year set and out of default `GET /v1/budget-lines`. Comparison leftovers keep `status=active` so they stay readable as comparison rows. They are not marked `superseded` merely because they came from a bill or as-passed PDF. `superseded` is the mark for an unmatched earlier row linked only to the same document after a remap. A leftover linked to both documents follows the dual-link rule in §3.4. Comparison rows stay linked to their source document. They are excluded from the canonical year set.
 
 A later load of a comparison document may write `document_role=comparison` rows. It does not write canonical year lines. A later comparison read may open the comparison PDF or those comparison rows by id and provenance. This spec does not build that comparison UI.
 
@@ -221,7 +223,7 @@ Extraction payload stores `fiscal_year`, `line_count`, `skipped_rows`, and a per
 
 Canonical year set: `status=active`, `document_role=authoritative`, `jurisdiction=federal`. The public list `GET /v1/budget-lines` uses that set by default. Comparison and superseded rows stay readable by id (`GET /v1/budget-lines/{id}`) and by provenance. Any later allocated read also uses the canonical year set, and still must not sum those lines for Budget allocated.
 
-Natural key `(fiscal_year, agency_id, code, jurisdiction)` stays. Uniqueness of that key applies only among rows with `status=active` and `document_role=authoritative`. A superseded row, or a comparison row, may keep the same year, agency, code, and jurisdiction without blocking the active canonical row. Reload matching uses `source_row_key` first when that key is present, so a changed synthetic code does not insert a second active row. On the first post-fix reload, if a leftover row already holds the remapped natural key, update that leftover in place when it is the only earlier row of that document with that key, write `source_row_key` and the new meta, and mark any extra copies `superseded`. Do not fail the reload, and do not overwrite without that rule.
+Natural key `(fiscal_year, agency_id, code, jurisdiction)` stays. Uniqueness of that key applies only among rows with `status=active` and `document_role=authoritative`. A superseded row, or a comparison row, may keep the same year, agency, code, and jurisdiction without blocking the active canonical row. Reload matching uses `source_row_key` first when that key is present, so a changed synthetic code does not insert a second active row. On the first post-fix reload, if a leftover linked only to that document already holds the remapped natural key, update that leftover in place when it is the only such earlier row with that key, write `source_row_key` and the new meta, and mark any extra copies `superseded`. Do not update a dual-linked leftover in place as the canonical Act row. Do not fail the reload, and do not overwrite without that rule. Canonical year-set reads also require `document_role=authoritative`, so an unmarked leftover is not returned as a canonical line.
 
 Printed naira `N` stores `allocated_amount = N * 100` when `unit_scale=1`. Sample checks:
 
@@ -251,13 +253,15 @@ These criteria bind the later implementation. This spec PR does not change mappe
 - [ ] Budget allocated is not computed by summing stored lines. When a later change shows it, the value is the printed total on the authoritative Act, with page provenance. Until stored amounts are fixed, the value stays blank.
 - [ ] Reloading a fixture document updates the same source row when the mapper version, synthetic code, or office name changes, and marks unmatched earlier rows from that document `superseded`.
 - [ ] Two MDAs on one fixture page that both print `CODE` `2` and `LINE ITEM` `EXPENDITURE` keep separate `source_row_key` values, because the printed MDA title is part of the identity.
-- [ ] The first post-fix reload of a fixture document finds leftover rows by provenance `document_id` even when those leftovers have no `source_row_key`, then marks unmatched leftovers `superseded`.
+- [ ] The first post-fix reload of a fixture document finds leftover rows by provenance `document_id` even when those leftovers have no `source_row_key`, then marks unmatched leftovers linked only to that document `superseded`.
+- [ ] On that first reload, if a leftover linked only to that document already holds the remapped natural key, the reload updates that leftover in place instead of inserting a second active canonical row.
+- [ ] A leftover linked to both an authoritative Act and a comparison PDF is marked `document_role=comparison`, is not updated in place as the canonical Act row, and keeps both provenance edges.
 - [ ] After remap, an active canonical row can be stored when a superseded leftover already holds the same `(fiscal_year, agency_id, code, jurisdiction)`.
 - [ ] After that reload, the 2026 Act page 930 `EXPENDITURE` sample is not two active rows, one per mapper version.
 - [ ] Default `GET /v1/budget-lines` returns only `status=active`, `document_role=authoritative`, `jurisdiction=federal` rows. A comparison or superseded row remains readable by id and provenance.
 - [ ] Superseded rows keep provenance to document, fetch, and page. Archived PDFs and fetch records are not deleted.
-- [ ] 2025 canonical lines come from the 2025 Appropriation Act. The 2025 Appropriation Act as passed stays archived and stays out of the 2025 year set. Already stored as-passed lines are `document_role=comparison`.
-- [ ] 2024 and 2026 canonical lines come from the Act documents named in §3.5. Bill lines are not added to those year sets. Already stored bill lines are `document_role=comparison`.
+- [ ] 2025 canonical lines come from the 2025 Appropriation Act. The 2025 Appropriation Act as passed stays archived and stays out of the 2025 year set. Already stored as-passed lines are `document_role=comparison`, including when only the 2025 Act is remapped.
+- [ ] 2024 and 2026 canonical lines come from the Act documents named in §3.5. Bill lines are not added to those year sets. Already stored bill lines are `document_role=comparison`, including when only the Act is remapped.
 - [ ] The 2026 bill DMO total and the 2026 Act DMO total are not both in the 2026 allocated set used for a sum.
 - [ ] Each mapped row stores `unit_scale`, `amount_header`, `row_class`, `source_row_key`, `document_role`, and `status`.
 - [ ] Lint, typecheck, and tests pass on the later implementation, using an isolated database. This spec PR changes no mapper and reloads no database.
@@ -285,7 +289,7 @@ None blocking. Design answers for the questions that were open on the issues:
 | #349 | Which Docling header cells were treated as agency and description on the sample tables? | Contract: MDA title is agency, `LINE ITEM` or `PROJECT NAME` is description, `CODE` is code. Implementation confirms Docling cells against that contract. |
 | #350 | Store parent and TOTAL rows, or not store them? | Store them, classify them, use them for drill-down, and keep them out of any line sum. Budget allocated is the printed Act total. |
 | #351 | Delete leftover rows, or keep and mark superseded? | Keep and mark superseded. Do not delete PDFs or fetch records. |
-| #351 | What identity survives a synthetic-code or office-name change? | `(document_id, page, printed_mda_title, printed_code or empty, line_item, occurrence_index)`. |
+| #351 | What identity survives a synthetic-code or office-name change? | `(document_id, page, printed_mda_title, printed_code or empty, line_item or project_name, occurrence_index)`. |
 | #352 | Keep bill lines stored, excluded from the year sum, or not loaded? | Keep the bill PDFs. Do not write bill lines into the canonical year set. Already stored bill lines stay linked to their source, are marked `document_role=comparison`, and stay out of any year sum. A later comparison load may write comparison rows. |
 | #352 | For 2024 and 2026, is the Act authoritative beyond spec 0037? | No new rule. Spec 0037 prefers Act. Canonical 2024 lines come from the 2024 Appropriation Act. Canonical 2026 lines come from the 2026 Appropriation Act details. |
 
