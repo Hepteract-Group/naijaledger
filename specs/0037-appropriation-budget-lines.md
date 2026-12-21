@@ -5,6 +5,8 @@
 - **Author**: agent
 - **Needs human decision?**: no — v1 uses Appropriation Act table heuristics;
   Bill vs Act selection is documented (prefer Act).
+- **Later stored-amount defects**: `specs/0066-appropriation-stored-amount-fixes.md`
+  covers scale, column map, hierarchy, reload identity, and the 2025 Act choice.
 
 ## 1. Problem
 

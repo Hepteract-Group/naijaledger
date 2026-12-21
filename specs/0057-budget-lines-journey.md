@@ -5,6 +5,7 @@
 - **Author**: agent
 - **Needs human decision?**: no — founder accepted the journey on 2026-12-13
 - **Accepted design note**: agent-store `docs/budget-lines-journey.md` (founder-accepted journey)
+- **Later stored-amount list rule**: after spec 0066, default `GET /v1/budget-lines` returns only `status=active`, `document_role=authoritative`, `jurisdiction=federal` rows. Comparison and superseded rows stay readable by id and provenance.
 
 ## 1. Problem
 
@@ -25,7 +26,7 @@ Office is the stored `parties.canonical_name` for `agency_id`. After #326 is on 
 
 Unknown fields stay blank (`—`). Allocated amounts are kobo ÷ 100 plus currency (never show raw kobo as naira).
 
-Default list order: newest `fiscal_year`, then office name A–Z, then `code`, then `id`.
+Default list order: newest `fiscal_year`, then office name A–Z, then `code`, then `id`. After spec 0066, the default list is the canonical year set in that spec: `status=active`, `document_role=authoritative`, `jurisdiction=federal`. A comparison or superseded row stays readable by id and provenance.
 
 Filters live in the URL: `q`, `year`, `agency_id`, `jurisdiction`, `document`, `source_id`, `offset`. Page size 50. Next stays available while this page returned 50 rows. No archive-wide total. The office filter writes `agency_id` from a stored party name.
 
@@ -77,6 +78,7 @@ Document slug: last meaningful path segment of the fetch URL, stripping a traili
 - [ ] Allocated display is kobo ÷ 100 plus currency. Missing facts render as `—`. No invented amounts
 - [ ] Filters send only the named query params. URL is shareable. Office control writes `agency_id` from a stored party
 - [ ] Default order is newest year, office A–Z, then code, then `id`
+- [ ] After spec 0066, the default list returns only `status=active`, `document_role=authoritative`, `jurisdiction=federal` rows. A comparison or superseded row remains readable by id and provenance
 - [ ] Code opens `/budget-lines/{id}` with **This budget line** and provenance
 - [ ] Unknown id: detail and provenance return HTTP 404; UI shows **This budget line is not in the archive.**
 - [ ] Provenance returns every edge for the line; a line with two edges shows both pages
