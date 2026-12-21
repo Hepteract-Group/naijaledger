@@ -212,3 +212,463 @@ export function formatPointAmount(amountKobo: number): string {
 export function sortedYearOptions(years: readonly number[]): number[] {
   return [...years].sort((left, right) => left - right);
 }
+
+export const AMOUNT_LABEL_FONT_PX = 12;
+export const CHART_FALLBACK_WIDTH = 920;
+
+export type ChartPad = {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+};
+
+export type LabelBox = {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+};
+
+export type PlottedPoint = {
+  key: string;
+  value: number;
+  index: number;
+  x: number;
+  y: number;
+  amount: string;
+  month: string;
+};
+
+export type PlacedLabel = {
+  key: string;
+  x: number;
+  y: number;
+  anchor: "start" | "middle" | "end";
+  side: "above" | "below";
+  box: LabelBox;
+  amount: string;
+};
+
+export type AxisTick = {
+  value: number;
+  y: number;
+  label: string;
+};
+
+export type PlottedYearTick = {
+  label: string;
+  x: number;
+};
+
+export type PaymentsChartLayout = {
+  width: number;
+  height: number;
+  pad: ChartPad;
+  maxBillion: number;
+  ticks: AxisTick[];
+  segments: PlottedPoint[][];
+  labels: PlacedLabel[];
+  yearTicks: PlottedYearTick[];
+  printAmounts: boolean;
+  baseline: number;
+};
+
+export function chartPixelHeight(width: number, printAmounts: boolean): number {
+  if (!printAmounts) {
+    return width < 480 ? 260 : Math.max(280, Math.round(width * 0.38));
+  }
+  if (width < 400) {
+    return 440;
+  }
+  if (width < 720) {
+    return 400;
+  }
+  return Math.max(400, Math.round((width * 400) / 920));
+}
+
+export function estimateAmountLabelWidth(text: string, fontPx = AMOUNT_LABEL_FONT_PX): number {
+  return Math.ceil(text.length * fontPx * 0.68) + 6;
+}
+
+export function isValleyPoint(
+  previous: number | null,
+  value: number,
+  next: number | null,
+): boolean {
+  return previous != null && next != null && value < previous && value < next;
+}
+
+export function boxesOverlap(left: LabelBox, right: LabelBox, gap = 2): boolean {
+  return !(
+    left.right + gap <= right.left ||
+    right.right + gap <= left.left ||
+    left.bottom + gap <= right.top ||
+    right.bottom + gap <= left.top
+  );
+}
+
+function inflateBox(box: LabelBox, pad: number): LabelBox {
+  return {
+    left: box.left - pad,
+    top: box.top - pad,
+    right: box.right + pad,
+    bottom: box.bottom + pad,
+  };
+}
+
+function pointInBox(x: number, y: number, box: LabelBox): boolean {
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+}
+
+function segmentsCross(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  cx: number,
+  cy: number,
+  dx: number,
+  dy: number,
+): boolean {
+  const orient = (px: number, py: number, qx: number, qy: number, rx: number, ry: number) =>
+    (qy - py) * (rx - qx) - (qx - px) * (ry - qy);
+  const o1 = orient(ax, ay, bx, by, cx, cy);
+  const o2 = orient(ax, ay, bx, by, dx, dy);
+  const o3 = orient(cx, cy, dx, dy, ax, ay);
+  const o4 = orient(cx, cy, dx, dy, bx, by);
+  return o1 * o2 < 0 && o3 * o4 < 0;
+}
+
+export function segmentHitsBox(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  box: LabelBox,
+): boolean {
+  if (pointInBox(x1, y1, box) || pointInBox(x2, y2, box)) {
+    return true;
+  }
+  const edges: [number, number, number, number][] = [
+    [box.left, box.top, box.right, box.top],
+    [box.right, box.top, box.right, box.bottom],
+    [box.right, box.bottom, box.left, box.bottom],
+    [box.left, box.bottom, box.left, box.top],
+  ];
+  return edges.some(([ex1, ey1, ex2, ey2]) => segmentsCross(x1, y1, x2, y2, ex1, ey1, ex2, ey2));
+}
+
+export function labelHitsLine(
+  label: PlacedLabel,
+  segments: readonly (readonly PlottedPoint[])[],
+  clearance = 3,
+): boolean {
+  const box = inflateBox(label.box, clearance);
+  return segments.some((segment) =>
+    segment.some((point, index) => {
+      const next = segment[index + 1];
+      if (!next) {
+        return false;
+      }
+      return segmentHitsBox(point.x, point.y, next.x, next.y, box);
+    }),
+  );
+}
+
+function chartPad(width: number, printAmounts: boolean): ChartPad {
+  return {
+    left: width < 400 ? 42 : 56,
+    right: width < 400 ? 12 : 18,
+    top: printAmounts ? (width < 400 ? 78 : 64) : 24,
+    bottom: printAmounts ? 78 : 46,
+  };
+}
+
+function xForIndex(index: number, slotCount: number, width: number, pad: ChartPad): number {
+  const plotW = width - pad.left - pad.right;
+  if (slotCount <= 1) {
+    return pad.left + plotW / 2;
+  }
+  return pad.left + (index * plotW) / (slotCount - 1);
+}
+
+function yForKobo(amountKobo: number, maxBillion: number, height: number, pad: ChartPad): number {
+  const plotH = height - pad.top - pad.bottom;
+  const ratio = maxBillion > 0 ? billionFromKobo(amountKobo) / maxBillion : 0;
+  return pad.top + plotH * (1 - Math.min(Math.max(ratio, 0), 1));
+}
+
+function labelBox(
+  x: number,
+  top: number,
+  width: number,
+  height: number,
+  anchor: PlacedLabel["anchor"],
+): LabelBox {
+  const left = anchor === "start" ? x : anchor === "end" ? x - width : x - width / 2;
+  return { left, top, right: left + width, bottom: top + height };
+}
+
+function clampLabelX(
+  x: number,
+  boxWidth: number,
+  chartWidth: number,
+  preferred: PlacedLabel["anchor"],
+): { x: number; anchor: PlacedLabel["anchor"] } {
+  const half = boxWidth / 2;
+  if (preferred === "start") {
+    return { x: Math.min(x, chartWidth - boxWidth - 4), anchor: "start" };
+  }
+  if (preferred === "end") {
+    return { x: Math.max(x, boxWidth + 4), anchor: "end" };
+  }
+  if (x - half < 4) {
+    return { x: 4, anchor: "start" };
+  }
+  if (x + half > chartWidth - 4) {
+    return { x: chartWidth - 4, anchor: "end" };
+  }
+  return { x, anchor: "middle" };
+}
+
+function neighborValues(
+  segments: readonly (readonly PlottedPoint[])[],
+  key: string,
+): { previous: number | null; next: number | null } {
+  for (const segment of segments) {
+    const index = segment.findIndex((point) => point.key === key);
+    if (index >= 0) {
+      return {
+        previous: segment[index - 1]?.value ?? null,
+        next: segment[index + 1]?.value ?? null,
+      };
+    }
+  }
+  return { previous: null, next: null };
+}
+
+function candidateOffsets(valley: boolean, crowded: boolean, printedIndex: number): number[] {
+  const stagger = printedIndex % 2 === 0 ? [28, 46, 64, 82] : [16, 34, 52, 70];
+  if (valley) {
+    return crowded ? [18, 36, 54, 72, 28, 46] : [18, 36, 28, 46];
+  }
+  if (crowded) {
+    return stagger;
+  }
+  return printedIndex % 2 === 0 || !crowded ? [28, 46, 16, 64] : [16, 34, 52, 28];
+}
+
+function candidateSides(valley: boolean): Array<"above" | "below"> {
+  return valley ? ["below", "above"] : ["above", "below"];
+}
+
+function makeLabel(input: {
+  point: PlottedPoint;
+  left: number;
+  top: number;
+  boxWidth: number;
+  labelHeight: number;
+  side: "above" | "below";
+}): PlacedLabel {
+  const box = {
+    left: input.left,
+    top: input.top,
+    right: input.left + input.boxWidth,
+    bottom: input.top + input.labelHeight,
+  };
+  return {
+    key: input.point.key,
+    x: input.left,
+    y: input.top,
+    anchor: "start",
+    side: input.side,
+    box,
+    amount: input.point.amount,
+  };
+}
+
+function candidateScore(
+  candidate: PlacedLabel,
+  point: PlottedPoint,
+  placed: readonly PlacedLabel[],
+  segments: readonly (readonly PlottedPoint[])[],
+): number {
+  const hitsLine = labelHitsLine(candidate, segments, 5);
+  const hitsLabel = placed.some((other) => boxesOverlap(candidate.box, other.box, 4));
+  const distance = Math.abs((candidate.box.left + candidate.box.right) / 2 - point.x);
+  return (hitsLine ? 100 : 0) + (hitsLabel ? 40 : 0) + distance / 80;
+}
+
+export function placeYearSliceLabels(input: {
+  points: readonly PlottedPoint[];
+  segments: readonly (readonly PlottedPoint[])[];
+  width: number;
+  height: number;
+  pad: ChartPad;
+}): PlacedLabel[] {
+  const placed: PlacedLabel[] = [];
+  const labelHeight = AMOUNT_LABEL_FONT_PX + 4;
+  const maxBottom = input.height - 36;
+  const crowded =
+    input.points.length > 1 &&
+    (input.width - input.pad.left - input.pad.right) / (input.points.length - 1) <
+      estimateAmountLabelWidth("₦000,000,000,000");
+
+  input.points.forEach((point, printedIndex) => {
+    const boxWidth = estimateAmountLabelWidth(point.amount);
+    const neighbors = neighborValues(input.segments, point.key);
+    const valley = isValleyPoint(neighbors.previous, point.value, neighbors.next);
+    const preferredAnchor: PlacedLabel["anchor"] =
+      printedIndex === 0 ? "start" : printedIndex === input.points.length - 1 ? "end" : "middle";
+    let best: PlacedLabel | null = null;
+    let bestScore = Number.POSITIVE_INFINITY;
+
+    const consider = (candidate: PlacedLabel) => {
+      const score = candidateScore(candidate, point, placed, input.segments);
+      if (score < bestScore) {
+        best = candidate;
+        bestScore = score;
+      }
+      return score < 1;
+    };
+
+    if (crowded) {
+      const offsets = [16, 32, 48, 64, 80, 96, 112, 128, 144];
+      for (const side of candidateSides(valley)) {
+        for (const offset of offsets) {
+          const top = side === "above" ? point.y - offset - labelHeight : point.y + offset;
+          if (top < 4 || top + labelHeight > maxBottom) {
+            continue;
+          }
+          for (let left = 4; left <= input.width - boxWidth - 4; left += 8) {
+            const candidate = makeLabel({
+              point,
+              left,
+              top,
+              boxWidth,
+              labelHeight,
+              side,
+            });
+            if (consider(candidate)) {
+              placed.push(candidate);
+              return;
+            }
+          }
+        }
+      }
+    } else {
+      const shifts = [0, -20, 20];
+      for (const side of candidateSides(valley)) {
+        for (const offset of candidateOffsets(valley, false, printedIndex)) {
+          const top = side === "above" ? point.y - offset - labelHeight : point.y + offset;
+          if (top < 4 || top + labelHeight > maxBottom) {
+            continue;
+          }
+          for (const shift of shifts) {
+            const clamped = clampLabelX(
+              point.x + shift,
+              boxWidth,
+              input.width,
+              shift === 0 ? preferredAnchor : "middle",
+            );
+            const box = labelBox(clamped.x, top, boxWidth, labelHeight, clamped.anchor);
+            const candidate: PlacedLabel = {
+              key: point.key,
+              x: clamped.x,
+              y: top,
+              anchor: clamped.anchor,
+              side,
+              box,
+              amount: point.amount,
+            };
+            if (consider(candidate)) {
+              placed.push(candidate);
+              return;
+            }
+          }
+        }
+      }
+    }
+    if (best) {
+      placed.push(best);
+    }
+  });
+  return placed;
+}
+
+export function placeFocusCallout(input: {
+  point: PlottedPoint;
+  width: number;
+  height: number;
+  text: string;
+}): { left: number; top: number } {
+  const boxWidth = estimateAmountLabelWidth(input.text) + 12;
+  const boxHeight = 36;
+  const preferLeft = input.point.x > input.width * 0.62;
+  let left = preferLeft ? input.point.x - boxWidth - 10 : input.point.x + 10;
+  left = Math.min(Math.max(left, 8), input.width - boxWidth - 8);
+  let top = input.point.y - boxHeight - 10;
+  if (top < 8) {
+    top = Math.min(input.point.y + 12, input.height - boxHeight - 8);
+  }
+  return { left, top };
+}
+
+export function layoutPaymentsChart(input: {
+  points: readonly { key: string; value: number | null }[];
+  yearFilter: string;
+  width: number;
+  height?: number;
+}): PaymentsChartLayout {
+  const stored = storedPaidMonthPoints(input.points);
+  const slots = chartSlots(stored);
+  const segments = lineSegments(slots);
+  const printAmounts = showPrintedPointAmounts(input.yearFilter);
+  const width = Math.max(input.width, 280);
+  const height = input.height ?? chartPixelHeight(width, printAmounts);
+  const pad = chartPad(width, printAmounts);
+  const maxKobo = Math.max(0, ...stored.map((point) => point.value));
+  const maxBillion = niceBillionMax(maxKobo);
+  const plotted = segments.map((segment) =>
+    segment.map((point) => ({
+      key: point.key,
+      value: point.value,
+      index: point.index,
+      x: xForIndex(point.index, slots.length, width, pad),
+      y: yForKobo(point.value, maxBillion, height, pad),
+      amount: formatPointAmount(point.value),
+      month: monthShortLabel(point.key),
+    })),
+  );
+  const printed = plotted.flat();
+  return {
+    width,
+    height,
+    pad,
+    maxBillion,
+    ticks: billionAxisTicks(maxBillion).map((tick) => ({
+      value: tick,
+      y: yForKobo(tick * 1_000_000_000 * 100, maxBillion, height, pad),
+      label: formatBillionTick(tick),
+    })),
+    segments: plotted,
+    labels: printAmounts
+      ? placeYearSliceLabels({
+          points: printed,
+          segments: plotted,
+          width,
+          height,
+          pad,
+        })
+      : [],
+    yearTicks: printAmounts
+      ? []
+      : yearTicks(slots).map((tick) => ({
+          label: tick.label,
+          x: xForIndex(tick.index, slots.length, width, pad),
+        })),
+    printAmounts,
+    baseline: height - pad.bottom,
+  };
+}

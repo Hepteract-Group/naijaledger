@@ -36,9 +36,9 @@ The chart reads the existing public series `GET /v1/analytics/series?metric=paym
 
 **Drawing.** Horizontal axis is paid month. Vertical axis is recorded payments in ₦ billion. The line and area follow stored month totals. Axis ticks are a scale of the same stored amounts.
 
-**One year chosen.** Each stored point shows the full stored naira amount, in the same naira format as the rest of Overview. When neighbouring amounts would collide, labels stagger on two heights with a short leader to the point. Year 2025 is that case.
+**One year chosen.** Each stored point shows the full stored naira amount, in the same naira format as the rest of Overview. When neighbouring amounts would collide, labels stagger with a short leader to the point. Year 2025 is that case. A valley label sits off the stroke, below the low point when that keeps the amount readable. The line must not cross a printed amount. Year-slice amounts use CSS-pixel type so they stay readable on a card about 360px wide, without a panning strip.
 
-**All years.** The same time series stays in the card. The card shows the line, the ₦ billion axis, and year ticks. It does not print 87 full naira labels. A point shows its full stored amount on focus or hover.
+**All years.** The same time series stays in the card. The card shows the line, the ₦ billion axis, and year ticks. It does not print 87 full naira labels. A point shows its full stored amount on focus or hover, next to that point.
 
 **Missing months.** The axis runs from the first stored month to the last stored month in the returned series. A calendar month in that span with no stored paid-month row is omitted. The line breaks. The chart does not draw that month as zero, and it does not invent a month or an amount. A missing month at the start of a year slice means the line starts at the first stored month.
 
@@ -69,10 +69,11 @@ Client helpers:
 ## 5. Acceptance criteria (testable)
 
 - [ ] `/analytics` with no year selects 2026 and requests year 2026 on overview and payments series reads.
-- [ ] Choosing All years requests the unfiltered payments series and does not fall back to 2026.
+- [ ] Choosing All years from the default 2026 control writes `year=all`, requests the unfiltered payments series, and does not fall back to 2026.
 - [ ] Payments recorded by paid month is a line and area with a ₦ billion axis. The old vertical bar list is gone.
-- [ ] A year slice prints the full stored naira amount on each stored point. Eleven 2025 points use staggered label rows.
-- [ ] All years prints year ticks and does not print a full naira label on every point. Focus or hover shows that point’s full stored amount.
+- [ ] A year slice prints the full stored naira amount on each stored point. Eleven 2025 points keep every stored amount, with valley labels off the stroke.
+- [ ] Year-slice amounts stay readable on a card about 360px wide. The chart does not use a panning strip.
+- [ ] All years prints year ticks and does not print a full naira label on every point. Focus or hover shows that point’s full stored amount next to the point.
 - [ ] A missing month between two stored months breaks the line and is not drawn as zero.
 - [ ] The reading note says point. Budget allocated stays blank.
 - [ ] Year options are All years, then years A–Z.

@@ -1,40 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { AnalyticsSeries } from "../api/analytics";
 import {
-  billionAxisTicks,
-  billionFromKobo,
-  chartSlots,
-  formatBillionTick,
-  formatPointAmount,
-  labelRowForIndex,
-  lineSegments,
-  monthShortLabel,
-  niceBillionMax,
-  showPrintedPointAmounts,
-  storedPaidMonthPoints,
-  yearTicks,
+  CHART_FALLBACK_WIDTH,
+  chartPixelHeight,
+  layoutPaymentsChart,
+  placeFocusCallout,
 } from "../analytics/paymentsChart";
-
-const VIEW_W = 920;
-const VIEW_H = 380;
-const PAD_L = 64;
-const PAD_R = 20;
-const PAD_T = 72;
-const PAD_B = 52;
-
-function xForIndex(index: number, slotCount: number): number {
-  const plotW = VIEW_W - PAD_L - PAD_R;
-  if (slotCount <= 1) {
-    return PAD_L + plotW / 2;
-  }
-  return PAD_L + (index * plotW) / (slotCount - 1);
-}
-
-function yForKobo(amountKobo: number, maxBillion: number): number {
-  const plotH = VIEW_H - PAD_T - PAD_B;
-  const ratio = maxBillion > 0 ? billionFromKobo(amountKobo) / maxBillion : 0;
-  return PAD_T + plotH * (1 - Math.min(Math.max(ratio, 0), 1));
-}
 
 export function PaymentsMonthChart({
   series,
@@ -43,71 +14,113 @@ export function PaymentsMonthChart({
   series: AnalyticsSeries;
   yearFilter: string;
 }) {
+  const wrapRef = useRef<HTMLDivElement | null>(null);
+  const [width, setWidth] = useState(CHART_FALLBACK_WIDTH);
   const [activeKey, setActiveKey] = useState<string | null>(null);
-  const model = useMemo(() => {
-    const points = storedPaidMonthPoints(series.points);
-    const slots = chartSlots(points);
-    const segments = lineSegments(slots);
-    const maxKobo = Math.max(0, ...points.map((point) => point.value));
-    const maxBillion = niceBillionMax(maxKobo);
-    return { points, slots, segments, maxBillion };
-  }, [series.points]);
-
-  const printAmounts = showPrintedPointAmounts(yearFilter);
-  const printedPoints = model.segments.flat();
-  const baseline = VIEW_H - PAD_B;
+  const printAmounts = yearFilter !== "";
+  const height = chartPixelHeight(width, printAmounts);
+  const layout = useMemo(
+    () =>
+      layoutPaymentsChart({
+        points: series.points,
+        yearFilter,
+        width,
+        height,
+      }),
+    [series.points, yearFilter, width, height],
+  );
+  const printedPoints = layout.segments.flat();
+  const monthSlot =
+    printedPoints.length > 1
+      ? (layout.width - layout.pad.left - layout.pad.right) / (printedPoints.length - 1)
+      : layout.width;
+  const rotateMonths = layout.printAmounts && monthSlot < 36;
   const active = printedPoints.find((point) => point.key === activeKey) ?? null;
+  const focusText = active ? `${active.month} ${active.key.slice(0, 4)} · ${active.amount}` : "";
+  const callout =
+    active && !layout.printAmounts
+      ? placeFocusCallout({
+          point: active,
+          width: layout.width,
+          height: layout.height,
+          text: focusText,
+        })
+      : null;
 
-  if (model.slots.length === 0) {
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el) {
+      return;
+    }
+    const applyWidth = (next: number) => {
+      if (next > 0) {
+        setWidth(Math.floor(next));
+      }
+    };
+    applyWidth(el.clientWidth);
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+    const observer = new ResizeObserver((entries) => {
+      const entry = entries[0];
+      if (entry) {
+        applyWidth(entry.contentRect.width);
+      }
+    });
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  if (layout.segments.length === 0) {
     return null;
   }
 
   return (
-    <div className="analytics-series">
+    <div className="analytics-series" ref={wrapRef} style={{ height: layout.height }}>
       <svg
         className="analytics-series__svg"
-        viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+        viewBox={`0 0 ${layout.width} ${layout.height}`}
+        width={layout.width}
+        height={layout.height}
         role="img"
         aria-label="Line and area chart of recorded payments by paid month"
       >
-        <text x={PAD_L} y={18} className="analytics-series__axis-caption">
+        <text x={layout.pad.left} y={16} className="analytics-series__axis-caption">
           Recorded payments, ₦ billion
         </text>
-        {billionAxisTicks(model.maxBillion).map((tick) => {
-          const y = yForKobo(tick * 1_000_000_000 * 100, model.maxBillion);
-          return (
-            <g key={`tick-${tick}`}>
-              <line
-                x1={PAD_L}
-                y1={y}
-                x2={VIEW_W - PAD_R}
-                y2={y}
-                className="analytics-series__grid"
-              />
-              <text x={PAD_L - 8} y={y + 4} className="analytics-series__tick" textAnchor="end">
-                {formatBillionTick(tick)}
-              </text>
-            </g>
-          );
-        })}
-        {model.segments.map((segment) => {
-          const line = segment
-            .map((point, index) => {
-              const command = index === 0 ? "M" : "L";
-              return `${command} ${xForIndex(point.index, model.slots.length)} ${yForKobo(point.value, model.maxBillion)}`;
-            })
-            .join(" ");
+        {layout.ticks.map((tick) => (
+          <g key={`tick-${tick.value}`}>
+            <line
+              x1={layout.pad.left}
+              y1={tick.y}
+              x2={layout.width - layout.pad.right}
+              y2={tick.y}
+              className="analytics-series__grid"
+            />
+            <text
+              x={layout.pad.left - 8}
+              y={tick.y + 4}
+              className="analytics-series__tick"
+              textAnchor="end"
+            >
+              {tick.label}
+            </text>
+          </g>
+        ))}
+        {layout.segments.map((segment) => {
           const first = segment[0];
           const last = segment[segment.length - 1];
           if (!first || !last) {
             return null;
           }
-          const area = `M ${xForIndex(first.index, model.slots.length)} ${baseline} ${segment
-            .map(
-              (point) =>
-                `L ${xForIndex(point.index, model.slots.length)} ${yForKobo(point.value, model.maxBillion)}`,
-            )
-            .join(" ")} L ${xForIndex(last.index, model.slots.length)} ${baseline} Z`;
+          const line = segment
+            .map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`)
+            .join(" ");
+          const area = `M ${first.x} ${layout.baseline} ${segment
+            .map((point) => `L ${point.x} ${point.y}`)
+            .join(" ")} L ${last.x} ${layout.baseline} Z`;
           return (
             <g key={`seg-${first.key}`}>
               <path d={area} className="analytics-series__area" />
@@ -115,86 +128,96 @@ export function PaymentsMonthChart({
             </g>
           );
         })}
-        {printedPoints.map((point, printedIndex) => {
-          const x = xForIndex(point.index, model.slots.length);
-          const y = yForKobo(point.value, model.maxBillion);
-          const row = labelRowForIndex(printedIndex, printedPoints.length);
-          const labelY = row === "low" ? y - 16 : row === "high" ? y - 34 : y - 28;
+        {layout.labels.map((label) => {
+          const point = printedPoints.find((item) => item.key === label.key);
+          if (!point) {
+            return null;
+          }
+          const leaderY = label.side === "above" ? label.box.bottom : label.box.top;
+          const leaderX = Math.min(Math.max(point.x, label.box.left + 4), label.box.right - 4);
           return (
-            <g key={point.key}>
-              {printAmounts ? (
-                <>
-                  <line
-                    x1={x}
-                    y1={y - 6}
-                    x2={x}
-                    y2={labelY + 4}
-                    className="analytics-series__leader"
-                  />
-                  <text
-                    x={x}
-                    y={labelY}
-                    className="analytics-series__amount"
-                    textAnchor={
-                      printedIndex === 0
-                        ? "start"
-                        : printedIndex === printedPoints.length - 1
-                          ? "end"
-                          : "middle"
-                    }
-                  >
-                    {formatPointAmount(point.value)}
-                  </text>
-                </>
-              ) : null}
-              {printAmounts ? (
-                <text x={x} y={VIEW_H - 28} className="analytics-series__month" textAnchor="middle">
-                  {monthShortLabel(point.key)}
-                </text>
-              ) : null}
-              <circle
-                cx={x}
-                cy={y}
-                r={activeKey === point.key ? 5 : 3.5}
-                className="analytics-series__point"
-                tabIndex={0}
-                role="button"
-                aria-label={`${monthShortLabel(point.key)} ${point.key.slice(0, 4)}, ${formatPointAmount(point.value)}`}
-                onMouseEnter={() => setActiveKey(point.key)}
-                onMouseLeave={() =>
-                  setActiveKey((current) => (current === point.key ? null : current))
-                }
-                onFocus={() => setActiveKey(point.key)}
-                onBlur={() => setActiveKey((current) => (current === point.key ? null : current))}
-              />
-            </g>
+            <line
+              key={`leader-${label.key}`}
+              x1={point.x}
+              y1={label.side === "above" ? point.y - 6 : point.y + 6}
+              x2={leaderX}
+              y2={leaderY}
+              className="analytics-series__leader"
+            />
           );
         })}
-        {!printAmounts
-          ? yearTicks(model.slots).map((tick) => (
+        {printedPoints.map((point) => (
+          <g key={point.key}>
+            {layout.printAmounts ? (
               <text
-                key={`year-${tick.label}`}
-                x={xForIndex(tick.index, model.slots.length)}
-                y={VIEW_H - 28}
+                x={point.x}
+                y={layout.height - 28}
                 className="analytics-series__month"
-                textAnchor="middle"
+                textAnchor={rotateMonths ? "end" : "middle"}
+                transform={
+                  rotateMonths ? `rotate(-55 ${point.x} ${layout.height - 28})` : undefined
+                }
               >
-                {tick.label}
+                {point.month}
               </text>
-            ))
-          : null}
+            ) : null}
+            <circle
+              cx={point.x}
+              cy={point.y}
+              r={activeKey === point.key ? 5 : 3.5}
+              className="analytics-series__point"
+              tabIndex={0}
+              role="button"
+              aria-label={`${point.month} ${point.key.slice(0, 4)}, ${point.amount}`}
+              onMouseEnter={() => setActiveKey(point.key)}
+              onMouseLeave={() =>
+                setActiveKey((current) => (current === point.key ? null : current))
+              }
+              onFocus={() => setActiveKey(point.key)}
+              onBlur={() => setActiveKey((current) => (current === point.key ? null : current))}
+            />
+          </g>
+        ))}
+        {layout.yearTicks.map((tick) => (
+          <text
+            key={`year-${tick.label}`}
+            x={tick.x}
+            y={layout.height - 28}
+            className="analytics-series__month"
+            textAnchor="middle"
+          >
+            {tick.label}
+          </text>
+        ))}
         <text
-          x={(PAD_L + VIEW_W - PAD_R) / 2}
-          y={VIEW_H - 8}
+          x={(layout.pad.left + layout.width - layout.pad.right) / 2}
+          y={layout.height - 8}
           className="analytics-series__axis-caption"
           textAnchor="middle"
         >
           Paid month. A missing month breaks the line.
         </text>
       </svg>
-      {!printAmounts && active ? (
-        <p className="analytics-series__focus" role="status">
-          {monthShortLabel(active.key)} {active.key.slice(0, 4)} · {formatPointAmount(active.value)}
+      {layout.labels.map((label) => (
+        <span
+          key={`amount-${label.key}`}
+          className="analytics-series__amount"
+          style={{
+            left: label.box.left,
+            top: label.box.top,
+            width: label.box.right - label.box.left,
+          }}
+        >
+          {label.amount}
+        </span>
+      ))}
+      {callout && active ? (
+        <p
+          className="analytics-series__callout"
+          role="status"
+          style={{ left: callout.left, top: callout.top }}
+        >
+          {focusText}
         </p>
       ) : null}
     </div>
