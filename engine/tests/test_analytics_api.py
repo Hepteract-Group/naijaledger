@@ -78,10 +78,11 @@ def _seed_overview_rows(db_connection: Connection) -> None:
             """
             INSERT INTO budget_lines (
                 fiscal_year, agency_id, code, description, allocated_amount,
-                currency, jurisdiction
+                currency, jurisdiction, meta
             ) VALUES (
                 2026, :agency_id, 'AN-1', 'TOTAL stored line', 123456,
-                'NGN', 'federal'
+                'NGN', 'federal',
+                '{"status":"active","document_role":"authoritative","row_class":"total"}'::jsonb
             )
             """
         ),
@@ -358,3 +359,38 @@ def test_series_federal_allocated_stays_empty(
     assert body["points"] == []
     assert body["unavailable_reason"] == "The stored federal amounts are being checked."
     assert "123456" not in response.text
+
+
+def test_overview_federal_counts_ignore_leftover_and_comparison_rows(
+    api_client: TestClient,
+    db_connection: Connection,
+) -> None:
+    _seed_overview_rows(db_connection)
+    agency_id = db_connection.execute(
+        text("SELECT agency_id FROM budget_lines WHERE code = 'AN-1'")
+    ).scalar_one()
+    db_connection.execute(
+        text(
+            """
+            INSERT INTO budget_lines (
+                fiscal_year, agency_id, code, description, allocated_amount,
+                currency, jurisdiction, meta
+            ) VALUES
+                (
+                    2026, :agency_id, 'AN-LEFT', 'TOTAL leftover', NULL,
+                    'NGN', 'federal',
+                    '{"status":"superseded","document_role":"authoritative"}'::jsonb
+                ),
+                (
+                    2026, :agency_id, 'AN-BILL', 'TOTAL bill', NULL,
+                    'NGN', 'federal',
+                    '{"status":"active","document_role":"comparison"}'::jsonb
+                )
+            """
+        ),
+        {"agency_id": agency_id},
+    )
+    body = api_client.get("/v1/analytics/overview").json()
+    assert body["federal_allocated_sum_kobo"] is None
+    assert body["federal_allocated_blank_count"] == 0
+    assert body["federal_total_like_description_count"] == 1

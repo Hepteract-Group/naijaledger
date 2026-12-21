@@ -19,6 +19,7 @@ from naijaledger.documents.service import get_document
 from naijaledger.extractions.models import ExtractionCreate
 from naijaledger.extractions.service import create_extraction
 from naijaledger.finance.adapters import LoadIdentity, adapter_for_source
+from naijaledger.finance.budget_document import DocumentRole, classify_appropriation_document
 from naijaledger.finance.budget_load import load_budget_lines
 from naijaledger.finance.budget_map import infer_fiscal_year, map_docling_dict_to_budget_result
 from naijaledger.finance.ocds import normalize_ocds_document
@@ -161,6 +162,34 @@ def convert_budget_pdf(data: bytes) -> dict[str, Any]:
         return converted.document.export_to_dict()
 
 
+def _document_role_for_load(connection: Connection, document_id: UUID) -> DocumentRole:
+    document = get_document(connection, document_id)
+    fetch_url = None
+    if document.first_fetch_id is not None:
+        fetch_url = connection.execute(
+            text("SELECT url FROM fetch_records WHERE id = :id"),
+            {"id": document.first_fetch_id},
+        ).scalar_one_or_none()
+    meta = document.meta if isinstance(document.meta, dict) else {}
+    discovery = meta.get("discovery") if isinstance(meta.get("discovery"), dict) else {}
+    catalog_url = None
+    if isinstance(discovery, dict):
+        raw = discovery.get("catalog_url") or discovery.get("url")
+        catalog_url = str(raw) if raw else None
+    role = classify_appropriation_document(
+        title=document.title,
+        fetch_url=str(fetch_url) if fetch_url is not None else None,
+        catalog_url=catalog_url,
+    )
+    logger.info(
+        "appropriation document choice document_id=%s title=%s role=%s",
+        document_id,
+        document.title,
+        role,
+    )
+    return role
+
+
 def load_budget_pdf(
     connection: Connection,
     data: bytes,
@@ -176,13 +205,17 @@ def load_budget_pdf(
     else:
         docling_dict = convert_budget_pdf(data)
 
+    document_role = _document_role_for_load(connection, document_id)
     mapped = map_docling_dict_to_budget_result(
         docling_dict,
         fiscal_year=fiscal_year,
         max_rows=max_rows,
+        document_id=document_id,
+        document_role=document_role,
     )
     lines = mapped.lines
     skipped_rows = [item.model_dump() for item in mapped.skipped]
+    table_stats = [item.model_dump() for item in mapped.tables]
     if skipped_rows:
         logger.info(
             "budget amount rows skipped document_id=%s count=%s",
@@ -202,6 +235,8 @@ def load_budget_pdf(
                 "fiscal_year": fiscal_year,
                 "line_count": len(lines),
                 "skipped_rows": skipped_rows,
+                "tables": table_stats,
+                "document_role": document_role,
             },
             content_type="application/pdf",
             content_type_conf=1.0,
@@ -215,10 +250,17 @@ def load_budget_pdf(
         derivation="extracted",
         confidence=1.0,
     )
-    loaded = load_budget_lines(connection, lines, provenance=provenance)
+    loaded = load_budget_lines(
+        connection,
+        lines,
+        provenance=provenance,
+        document_role=document_role,
+        fiscal_year=fiscal_year,
+    )
     return {
         "extraction_id": str(extraction.id),
         "fiscal_year": fiscal_year,
+        "document_role": document_role,
         "budget_lines_skipped": len(skipped_rows),
         "skipped_rows": skipped_rows,
         **loaded,

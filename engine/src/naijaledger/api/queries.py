@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import text
@@ -1182,7 +1182,8 @@ _BUDGET_LINE_SELECT = """
     bl.code, bl.description, bl.allocated_amount, bl.revised_amount,
     bl.released_amount, bl.utilised_amount, bl.currency, bl.jurisdiction,
     bl.region, bl.created_at, bl.updated_at,
-    src.source_id, src.source_name
+    src.source_id, src.source_name,
+    bl.meta->>'row_class' AS row_class
 """
 
 _BUDGET_LINE_FROM = """
@@ -1232,9 +1233,18 @@ def _row_to_budget_line(row: Row[Any]) -> PublicBudgetLine:
         source_name=source_name.strip()
         if isinstance(source_name, str) and source_name.strip()
         else None,
+        row_class=_public_row_class(mapping.get("row_class")),
         created_at=mapping["created_at"],
         updated_at=mapping["updated_at"],
     )
+
+
+def _public_row_class(
+    value: object,
+) -> Literal["leaf", "parent", "total", "unclassified"] | None:
+    if value == "leaf" or value == "parent" or value == "total" or value == "unclassified":
+        return value
+    return None
 
 
 def _public_budget_lines_where(
@@ -1245,9 +1255,20 @@ def _public_budget_lines_where(
     jurisdiction: str | None = None,
     document: str | None = None,
     source_id: UUID | None = None,
+    row_class: str | None = None,
 ) -> tuple[str, dict[str, Any]]:
-    clauses = ["1 = 1"]
+    clauses = [
+        "COALESCE(bl.meta->>'status', '') = 'active'",
+        "COALESCE(bl.meta->>'document_role', '') = 'authoritative'",
+    ]
+    if row_class is not None and row_class.strip():
+        clauses.append("COALESCE(bl.meta->>'row_class', '') = :row_class")
+        params_row_class = row_class.strip()
+    else:
+        params_row_class = None
     params: dict[str, Any] = {}
+    if params_row_class is not None:
+        params["row_class"] = params_row_class
     if q is not None and q.strip():
         clauses.append("(bl.code ILIKE :q OR bl.description ILIKE :q)")
         params["q"] = f"%{q.strip()}%"
@@ -1257,9 +1278,10 @@ def _public_budget_lines_where(
     if agency_id is not None:
         clauses.append("bl.agency_id = :agency_id")
         params["agency_id"] = agency_id
-    if jurisdiction is not None and jurisdiction.strip():
-        clauses.append("bl.jurisdiction = :jurisdiction")
-        params["jurisdiction"] = jurisdiction.strip()
+    clauses.append("bl.jurisdiction = :jurisdiction")
+    params["jurisdiction"] = (
+        jurisdiction.strip() if jurisdiction is not None and jurisdiction.strip() else "federal"
+    )
     if source_id is not None:
         clauses.append(
             """
@@ -1301,6 +1323,7 @@ def count_public_budget_lines(
     jurisdiction: str | None = None,
     document: str | None = None,
     source_id: UUID | None = None,
+    row_class: str | None = None,
 ) -> int:
     where_sql, params = _public_budget_lines_where(
         q=q,
@@ -1309,6 +1332,7 @@ def count_public_budget_lines(
         jurisdiction=jurisdiction,
         document=document,
         source_id=source_id,
+        row_class=row_class,
     )
     row = connection.execute(
         text(f"SELECT count(*) AS n FROM budget_lines bl WHERE {where_sql}"),
@@ -1328,6 +1352,7 @@ def list_public_budget_lines(
     jurisdiction: str | None = None,
     document: str | None = None,
     source_id: UUID | None = None,
+    row_class: str | None = None,
 ) -> list[PublicBudgetLine]:
     where_sql, params = _public_budget_lines_where(
         q=q,
@@ -1336,6 +1361,7 @@ def list_public_budget_lines(
         jurisdiction=jurisdiction,
         document=document,
         source_id=source_id,
+        row_class=row_class,
     )
     params = {**params, "limit": limit, "offset": offset}
     rows = connection.execute(

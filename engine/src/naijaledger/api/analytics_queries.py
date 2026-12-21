@@ -159,8 +159,16 @@ def _count_blank_award_states(connection: Connection) -> int:
     return int(row.n)
 
 
+def _canonical_federal_budget_sql() -> str:
+    return (
+        "jurisdiction = 'federal'"
+        " AND COALESCE(meta->>'status', '') = 'active'"
+        " AND COALESCE(meta->>'document_role', '') = 'authoritative'"
+    )
+
+
 def _federal_counts(connection: Connection, year: int | None) -> tuple[int, int]:
-    clauses = ["jurisdiction = 'federal'"]
+    clauses = [_canonical_federal_budget_sql()]
     params: dict[str, Any] = {}
     if year is not None:
         clauses.append("fiscal_year = :year")
@@ -189,7 +197,10 @@ def _count_blank_federal_years(connection: Connection) -> int:
             """
             SELECT COUNT(*) AS n
             FROM budget_lines
-            WHERE jurisdiction = 'federal' AND fiscal_year IS NULL
+            WHERE jurisdiction = 'federal'
+              AND fiscal_year IS NULL
+              AND COALESCE(meta->>'status', '') = 'active'
+              AND COALESCE(meta->>'document_role', '') = 'authoritative'
             """
         )
     ).one()

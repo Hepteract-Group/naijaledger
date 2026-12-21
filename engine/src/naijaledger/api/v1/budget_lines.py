@@ -23,8 +23,11 @@ router = APIRouter(tags=["budget-lines"])
     response_model=Page[PublicBudgetLine],
     summary="List public budget lines",
     description=(
-        "Archived appropriation lines. Amounts are integer kobo. "
-        "Office is the stored party name. No meta blob on the wire. "
+        "Canonical federal appropriation lines: active, authoritative Act rows. "
+        "Amounts are integer kobo. Office is the stored party name. "
+        "Each row carries row_class. Parent and TOTAL rows stay readable; "
+        "drill-down amounts use row_class=leaf so those headings are not extra money. "
+        "Comparison and superseded rows stay readable by id. "
         "`total` is the filtered archive size for pagination."
     ),
 )
@@ -53,6 +56,10 @@ def list_budget_lines_endpoint(
         UUID | None,
         Query(description="Filter by provenance source id"),
     ] = None,
+    row_class: Annotated[
+        Literal["leaf", "parent", "total", "unclassified"] | None,
+        Query(description="Use leaf so parent and TOTAL rows are not extra money"),
+    ] = None,
 ) -> Page[PublicBudgetLine]:
     items = list_public_budget_lines(
         connection,
@@ -64,6 +71,7 @@ def list_budget_lines_endpoint(
         jurisdiction=jurisdiction,
         document=document,
         source_id=source_id,
+        row_class=row_class,
     )
     total = count_public_budget_lines(
         connection,
@@ -73,6 +81,7 @@ def list_budget_lines_endpoint(
         jurisdiction=jurisdiction,
         document=document,
         source_id=source_id,
+        row_class=row_class,
     )
     return page_response(items, limit=limit, offset=offset, total=total)
 
