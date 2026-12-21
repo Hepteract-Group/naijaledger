@@ -13,6 +13,33 @@ import {
   yearTicks,
 } from "./paymentsChart";
 
+function assertYearSliceFits(width: number): void {
+  const layout = layoutPaymentsChart({
+    points: YEAR_2025_POINTS,
+    yearFilter: "2025",
+    width,
+    height: chartPixelHeight(width, true),
+  });
+  expect(layout.labels).toHaveLength(11);
+  expect(layout.rotateMonths).toBe(true);
+  expect(layout.captionY - layout.monthLabelY).toBeGreaterThanOrEqual(40);
+  for (const label of layout.labels) {
+    expect(label.box.bottom).toBeLessThanOrEqual(layout.monthLabelY - 4);
+    expect(labelHitsLine(label, layout.segments)).toBe(false);
+    expect(label.box.left).toBeGreaterThanOrEqual(0);
+    expect(label.box.right).toBeLessThanOrEqual(layout.width);
+  }
+  for (let i = 0; i < layout.labels.length; i += 1) {
+    for (let j = i + 1; j < layout.labels.length; j += 1) {
+      const left = layout.labels[i];
+      const right = layout.labels[j];
+      if (left && right) {
+        expect(boxesOverlap(left.box, right.box)).toBe(false);
+      }
+    }
+  }
+}
+
 const YEAR_2025_POINTS = [
   { key: "2025-02", value: 74069992421600 },
   { key: "2025-03", value: 22084693457100 },
@@ -117,32 +144,12 @@ describe("payments chart model", () => {
   });
 
   it("keeps 2025 labels readable and uncrossed on a 360px card", () => {
-    const width = 360;
-    const layout = layoutPaymentsChart({
-      points: YEAR_2025_POINTS,
-      yearFilter: "2025",
-      width,
-      height: chartPixelHeight(width, true),
-    });
-    expect(layout.labels).toHaveLength(11);
-    expect(layout.rotateMonths).toBe(true);
-    expect(layout.captionY - layout.monthLabelY).toBeGreaterThanOrEqual(40);
-    for (const label of layout.labels) {
-      expect(label.box.bottom).toBeLessThanOrEqual(layout.monthLabelY - 4);
-    }
-    for (const label of layout.labels) {
-      expect(labelHitsLine(label, layout.segments)).toBe(false);
-      expect(label.box.left).toBeGreaterThanOrEqual(0);
-      expect(label.box.right).toBeLessThanOrEqual(width);
-    }
-    for (let i = 0; i < layout.labels.length; i += 1) {
-      for (let j = i + 1; j < layout.labels.length; j += 1) {
-        const left = layout.labels[i];
-        const right = layout.labels[j];
-        if (left && right) {
-          expect(boxesOverlap(left.box, right.box)).toBe(false);
-        }
-      }
+    assertYearSliceFits(360);
+  });
+
+  it("keeps 2025 labels readable on phone card widths from 390, 375, and 360 viewports", () => {
+    for (const width of [308, 293, 278]) {
+      assertYearSliceFits(width);
     }
   });
 

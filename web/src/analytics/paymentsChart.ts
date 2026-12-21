@@ -506,6 +506,71 @@ function candidateScore(
   return (hitsLine ? 100 : 0) + (hitsLabel ? 40 : 0) + distance / 80;
 }
 
+function candidateFits(score: number): boolean {
+  return score < 40;
+}
+
+function crowdedOffsets(pointY: number, labelHeight: number, maxBottom: number): number[] {
+  const room = Math.max(pointY - 4, maxBottom - pointY);
+  const offsets: number[] = [];
+  for (let offset = 16; offset <= room + labelHeight; offset += 16) {
+    offsets.push(offset);
+  }
+  return offsets;
+}
+
+function crowdedLefts(pointX: number, boxWidth: number, chartWidth: number): number[] {
+  const minLeft = 4;
+  const maxLeft = chartWidth - boxWidth - 4;
+  if (maxLeft < minLeft) {
+    return [Math.max(0, minLeft)];
+  }
+  const lefts: number[] = [];
+  for (let left = minLeft; left <= maxLeft; left += 8) {
+    lefts.push(left);
+  }
+  if (lefts[lefts.length - 1] !== maxLeft) {
+    lefts.push(maxLeft);
+  }
+  return lefts.sort(
+    (left, right) =>
+      Math.abs(left + boxWidth / 2 - pointX) - Math.abs(right + boxWidth / 2 - pointX),
+  );
+}
+
+function repairCrowdedLabel(input: {
+  point: PlottedPoint;
+  boxWidth: number;
+  labelHeight: number;
+  width: number;
+  maxBottom: number;
+  placed: readonly PlacedLabel[];
+  segments: readonly (readonly PlottedPoint[])[];
+}): PlacedLabel | null {
+  const lefts = crowdedLefts(input.point.x, input.boxWidth, input.width);
+  let best: PlacedLabel | null = null;
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (let top = 4; top + input.labelHeight <= input.maxBottom; top += 4) {
+    const side: "above" | "below" = top + input.labelHeight <= input.point.y ? "above" : "below";
+    for (const left of lefts) {
+      const candidate = makeLabel({
+        point: input.point,
+        left,
+        top,
+        boxWidth: input.boxWidth,
+        labelHeight: input.labelHeight,
+        side,
+      });
+      const score = candidateScore(candidate, input.point, input.placed, input.segments);
+      if (candidateFits(score) && score < bestScore) {
+        best = candidate;
+        bestScore = score;
+      }
+    }
+  }
+  return best;
+}
+
 export function placeYearSliceLabels(input: {
   points: readonly PlottedPoint[];
   segments: readonly (readonly PlottedPoint[])[];
@@ -537,18 +602,19 @@ export function placeYearSliceLabels(input: {
         best = candidate;
         bestScore = score;
       }
-      return score < 1;
+      return candidateFits(score);
     };
 
     if (crowded) {
-      const offsets = [16, 32, 48, 64, 80, 96, 112, 128, 144];
+      const offsets = crowdedOffsets(point.y, labelHeight, maxBottom);
+      const lefts = crowdedLefts(point.x, boxWidth, input.width);
       for (const side of candidateSides(valley)) {
         for (const offset of offsets) {
           const top = side === "above" ? point.y - offset - labelHeight : point.y + offset;
           if (top < 4 || top + labelHeight > maxBottom) {
             continue;
           }
-          for (let left = 4; left <= input.width - boxWidth - 4; left += 8) {
+          for (const left of lefts) {
             const candidate = makeLabel({
               point,
               left,
@@ -597,7 +663,24 @@ export function placeYearSliceLabels(input: {
         }
       }
     }
-    if (best) {
+    if (best && candidateFits(bestScore)) {
+      placed.push(best);
+    } else if (crowded) {
+      const repaired = repairCrowdedLabel({
+        point,
+        boxWidth,
+        labelHeight,
+        width: input.width,
+        maxBottom,
+        placed,
+        segments: input.segments,
+      });
+      if (repaired) {
+        placed.push(repaired);
+      } else if (best) {
+        placed.push(best);
+      }
+    } else if (best) {
       placed.push(best);
     }
   });
@@ -632,7 +715,7 @@ export function layoutPaymentsChart(input: {
   const slots = chartSlots(stored);
   const segments = lineSegments(slots);
   const printAmounts = showPrintedPointAmounts(input.yearFilter);
-  const width = Math.max(input.width, 280);
+  const width = Math.max(input.width, 240);
   const basePad = chartPad(width, printAmounts);
   const printedCount = segments.flat().length;
   const monthSlot =
