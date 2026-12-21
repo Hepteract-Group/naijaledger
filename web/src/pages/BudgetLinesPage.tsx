@@ -8,7 +8,7 @@ import { PartyNameFilter } from "../components/PartyNameFilter";
 import {
   BUDGET_LINES_PAGE_SIZE,
   documentFilterOptions,
-  formatBudgetAmount,
+  formatBudgetLineAmount,
   hasBudgetLinesFilters,
   jurisdictionFilterOptions,
   officeNameOrBlank,
@@ -233,7 +233,9 @@ export function BudgetLinesPage() {
                         </button>
                       </td>
                       <td>{textOrBlank(row.description)}</td>
-                      <td>{formatBudgetAmount(row.allocated_amount, row.currency)}</td>
+                      <td>
+                        {formatBudgetLineAmount(row.allocated_amount, row.currency, row.row_class)}
+                      </td>
                       <td>{textOrBlank(row.source_name)}</td>
                     </tr>
                   ))}

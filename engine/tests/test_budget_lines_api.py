@@ -52,10 +52,22 @@ def _seed_line(
     fetch_url: str,
     page: int,
 ) -> tuple[str, str]:
-    agency = create_party(
-        db_connection,
-        PartyCreate(party_type="agency", canonical_name=agency_name),
-    )
+    existing_agency = db_connection.execute(
+        text(
+            """
+            SELECT id FROM parties
+            WHERE party_type = 'agency' AND lower(canonical_name) = lower(:name)
+            """
+        ),
+        {"name": agency_name},
+    ).first()
+    if existing_agency is None:
+        agency_id = create_party(
+            db_connection,
+            PartyCreate(party_type="agency", canonical_name=agency_name),
+        ).id
+    else:
+        agency_id = existing_agency.id
     source = create_source(
         db_connection,
         SourceCreate(
@@ -122,7 +134,7 @@ def _seed_line(
         ),
         {
             "year": year,
-            "agency_id": agency.id,
+            "agency_id": agency_id,
             "code": code,
             "description": description,
             "allocated": allocated,
@@ -330,6 +342,91 @@ def test_budget_lines_list_detail_and_provenance(
     assert comparison_detail.status_code == 200
     comparison_prov = api_client.get(f"/v1/budget-lines/{comparison_id}/provenance")
     assert comparison_prov.status_code == 200
+
+    parent_id, _ = _seed_line(
+        db_connection,
+        agency_name="NIGERIAN BULK ELECTRICITY TRADING",
+        code="NBET-EXP",
+        year=2025,
+        allocated=85_869_315_358_500,
+        description="EXPENDITURE",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/2025-appropriation-act/"
+            "2025-appropriation-act/download"
+        ),
+        page=732,
+    )
+    db_connection.execute(
+        text("UPDATE budget_lines SET meta = CAST(:meta AS jsonb) WHERE id = :id"),
+        {
+            "id": UUID(parent_id),
+            "meta": (
+                '{"status":"active","document_role":"authoritative",'
+                '"row_class":"parent","unit_scale":1}'
+            ),
+        },
+    )
+    leaf_id, _ = _seed_line(
+        db_connection,
+        agency_name="NIGERIAN BULK ELECTRICITY TRADING",
+        code="ERGP2023001",
+        year=2025,
+        allocated=85_600_415_358_500,
+        description="OPERATION COST OF THE PROGRAMME",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/2025-appropriation-act/"
+            "2025-appropriation-act/download"
+        ),
+        page=732,
+    )
+    listed_all = api_client.get("/v1/budget-lines", params={"year": 2025, "limit": 50})
+    listed_ids = {item["id"]: item for item in listed_all.json()["items"]}
+    assert listed_ids[parent_id]["row_class"] == "parent"
+    assert listed_ids[leaf_id]["row_class"] == "leaf"
+    drilldown = api_client.get(
+        "/v1/budget-lines",
+        params={"year": 2025, "row_class": "leaf", "limit": 50},
+    )
+    drill_ids = {item["id"] for item in drilldown.json()["items"]}
+    assert leaf_id in drill_ids
+    assert parent_id not in drill_ids
+    parent_detail = api_client.get(f"/v1/budget-lines/{parent_id}")
+    assert parent_detail.status_code == 200
+    assert parent_detail.json()["row_class"] == "parent"
+    assert parent_detail.json()["allocated_amount"] == 85_869_315_358_500
+    leaf_sum = sum(
+        item["allocated_amount"] or 0
+        for item in drilldown.json()["items"]
+        if item["agency_name"] == "NIGERIAN BULK ELECTRICITY TRADING"
+    )
+    assert leaf_sum == 85_600_415_358_500
+
+    superseded_id, _ = _seed_line(
+        db_connection,
+        agency_name="DEBT MANAGEMENT OFFICE",
+        code="OLD-2",
+        year=2026,
+        allocated=1_581_226_924_731_000_000,
+        description="EXPENDITURE",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/2026-appropriation-act-details/"
+            "2026-appropriation-act-details-pdf/download"
+        ),
+        page=930,
+    )
+    db_connection.execute(
+        text("UPDATE budget_lines SET meta = CAST(:meta AS jsonb) WHERE id = :id"),
+        {
+            "id": UUID(superseded_id),
+            "meta": '{"status":"superseded","document_role":"authoritative","row_class":"parent"}',
+        },
+    )
+    listed_after_super = api_client.get("/v1/budget-lines")
+    assert superseded_id not in {item["id"] for item in listed_after_super.json()["items"]}
+    superseded_detail = api_client.get(f"/v1/budget-lines/{superseded_id}")
+    assert superseded_detail.status_code == 200
+    superseded_prov = api_client.get(f"/v1/budget-lines/{superseded_id}/provenance")
+    assert superseded_prov.status_code == 200
 
     openapi = api_client.get("/openapi.json")
     paths = openapi.json()["paths"]

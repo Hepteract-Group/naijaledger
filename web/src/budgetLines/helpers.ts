@@ -68,6 +68,21 @@ export function formatBudgetAmount(amount: number | null | undefined, currency: 
   return formatAmountFromKobo(amount, currency);
 }
 
+export function formatBudgetLineAmount(
+  amount: number | null | undefined,
+  currency: string,
+  rowClass: string | null | undefined,
+): string {
+  const printed = formatBudgetAmount(amount, currency);
+  if (rowClass === "parent") {
+    return `${printed} (heading on the page)`;
+  }
+  if (rowClass === "total") {
+    return `${printed} (printed total)`;
+  }
+  return printed;
+}
+
 export function officeNameOrBlank(name: string | null | undefined): string {
   const trimmed = name?.trim();
   return trimmed || BLANK;

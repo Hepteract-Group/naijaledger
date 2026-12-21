@@ -19,6 +19,7 @@ export type PublicBudgetLine = {
   region: string | null;
   source_id: string | null;
   source_name: string | null;
+  row_class?: "leaf" | "parent" | "total" | "unclassified" | null;
   created_at: string;
   updated_at: string;
 };

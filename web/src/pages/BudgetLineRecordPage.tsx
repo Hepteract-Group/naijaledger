@@ -13,6 +13,7 @@ import { ApiErrorBanner } from "../components/ApiErrorBanner";
 import { ProvenanceStrip } from "../components/ProvenanceStrip";
 import {
   formatBudgetAmount,
+  formatBudgetLineAmount,
   formatRecordedDay,
   officeNameOrBlank,
   provenanceByEdge,
@@ -149,7 +150,7 @@ export function BudgetLineRecordPage() {
           </div>
           <div>
             <dt>Allocated</dt>
-            <dd>{formatBudgetAmount(line.allocated_amount, line.currency)}</dd>
+            <dd>{formatBudgetLineAmount(line.allocated_amount, line.currency, line.row_class)}</dd>
           </div>
           <div>
             <dt>Revised</dt>

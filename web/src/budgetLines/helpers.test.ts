@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   documentFilterOptions,
   formatBudgetAmount,
+  formatBudgetLineAmount,
   officeNameOrBlank,
   parseBudgetLinesFilters,
   provenanceByEdge,
@@ -13,6 +14,16 @@ describe("budget line helpers", () => {
   it("formats kobo as naira and leaves a missing amount blank", () => {
     expect(formatBudgetAmount(20_360_296_885_200, "NGN")).toBe("203,602,968,852 NGN");
     expect(formatBudgetAmount(null, "NGN")).toBe("—");
+  });
+
+  it("labels parent and printed-total rows so they are not extra line money", () => {
+    expect(formatBudgetLineAmount(85_869_315_358_500, "NGN", "leaf")).toBe("858,693,153,585 NGN");
+    expect(formatBudgetLineAmount(85_869_315_358_500, "NGN", "parent")).toBe(
+      "858,693,153,585 NGN (heading on the page)",
+    );
+    expect(formatBudgetLineAmount(85_869_315_358_500, "NGN", "total")).toBe(
+      "858,693,153,585 NGN (printed total)",
+    );
   });
 
   it("shows the stored office name and does not invent one", () => {

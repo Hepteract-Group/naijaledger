@@ -7,6 +7,7 @@ from uuid import uuid4
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
+from naijaledger.anomaly.context import load_rule_context
 from naijaledger.documents.service import get_document
 from naijaledger.extractions.models import ExtractionCreate, ProvenanceEdgeCreate
 from naijaledger.extractions.service import create_extraction, create_provenance_edge
@@ -20,6 +21,7 @@ from naijaledger.finance.budget_map import (
     map_table_grid_to_budget_result,
     unit_scale_from_amount_header,
 )
+from naijaledger.finance.normalize_load import load_budget_pdf
 from naijaledger.finance.ocds_models import ProvenanceContext
 from naijaledger.sources.models import SourceCreate
 from naijaledger.sources.service import approve_source, create_source
@@ -349,6 +351,8 @@ def test_document_role_prefers_act_and_keeps_comparison_pdfs() -> None:
     assert (
         classify_appropriation_document(title="2026 Appropriation Act details") == "authoritative"
     )
+    assert classify_appropriation_document(title="2024 Appropriation Amendment Act") == "comparison"
+    assert classify_appropriation_document(title="2023 Appropriation Act") == "comparison"
 
 
 def _budget_document(
@@ -746,3 +750,321 @@ def test_superseded_natural_key_does_not_block_canonical_insert(
     }
     assert statuses[str(first_id)] == "superseded"
     assert statuses[str(second_id)] == "active"
+
+
+def test_two_table_636_637_classifies_parent_across_pages(db_connection: Connection) -> None:
+    document, _provenance = _budget_document(
+        db_connection,
+        title="2024 Appropriation Act",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/2024-appropriation-act/"
+            "2024-appropriation-act/download"
+        ),
+    )
+    docling = {
+        "tables": [
+            {
+                "data": {
+                    "grid": [
+                        ["0220002001", "DEBT MANAGEMENT OFFICE", "2024 APPROPRIATION ACT"],
+                        ["CODE", "LINE ITEM", "AMOUNT"],
+                        ["2", "EXPENDITURE", "8,272,658,252,119"],
+                        ["21", "PERSONNEL COST", "967,400,842"],
+                        ["2101", "SALARY", "845,131,167"],
+                        ["210101", "SALARIES AND WAGES", "845,131,167"],
+                    ]
+                },
+                "prov": [{"page_no": 636}],
+            },
+            {
+                "data": {
+                    "grid": [
+                        ["CODE", "LINE ITEM", "AMOUNT"],
+                        ["21010101", "SALARY", "845,131,167"],
+                        ["230101", "PURCHASE OF FIXED ASSETS - GENERAL", "900"],
+                        ["23010108", "FURNITURE", "400"],
+                        ["23010112", "VEHICLE", "300"],
+                        ["23010114", "PRINTER", "200"],
+                    ]
+                },
+                "prov": [{"page_no": 637}],
+            },
+        ]
+    }
+    loaded = load_budget_pdf(
+        db_connection,
+        b"%PDF-fixture",
+        document_id=document.id,
+        method_version="budget-office-appropriation-3",
+        fiscal_year=2024,
+        max_rows=None,
+        docling_override=docling,
+    )
+    assert loaded["budget_lines_upserted"] >= 8
+    rows = db_connection.execute(
+        text(
+            """
+            SELECT description, meta->>'row_class' AS row_class, meta->>'source_row_key' AS key
+            FROM budget_lines
+            WHERE meta->>'status' = 'active'
+            """
+        )
+    ).all()
+    by_desc = {row.description: row.row_class for row in rows}
+    assert by_desc["SALARIES AND WAGES"] == "parent"
+    assert by_desc["PURCHASE OF FIXED ASSETS - GENERAL"] == "parent"
+    salary_leaf = next(
+        row for row in rows if row.description == "SALARY" and "|21010101|" in row.key
+    )
+    assert salary_leaf.row_class == "leaf"
+    continued = [row for row in rows if "|637|" in row.key]
+    assert continued
+    agencies = db_connection.execute(
+        text(
+            """
+            SELECT DISTINCT p.canonical_name
+            FROM budget_lines bl
+            JOIN parties p ON p.id = bl.agency_id
+            WHERE bl.meta->>'status' = 'active'
+            """
+        )
+    ).all()
+    assert {row.canonical_name for row in agencies} == {"DEBT MANAGEMENT OFFICE"}
+
+
+def test_continuation_table_without_title_keeps_previous_mda() -> None:
+    docling = {
+        "tables": [
+            {
+                "data": {
+                    "grid": [
+                        ["0220002001", "DEBT MANAGEMENT OFFICE", "2024 APPROPRIATION ACT"],
+                        ["CODE", "LINE ITEM", "AMOUNT"],
+                        ["2", "EXPENDITURE", "8,272,658,252,119"],
+                        ["22020402", "MAINTENANCE OF OFFICE FURNITURE", "10,000"],
+                    ]
+                },
+                "prov": [{"page_no": 636}],
+            },
+            {
+                "data": {
+                    "grid": [
+                        ["CODE", "LINE ITEM", "AMOUNT"],
+                        ["22020403", "MAINTENANCE OF OFFICE BUILDING", "40,000,000"],
+                        ["", "TOTAL ALLOCATION", "8,272,658,252,119"],
+                    ]
+                },
+                "prov": [{"page_no": 637}],
+            },
+        ]
+    }
+    mapped = map_docling_dict_to_budget_result(docling, fiscal_year=2024)
+    continued = [line for line in mapped.lines if line.page == 637]
+    assert continued
+    assert {line.agency_name for line in continued} == {"DEBT MANAGEMENT OFFICE"}
+    assert all(line.agency_name != "Federal Government of Nigeria" for line in continued)
+
+
+def test_occurrence_index_counts_across_tables_on_the_same_page() -> None:
+    document_id = uuid4()
+    docling = {
+        "tables": [
+            {
+                "data": {
+                    "grid": [
+                        ["0220002001", "DEBT MANAGEMENT OFFICE", "2024 APPROPRIATION ACT"],
+                        ["CODE", "LINE ITEM", "AMOUNT"],
+                        ["2", "EXPENDITURE", "1,000"],
+                    ]
+                },
+                "prov": [{"page_no": 636}],
+            },
+            {
+                "data": {
+                    "grid": [
+                        ["0220002001", "DEBT MANAGEMENT OFFICE", "2024 APPROPRIATION ACT"],
+                        ["CODE", "LINE ITEM", "AMOUNT"],
+                        ["2", "EXPENDITURE", "1,000"],
+                    ]
+                },
+                "prov": [{"page_no": 636}],
+            },
+        ]
+    }
+    mapped = map_docling_dict_to_budget_result(docling, fiscal_year=2024, document_id=document_id)
+    keys = [line.source_row_key for line in mapped.lines]
+    assert len(keys) == 2
+    assert keys[0] != keys[1]
+    assert keys[0].endswith("|EXPENDITURE|0")
+    assert keys[1].endswith("|EXPENDITURE|1")
+
+
+def test_amendment_act_load_does_not_write_canonical_rows(db_connection: Connection) -> None:
+    act, _act_prov = _budget_document(
+        db_connection,
+        title="2024 Appropriation Act",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/2024-appropriation-act/"
+            "2024-appropriation-act/download"
+        ),
+    )
+    amendment, _amend_prov = _budget_document(
+        db_connection,
+        title="2024 Appropriation Amendment Act",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/2024-appropriation-amendment-act/"
+            "2024-appropriation-amendment-act/download"
+        ),
+    )
+    grid = {
+        "tables": [
+            {
+                "data": {
+                    "grid": [
+                        ["0220002001", "DEBT MANAGEMENT OFFICE", "2024 APPROPRIATION ACT"],
+                        ["CODE", "LINE ITEM", "AMOUNT"],
+                        ["2", "EXPENDITURE", "8,272,658,252,119"],
+                    ]
+                },
+                "prov": [{"page_no": 636}],
+            }
+        ]
+    }
+    load_budget_pdf(
+        db_connection,
+        b"%PDF-act",
+        document_id=act.id,
+        method_version="budget-office-appropriation-3",
+        fiscal_year=2024,
+        max_rows=None,
+        docling_override=grid,
+    )
+    loaded = load_budget_pdf(
+        db_connection,
+        b"%PDF-amendment",
+        document_id=amendment.id,
+        method_version="budget-office-appropriation-3",
+        fiscal_year=2024,
+        max_rows=None,
+        docling_override=grid,
+    )
+    assert loaded["document_role"] == "comparison"
+    canonical = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM budget_lines
+            WHERE fiscal_year = 2024
+              AND meta->>'status' = 'active'
+              AND meta->>'document_role' = 'authoritative'
+            """
+        )
+    ).scalar_one()
+    comparison = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM budget_lines
+            WHERE fiscal_year = 2024
+              AND meta->>'status' = 'active'
+              AND meta->>'document_role' = 'comparison'
+            """
+        )
+    ).scalar_one()
+    assert canonical == 1
+    assert comparison == 1
+
+
+def test_empty_remap_does_not_supersede_leftovers(db_connection: Connection) -> None:
+    document, provenance = _budget_document(
+        db_connection,
+        title="2026 Appropriation Act details",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/2026-appropriation-act-details/"
+            "2026-appropriation-act-details-pdf/download"
+        ),
+    )
+    mapped = map_table_grid_to_budget_result(
+        [
+            ["0220001001", "DEBT MANAGEMENT OFFICE", "2026 APPROPRIATION"],
+            ["CODE", "LINE ITEM", "AMOUNT"],
+            ["2", "EXPENDITURE", "15,812,269,247,310"],
+        ],
+        fiscal_year=2026,
+        page=930,
+        document_id=document.id,
+    )
+    load_budget_lines(
+        db_connection,
+        mapped.lines,
+        provenance=provenance,
+        fiscal_year=2026,
+    )
+    skipped = load_budget_lines(
+        db_connection,
+        [],
+        provenance=provenance,
+        fiscal_year=2026,
+    )
+    assert skipped["reload_skipped"] is True
+    assert skipped["budget_lines_superseded"] == 0
+    active = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM budget_lines
+            WHERE meta->>'status' = 'active'
+              AND meta->>'document_role' = 'authoritative'
+            """
+        )
+    ).scalar_one()
+    assert active == 1
+
+
+def test_anomaly_corpus_reads_canonical_budget_lines(db_connection: Connection) -> None:
+    document, provenance = _budget_document(
+        db_connection,
+        title="2026 Appropriation Act details",
+        fetch_url=(
+            "https://budgetoffice.gov.ng/index.php/2026-appropriation-act-details/"
+            "2026-appropriation-act-details-pdf/download"
+        ),
+    )
+    mapped = map_table_grid_to_budget_result(
+        [
+            ["0220001001", "DEBT MANAGEMENT OFFICE", "2026 APPROPRIATION"],
+            ["CODE", "LINE ITEM", "AMOUNT"],
+            ["2", "EXPENDITURE", "15,812,269,247,310"],
+        ],
+        fiscal_year=2026,
+        page=930,
+        document_id=document.id,
+    )
+    load_budget_lines(
+        db_connection,
+        mapped.lines,
+        provenance=provenance,
+        fiscal_year=2026,
+    )
+    leftover = NormalizedBudgetLine(
+        fiscal_year=2026,
+        agency_name="EXPENDITURE",
+        code="SYN-anomaly-left",
+        allocated_amount=1,
+        page=930,
+        status="superseded",
+        document_role="authoritative",
+    )
+    upsert_budget_line(db_connection, leftover, provenance=provenance)
+    comparison = NormalizedBudgetLine(
+        fiscal_year=2026,
+        agency_name="DEBT MANAGEMENT OFFICE",
+        code="BILL-2",
+        allocated_amount=2,
+        page=829,
+        status="active",
+        document_role="comparison",
+    )
+    upsert_budget_line(db_connection, comparison, provenance=provenance)
+    context = load_rule_context(db_connection)
+    codes = {row["code"] for row in context.budget_lines}
+    assert "2" in codes
+    assert "SYN-anomaly-left" not in codes
+    assert "BILL-2" not in codes
