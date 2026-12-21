@@ -75,7 +75,7 @@ function stubAnalyticsApi(): void {
               { code: "EK", name: "Ekiti" },
               { code: "LA", name: "Lagos" },
             ],
-            years: [2026, 2025],
+            years: [2026, 2025, 2018],
             lgas: [],
           }),
         };
@@ -152,13 +152,47 @@ function stubAnalyticsApi(): void {
         };
       }
       if (url.includes("metric=payments_recorded")) {
+        const parsed = new URL(url, "http://localhost");
+        const year = parsed.searchParams.get("year");
+        const state = parsed.searchParams.get("state");
+        if (state) {
+          return {
+            ok: true,
+            json: async () => ({
+              metric: "payments_recorded",
+              group_by: "paid_month",
+              points: [],
+              n: 0,
+              blank_count: 0,
+              truncated: false,
+              caption: "Payments recorded",
+              unavailable_reason: "Payments have no state.",
+            }),
+          };
+        }
+        const points =
+          year === "2025"
+            ? [
+                { key: "2025-02", label: "2025-02", value: 74069992421600, n: 1 },
+                { key: "2025-03", label: "2025-03", value: 22084693457100, n: 1 },
+              ]
+            : year === "2026"
+              ? [
+                  { key: "2026-02", label: "2026-02", value: 25206194664100, n: 1 },
+                  { key: "2026-03", label: "2026-03", value: 32356301752000, n: 1 },
+                ]
+              : [
+                  { key: "2025-02", label: "2025-02", value: 74069992421600, n: 1 },
+                  { key: "2025-04", label: "2025-04", value: 47988759806700, n: 1 },
+                  { key: "2026-02", label: "2026-02", value: 25206194664100, n: 1 },
+                ];
         return {
           ok: true,
           json: async () => ({
             metric: "payments_recorded",
             group_by: "paid_month",
-            points: [{ key: "2026-01", label: "2026-01", value: 500, n: 1 }],
-            n: 1,
+            points,
+            n: points.length,
             blank_count: 0,
             truncated: false,
             caption: "Payments recorded",
@@ -202,6 +236,26 @@ describe("Analytics Overview", () => {
     expect(screen.getAllByText(/not cash paid/i).length).toBeGreaterThan(0);
     expect(screen.getByText("States by tender totals")).toBeTruthy();
     expect(screen.getByText("Payments recorded by paid month")).toBeTruthy();
+    const year = screen.getByLabelText("Year") as HTMLSelectElement;
+    expect(year.value).toBe("2026");
+    expect([...year.options].map((option) => option.text)).toEqual([
+      "All years",
+      "2018",
+      "2025",
+      "2026",
+    ]);
+    expect(screen.getByRole("img", { name: /recorded payments by paid month/i })).toBeTruthy();
+    expect(screen.getByText("₦252,061,946,641")).toBeTruthy();
+    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
+    expect(
+      fetchMock.mock.calls.some(
+        (call) =>
+          String(call[0]).includes("metric=payments_recorded") &&
+          String(call[0]).includes("year=2026"),
+      ),
+    ).toBe(true);
+    expect(screen.getByText(/each point is the sum of recorded payment amounts/i)).toBeTruthy();
+    expect(screen.queryByText(/each bar is the sum of recorded payment amounts/i)).toBeNull();
     expect(screen.getByRole("link", { name: "Ekiti" })).toBeTruthy();
     const ranking = screen.getByText("Abia").closest("li");
     expect(ranking).toBeTruthy();
@@ -269,5 +323,45 @@ describe("Analytics Overview", () => {
 
     const ekiti = await screen.findByRole("link", { name: "Ekiti" });
     expect(ekiti.getAttribute("href")).toBe("/explore?resource=tenders&state=EK&year=2026");
+  });
+
+  it("draws All years without printing every full naira label, and shows an amount on focus", async () => {
+    stubMatchMedia();
+    stubAnalyticsApi();
+    window.history.pushState({}, "", "/analytics?year=all");
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: /recorded payments by paid month/i })).toBeTruthy();
+    });
+    expect((screen.getByLabelText("Year") as HTMLSelectElement).value).toBe("all");
+    expect(screen.queryByText("₦252,061,946,641")).toBeNull();
+    expect(screen.getAllByText("2025").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("2026").length).toBeGreaterThan(0);
+    const point = screen.getByRole("button", { name: /Feb 2026, ₦252,061,946,641/ });
+    fireEvent.focus(point);
+    expect(screen.getByRole("status").textContent).toContain("₦252,061,946,641");
+  });
+
+  it("keeps the payments chart for Record type Payments and blanks it for a State filter", async () => {
+    stubMatchMedia();
+    stubAnalyticsApi();
+    window.history.pushState({}, "", "/analytics");
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Payments recorded by paid month")).toBeTruthy();
+    });
+    fireEvent.change(screen.getByLabelText("Record type"), { target: { value: "payments" } });
+    await waitFor(() => {
+      expect(screen.getByText("Payments recorded by paid month")).toBeTruthy();
+    });
+    expect(screen.getByRole("img", { name: /recorded payments by paid month/i })).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("State"), { target: { value: "EK" } });
+    await waitFor(() => {
+      expect(screen.getByText("Payments have no state.")).toBeTruthy();
+    });
+    expect(screen.queryByRole("img", { name: /recorded payments by paid month/i })).toBeNull();
   });
 });

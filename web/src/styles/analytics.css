@@ -75,8 +75,7 @@
   background: var(--bg-elevated);
 }
 
-.analytics-bars,
-.analytics-months {
+.analytics-bars {
   list-style: none;
   padding: 0;
   margin: 0 0 var(--space-4);
@@ -102,29 +101,66 @@
   background: var(--accent, #0f6b4c);
 }
 
-.analytics-months {
-  display: flex;
-  align-items: end;
-  gap: 0.45rem;
-  min-height: 10rem;
-  overflow-x: auto;
+.analytics-series {
+  margin: 0 0 var(--space-4);
 }
 
-.analytics-months li {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: end;
-  min-width: 3.4rem;
-  height: 10rem;
-  gap: 0.25rem;
-  font-size: 0.75rem;
+.analytics-series__svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: color-mix(in srgb, var(--bg) 70%, var(--bg-elevated));
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
 }
 
-.analytics-months__col {
-  width: 1.1rem;
-  background: var(--accent, #0f6b4c);
-  border-radius: 0.25rem 0.25rem 0 0;
+.analytics-series__grid {
+  stroke: var(--line);
+  stroke-width: 1;
+}
+
+.analytics-series__tick,
+.analytics-series__month,
+.analytics-series__axis-caption {
+  fill: var(--ink-muted);
+  font-size: 11px;
+}
+
+.analytics-series__area {
+  fill: color-mix(in srgb, var(--accent, #0f6b4c) 22%, transparent);
+}
+
+.analytics-series__line {
+  fill: none;
+  stroke: var(--accent, #0f6b4c);
+  stroke-width: 2.2;
+}
+
+.analytics-series__leader {
+  stroke: var(--ink-muted);
+  stroke-width: 0.8;
+}
+
+.analytics-series__amount {
+  fill: var(--ink);
+  font-size: 11px;
+}
+
+.analytics-series__point {
+  fill: var(--accent, #0f6b4c);
+  cursor: pointer;
+}
+
+.analytics-series__point:focus {
+  outline: none;
+  stroke: var(--ink);
+  stroke-width: 1.5;
+}
+
+.analytics-series__focus {
+  margin: var(--space-3) 0 0;
+  color: var(--ink);
+  font-size: 0.92rem;
 }
 
 .analytics-reading {
