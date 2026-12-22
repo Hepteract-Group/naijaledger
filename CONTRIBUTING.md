@@ -43,6 +43,8 @@ Every change starts with an issue. The rules the project's agents follow are in
 1. **Find or open an issue.** Search [open issues](https://github.com/Hepteract-Group/naijaledger/issues)
    first. Issues labelled `good first issue` or `help wanted` are good places to start. Comment
    on the issue to say you want it, and wait for a maintainer to agree before you build.
+   `ready-for-agent` means the issue is unblocked. Do not add that label when the issue has
+   `needs-human`, `needs-info`, or `blocked`, or when a required spec is still missing.
 2. **Write a spec.** Anything non-trivial gets a spec in [`specs/`](specs/). Copy
    [`specs/TEMPLATE.md`](specs/TEMPLATE.md) to `specs/draft-<issue>-<slug>.md`, for example
    `specs/draft-192-lagos-award-register.md`. Do not pick a number. The maintainer assigns the
