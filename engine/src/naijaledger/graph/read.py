@@ -40,6 +40,7 @@ _NODE_LABEL_FILTER = "n:Agency OR n:Company OR n:Person OR n:Tender OR n:Award O
 _START_LABEL_FILTER = "a:Agency OR a:Company OR a:Person OR a:Tender OR a:Award OR a:Contract"
 _END_LABEL_FILTER = "b:Agency OR b:Company OR b:Person OR b:Tender OR b:Award OR b:Contract"
 _NEIGHBOR_LABEL_FILTER = "m:Agency OR m:Company OR m:Person OR m:Tender OR m:Award OR m:Contract"
+_NEIGHBOUR_N_LABEL_FILTER = "n:Agency OR n:Company OR n:Person OR n:Tender OR n:Award OR n:Contract"
 
 # Additive public fields already on /v1/tenders and /v1/awards — no PII.
 _PUBLIC_NODE_PROP_KEYS = (
@@ -530,9 +531,17 @@ class _StateIndex:
             self._cache[contract_id] = inherited
 
     def _resolve_parties(self, party_nodes: list[dict[str, Any]]) -> None:
-        remaining = {str(node["id"]) for node in party_nodes}
+        # Page each party on its own. A shared SKIP over a shrinking id list
+        # can skip the next party's neighbours after an earlier party resolves.
+        for node in party_nodes:
+            party_id = str(node["id"])
+            if party_id in self._cache:
+                continue
+            self._cache[party_id] = self._party_has_in_state_neighbour(party_id)
+
+    def _party_has_in_state_neighbour(self, party_id: str) -> bool:
         skip = 0
-        while remaining:
+        while True:
             rows = list(
                 self._session.run(
                     f"""
@@ -540,45 +549,31 @@ class _StateIndex:
                     MATCH (p)-[r]-(n)
                     WHERE p.id IN $ids
                       AND type(r) IN $rel_types
-                      AND ({_NEIGHBOR_LABEL_FILTER})
+                      AND ({_NEIGHBOUR_N_LABEL_FILTER})
                     RETURN p.id AS id, n
+                    ORDER BY n.id
                     SKIP $skip
                     LIMIT $limit
                     """,
-                    ids=list(remaining),
+                    ids=[party_id],
                     rel_types=list(ALLOWED_REL_TYPES),
                     skip=skip,
                     limit=_NEIGHBOUR_PAGE,
                 )
             )
             neighbours: list[dict[str, Any]] = []
-            seen_for_party: dict[str, list[dict[str, Any]]] = {
-                party_id: [] for party_id in remaining
-            }
             for record in rows:
-                party_id = str(record["id"])
                 public = public_node_from_bolt(record["n"])
-                if public is None:
-                    continue
-                neighbours.append(public)
-                seen_for_party.setdefault(party_id, []).append(public)
-            non_party = [node for node in neighbours if node["kind"] != "party"]
+                if public is not None:
+                    neighbours.append(public)
+            non_party = [item for item in neighbours if item["kind"] != "party"]
             if non_party:
                 self._resolve(non_party)
-            for party_id, linked in seen_for_party.items():
-                if party_id not in remaining:
-                    continue
-                in_state_neighbour = any(
-                    self._cache.get(str(node["id"])) for node in linked if node["kind"] != "party"
-                )
-                if in_state_neighbour:
-                    self._cache[party_id] = True
-                    remaining.discard(party_id)
+            if any(self._cache.get(str(item["id"])) for item in non_party):
+                return True
             if len(rows) < _NEIGHBOUR_PAGE:
-                break
-            skip += _NEIGHBOUR_PAGE
-        for party_id in remaining:
-            self._cache.setdefault(party_id, False)
+                return False
+            skip += len(rows)
 
 
 def _bounded_sample(
@@ -1074,30 +1069,38 @@ def _expand_tender_journeys(
 
 
 def _search_memgraph(session: Any, query: str) -> list[dict[str, Any]]:
-    result = session.run(
-        f"""
-        /* nl:search */
-        MATCH (n)
-        WHERE {_NODE_LABEL_FILTER}
-          AND (
-            toLower(coalesce(n.name, '')) CONTAINS $q
-            OR toLower(coalesce(n.canonical_name, '')) CONTAINS $q
-            OR toLower(coalesce(n.title, '')) CONTAINS $q
-            OR toLower(coalesce(n.ocid, '')) CONTAINS $q
-            OR toLower(toString(n.id)) CONTAINS $q
-          )
-        RETURN n
-        ORDER BY n.id
-        LIMIT $limit
-        """,
-        q=query.casefold(),
-        limit=_SEARCH_HIT_CAP,
-    )
     nodes: list[dict[str, Any]] = []
-    for record in result:
-        public = public_node_from_bolt(record["n"])
-        if public is not None:
-            nodes.append(public)
+    skip = 0
+    while True:
+        result = session.run(
+            f"""
+            /* nl:search */
+            MATCH (n)
+            WHERE ({_NODE_LABEL_FILTER})
+              AND (
+                toLower(coalesce(n.name, '')) CONTAINS $q
+                OR toLower(coalesce(n.canonical_name, '')) CONTAINS $q
+                OR toLower(coalesce(n.title, '')) CONTAINS $q
+                OR toLower(coalesce(n.ocid, '')) CONTAINS $q
+                OR toLower(toString(n.id)) CONTAINS $q
+              )
+            RETURN n
+            ORDER BY n.id
+            SKIP $skip
+            LIMIT $limit
+            """,
+            q=query.casefold(),
+            skip=skip,
+            limit=_SEARCH_HIT_CAP,
+        )
+        records = list(result)
+        for record in records:
+            public = public_node_from_bolt(record["n"])
+            if public is not None:
+                nodes.append(public)
+        if len(records) < _SEARCH_HIT_CAP:
+            break
+        skip += len(records)
     return nodes
 
 

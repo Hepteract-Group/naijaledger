@@ -255,6 +255,66 @@ def test_state_ek_inherits_award_and_contract_and_drops_lagos() -> None:
     assert "la-supplier" not in ids
 
 
+def test_state_and_search_queries_bind_labels_in_query_text() -> None:
+    agency = party("ek-agency", "Ekiti Works")
+    road = tender("ek-tender", "Ekiti road", state_code="EK")
+    driver = FakeGraphDriver([agency, road], [rel(agency, road, "ISSUED", 1)])
+
+    fetch_subgraph(driver, state="EK", limit=10)
+    neighbour_queries = [
+        query for query, _params in driver.session().queries if "nl:neighbours" in query
+    ]
+    assert neighbour_queries
+    for query in neighbour_queries:
+        assert "n:Agency" in query
+        assert "(n:Agency OR n:Company" in query
+        assert "m:Agency" not in query
+
+    driver.session().queries.clear()
+    fetch_subgraph(driver, q="Ekiti road")
+    search_queries = [query for query, _params in driver.session().queries if "nl:search" in query]
+    assert search_queries
+    for query in search_queries:
+        assert "WHERE (n:Agency OR n:Company" in query
+        assert "AND (" in query
+
+
+def test_party_paging_keeps_later_in_state_party() -> None:
+    first = party("party-a", "First agency")
+    second = party("party-b", "Second agency")
+    nodes = [first, second]
+    relationships = []
+    for index in range(40):
+        road = tender(f"ek-a-{index:02d}", f"Ekiti road {index}", state_code="EK")
+        nodes.append(road)
+        relationships.append(rel(first, road, "ISSUED", index))
+    later = tender("ek-b", "Later Ekiti road", state_code="EK")
+    nodes.append(later)
+    relationships.append(rel(second, later, "ISSUED", 99))
+    driver = FakeGraphDriver(nodes, relationships)
+    doc = fetch_subgraph(driver, state="EK", limit=80)
+    ids = {node["id"] for node in doc["nodes"]}
+    assert doc["available"] is True
+    assert "party-b" in ids
+    assert "ek-b" in ids
+
+
+def test_memgraph_search_pages_past_first_eighty_hits() -> None:
+    nodes = [party(f"p{index:02d}", f"Warehouse {index}") for index in range(80)]
+    late = tender("z-late", "Warehouse late tender")
+    nodes.append(late)
+    driver = FakeGraphDriver(nodes, [])
+    doc = fetch_subgraph(driver, q="Warehouse")
+    search_skips = [
+        params.get("skip") for query, params in driver.session().queries if "nl:search" in query
+    ]
+    assert 0 in search_skips
+    assert any(isinstance(skip, int) and skip >= 80 for skip in search_skips)
+    assert doc["available"] is True
+    assert doc["nodes"] == []
+    assert len(doc.get("matches", [])) == 20
+
+
 def test_like_contains_pattern_escapes_wildcards() -> None:
     assert like_contains_pattern("100%") == r"%100\%%"
     assert like_contains_pattern("a_b") == r"%a\_b%"
