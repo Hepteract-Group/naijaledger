@@ -4,7 +4,18 @@ import { App } from "./App";
 import { applyTheme, resolveInitialTheme, toggleTheme } from "./theme";
 
 vi.mock("react-force-graph-2d", () => ({
-  default: () => <div data-testid="graph-canvas-mock">graph canvas</div>,
+  default: (props: {
+    graphData?: { nodes?: { id: string; name?: string }[] };
+    onNodeClick?: (node: { id: string; name?: string }) => void;
+  }) => (
+    <div data-testid="graph-canvas-mock">
+      {(props.graphData?.nodes ?? []).map((node) => (
+        <button key={node.id} type="button" onClick={() => props.onNodeClick?.(node)}>
+          {node.name ?? node.id}
+        </button>
+      ))}
+    </div>
+  ),
 }));
 
 vi.mock("./components/NigeriaMap", () => ({
@@ -851,7 +862,7 @@ describe("App routes", () => {
     expect(screen.getByRole("button", { name: "People & orgs" })).toBeTruthy();
   });
 
-  it("uses guided sample when Memgraph is available but empty", async () => {
+  it("keeps a live empty graph empty instead of swapping in the sample", async () => {
     stubMatchMedia(false);
     stubObservers();
     vi.stubGlobal(
@@ -877,8 +888,8 @@ describe("App routes", () => {
     render(<App />);
     clickNav("Graph");
     expect(await screen.findByRole("heading", { name: "Who connects to whom" })).toBeTruthy();
-    expect(await screen.findByText(/live network has no connections yet/i)).toBeTruthy();
-    expect(screen.getByText("Guided sample")).toBeTruthy();
+    expect(await screen.findByText(/no stored connections match these filters/i)).toBeTruthy();
+    expect(screen.queryByText("Guided sample")).toBeNull();
     expect(screen.queryByText(/projection has no geo props/i)).toBeNull();
     expect(screen.queryByText(/memgraph/i)).toBeNull();
     expect(screen.getByTestId("graph-canvas")).toBeTruthy();
@@ -965,9 +976,6 @@ describe("App routes", () => {
     expect(await screen.findByRole("heading", { name: "Who connects to whom" })).toBeTruthy();
     expect(await screen.findByText(/live network of agencies/i)).toBeTruthy();
 
-    fireEvent.change(screen.getByPlaceholderText(/search people, orgs, contracts/i), {
-      target: { value: "Live signed" },
-    });
     fireEvent.click(await screen.findByRole("button", { name: /Live signed deal/i }));
     expect(await screen.findByText("Signed contract record")).toBeTruthy();
     expect(screen.getByText("Provenance not available yet")).toBeTruthy();

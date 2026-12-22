@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { demoFallbackReason } from "../api/failureMessage";
-import { fetchGraphSubgraph, toGraphDocument } from "../api/graph";
+import { fetchGraphSubgraph, toGraphDocument, type PublicGraphMatch } from "../api/graph";
 import type { ProvenanceSubjectKind } from "../api/provenance";
 import { CitedSource } from "../components/CitedSource";
 import { DataModeBanner } from "../components/DataModeBanner";
@@ -23,6 +23,7 @@ import { listStateMetrics } from "../map/fixtures";
 
 const KNOWN_STATES = listStateMetrics().map((row) => ({ code: row.id, name: row.name }));
 const DEMO_DOC = getDemoGraph();
+const ALL_KINDS: GraphNodeKind[] = ["party", "tender", "award", "contract"];
 
 const KIND_OPTIONS: { kind: GraphNodeKind; label: string }[] = [
   { kind: "party", label: "People & orgs" },
@@ -55,7 +56,12 @@ function provenanceKindForNode(kind: GraphNodeKind): ProvenanceSubjectKind | nul
 
 type LoadState =
   | { kind: "loading" }
-  | { kind: "live"; doc: GraphDocument }
+  | {
+      kind: "live";
+      doc: GraphDocument;
+      matches: PublicGraphMatch[];
+      searchUnavailable: boolean;
+    }
   | { kind: "demo"; doc: GraphDocument; reason: string };
 
 type StarterMode = "sample" | "live";
@@ -63,21 +69,32 @@ type StarterMode = "sample" | "live";
 export function GraphPage() {
   const [params, setParams] = useSearchParams();
   const { state: facetState } = parseGeoYearFacets(params);
+  const seedId = params.get("seed_id") ?? "";
+  const submittedQ = params.get("q") ?? "";
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [selected, setSelected] = useState<ForceGraphNode | null>(null);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(submittedQ);
   const [starter, setStarter] = useState<StarterMode>("live");
-  const [enabledKinds, setEnabledKinds] = useState<GraphNodeKind[]>([
-    "party",
-    "tender",
-    "award",
-    "contract",
-  ]);
+  const [enabledKinds, setEnabledKinds] = useState<GraphNodeKind[]>(ALL_KINDS);
+
+  const kindsKey = enabledKinds.join(",");
+  const requestKinds = enabledKinds.length === ALL_KINDS.length ? undefined : enabledKinds;
+
+  useEffect(() => {
+    setQuery(submittedQ);
+  }, [submittedQ]);
 
   useEffect(() => {
     let cancelled = false;
     setLoad({ kind: "loading" });
-    void fetchGraphSubgraph({ limit: 80 })
+    setSelected(null);
+    void fetchGraphSubgraph({
+      limit: 80,
+      kind: requestKinds,
+      state: facetState || undefined,
+      q: submittedQ || undefined,
+      seed_id: seedId || undefined,
+    })
       .then((payload) => {
         if (cancelled) {
           return;
@@ -92,17 +109,12 @@ export function GraphPage() {
           return;
         }
         const doc = toGraphDocument(payload);
-        // available + empty → guided sample (same fixture as offline), never a void
-        if (doc.nodes.length === 0) {
-          setLoad({
-            kind: "demo",
-            doc: DEMO_DOC,
-            reason: "live network empty",
-          });
-          setStarter("sample");
-          return;
-        }
-        setLoad({ kind: "live", doc });
+        setLoad({
+          kind: "live",
+          doc,
+          matches: payload.matches ?? [],
+          searchUnavailable: Boolean(payload.search_unavailable),
+        });
         setStarter("live");
       })
       .catch((error: unknown) => {
@@ -115,7 +127,7 @@ export function GraphPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [facetState, kindsKey, requestKinds, seedId, submittedQ]);
 
   const emptyLive: GraphDocument = {
     id: "loading",
@@ -127,11 +139,13 @@ export function GraphPage() {
   const showingSample = starter === "sample" || load.kind === "demo";
   const liveDoc = load.kind === "live" ? load.doc : null;
   const doc =
-    load.kind === "loading" ? emptyLive : showingSample ? DEMO_DOC : (liveDoc ?? DEMO_DOC);
+    load.kind === "loading" ? emptyLive : showingSample ? DEMO_DOC : (liveDoc ?? emptyLive);
   const data = useMemo(() => toForceGraphData(doc), [doc]);
-  const focusKinds = useMemo(() => new Set(enabledKinds), [enabledKinds]);
+  const focusKinds = useMemo(() => new Set(ALL_KINDS), []);
   const liveAvailable = load.kind === "live";
-  const stateName = KNOWN_STATES.find((row) => row.code === facetState.toUpperCase())?.name ?? "";
+  const searchUnavailable = load.kind === "live" && load.searchUnavailable;
+  const archiveMatches = load.kind === "live" ? load.matches : [];
+  const liveEmpty = load.kind === "live" && load.doc.nodes.length === 0 && !searchUnavailable;
 
   const banner =
     load.kind === "loading"
@@ -139,8 +153,12 @@ export function GraphPage() {
       : showingSample
         ? liveAvailable
           ? "Showing a labelled sample. These are not published claims. Switch to Live network to see the archive."
-          : "The live network has no connections yet, so here is a labelled sample. These are not published claims."
-        : "Live network of agencies, companies, and contracts";
+          : "The live network is unavailable, so here is a labelled sample. These are not published claims."
+        : searchUnavailable
+          ? "Search could not look through the archive just now. The live network is still up."
+          : liveEmpty
+            ? "No stored connections match these filters."
+            : "Live network of agencies, companies, and contracts";
 
   const patchParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
@@ -153,20 +171,6 @@ export function GraphPage() {
     }
     setParams(next, { replace: true });
   };
-
-  const matches = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) {
-      return [];
-    }
-    return data.nodes
-      .filter(
-        (node) =>
-          focusKinds.has(node.kind) &&
-          (node.name.toLowerCase().includes(q) || node.id.toLowerCase().includes(q)),
-      )
-      .slice(0, 6);
-  }, [data.nodes, focusKinds, query]);
 
   const related = useMemo(() => {
     if (!selected) {
@@ -196,6 +200,16 @@ export function GraphPage() {
     });
   };
 
+  const onSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const nextQ = query.trim();
+    patchParams({ q: nextQ || null, seed_id: null });
+  };
+
+  const chooseMatch = (match: PublicGraphMatch) => {
+    patchParams({ seed_id: match.id });
+  };
+
   const exploreHref = selected
     ? selected.kind === "party"
       ? `/explore?resource=parties&q=${encodeURIComponent(selected.name)}`
@@ -213,15 +227,15 @@ export function GraphPage() {
             Touch a node to meet an agency, company, or contract. Pull on the web — patterns of
             winning and spending become easier to follow
             <InfoTip label="How to use the graph">
-              Filter by type, search a name, then click a node for a short briefing and an Explore
-              link. Sample nodes are teaching aids, not archive rows.
+              Filter by type or state, search the archive, then click a node for a short briefing
+              and an Explore link. Sample nodes are teaching aids, not archive rows.
             </InfoTip>
             .
           </p>
         </div>
         {load.kind === "live" || load.kind === "demo" ? (
           <DataModeBanner
-            mode={showingSample ? "demo" : "live"}
+            mode={showingSample ? "demo" : liveEmpty || searchUnavailable ? "empty" : "live"}
             message={banner}
             pill={showingSample ? "Guided sample" : undefined}
           />
@@ -243,22 +257,14 @@ export function GraphPage() {
           showLga={false}
           showYear={false}
           onChange={(patch) => {
-            patchParams(geoYearFacetPatch(patch));
-            if (patch.state) {
-              const name =
-                KNOWN_STATES.find((row) => row.code === patch.state?.toUpperCase())?.name ?? "";
-              if (name) {
-                setQuery(name);
-              }
-            }
+            patchParams({ ...geoYearFacetPatch(patch), seed_id: null });
           }}
         />
       </div>
 
       {facetState ? (
         <p className="explore-hint">
-          State filter seeds search
-          {stateName ? ` (${stateName})` : ""}.{" "}
+          Showing stored connections for this state.{" "}
           <Link to={`/explore?resource=tenders&state=${facetState}`}>Open Explore</Link>
         </p>
       ) : null}
@@ -283,15 +289,20 @@ export function GraphPage() {
             </option>
           </select>
         </label>
-        <label className="graph-search">
-          <span className="sr-only">Search nodes</span>
-          <input
-            type="search"
-            value={query}
-            placeholder="Search people, orgs, contracts…"
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
+        <form className="graph-search" onSubmit={onSearchSubmit}>
+          <label>
+            <span className="sr-only">Search the archive</span>
+            <input
+              type="search"
+              value={query}
+              placeholder="Search people, orgs, contracts…"
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+          <button className="btn btn--ghost" type="submit">
+            Search archive
+          </button>
+        </form>
         <div className="graph-kind-filters" role="group" aria-label="Show node types">
           {KIND_OPTIONS.map(({ kind, label }) => (
             <button
@@ -309,17 +320,23 @@ export function GraphPage() {
         </div>
       </div>
 
-      {matches.length > 0 ? (
+      {archiveMatches.length > 0 ? (
         <ul className="graph-search-hits" aria-label="Search results">
-          {matches.map((node) => (
-            <li key={node.id}>
-              <button type="button" onClick={() => setSelected(node)}>
-                <span className={`graph-kind-dot graph-kind-dot--${node.kind}`} />
-                {node.name}
+          {archiveMatches.map((match) => (
+            <li key={match.id}>
+              <button type="button" onClick={() => chooseMatch(match)}>
+                <span className={`graph-kind-dot graph-kind-dot--${match.kind}`} />
+                {match.name}
               </button>
             </li>
           ))}
         </ul>
+      ) : submittedQ &&
+        load.kind === "live" &&
+        !searchUnavailable &&
+        archiveMatches.length === 0 &&
+        liveEmpty ? (
+        <p className="explore-hint">No archive records match that search.</p>
       ) : null}
 
       <div className="graph-layout">
@@ -390,8 +407,6 @@ export function GraphPage() {
                 {(() => {
                   const provKind = provenanceKindForNode(selected.kind);
                   if (!provKind || showingSample) {
-                    // Contract seeds have no /provenance route; sample nodes are not
-                    // archive rows — unavailable, not "missing" (no lookup ran).
                     return <ProvenanceStrip unavailable />;
                   }
                   return <SubjectProvenanceStrip kind={provKind} subjectId={selected.id} />;
@@ -408,7 +423,7 @@ export function GraphPage() {
               </div>
             ) : (
               <p className="graph-side__hint">
-                Pick a node on the canvas, or use search, to see what it connects to.
+                Pick a node on the canvas, or search the archive, to see what it connects to.
               </p>
             )}
           </section>
@@ -417,7 +432,8 @@ export function GraphPage() {
             <h2 className="graph-side__title">How to read</h2>
             <p className="graph-side__hint">
               Green = people/orgs · Blue = tenders · Gold = awards · Grey = signed deals. Drag the
-              web; search focuses a node.
+              web. Search looks through the archive; choosing a match draws that record’s stored
+              connections.
             </p>
           </section>
 
