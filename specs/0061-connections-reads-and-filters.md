@@ -139,7 +139,9 @@ After collapse:
 
 `GET /v1/tenders` has no `q`. `GET /v1/awards` has no title search. There is no public `GET /v1/contracts` list. Subgraph `q` must cover tenders, awards, parties, and signed deals. Client-side list stitching is not enough.
 
-If the store used for `q` is unavailable, fail closed: HTTP 200, `available: false`, empty `nodes`, `links`, and `matches`. Do not return the unfiltered sample as if search succeeded.
+If the store used for `q` is unavailable while Memgraph is reachable, fail closed without looking like Memgraph is down: HTTP 200, `available: true`, empty `nodes`, `links`, and `matches`, and `search_unavailable: true`. Do not return the unfiltered sample as if search succeeded. Graph must show an honest search-unavailable state. It must not treat this result as Memgraph down, and it must not swap in the labelled demo fixture.
+
+If Memgraph itself is unreachable, keep spec 0036: `available: false`. That is the only Graph demo-fallback case, besides a fetch error.
 
 If both `seed_id` and `q` are sent, `seed_id` wins for expansion. `q` may still be echoed in `filters_applied`. The seed keep rules in §3.3 and §3.4 still apply.
 
@@ -147,9 +149,9 @@ If both `seed_id` and `q` are sent, `seed_id` wins for expansion. `q` may still 
 
 Emit only stored allowlisted `rel_type` values: `ISSUED`, `RESULTED_IN`, `AWARDED_TO`, `FROM_AWARD`, `CONTRACTED`, `SUPPLIED`. Drop any other type. Never emit ownership types.
 
-Any live Graph result with `available: true` and empty `nodes`, filtered or not, stays live and empty. Do not swap in the labelled demo fixture.
+Any live Graph result with `available: true` and empty `nodes`, filtered or not, stays live and empty. Do not swap in the labelled demo fixture. That includes a search-store failure (`search_unavailable: true`).
 
-Graph page, Memgraph unavailable or fetch error: keep the spec 0036 demo fallback until spec 0060 replaces Graph. The later Connections lens must not substitute that demo.
+Graph page, Memgraph unavailable (`available: false`) or fetch error: keep the spec 0036 demo fallback until spec 0060 replaces Graph. Search-store failure is not that case. The later Connections lens must not substitute that demo.
 
 ### 3.7 Graph selection and search hits
 
@@ -189,6 +191,7 @@ type PublicGraphDocument = {
   nodes: PublicGraphNode[];   // spec 0036
   links: PublicGraphLink[];   // spec 0036; rel_type allowlisted
   matches?: PublicGraphMatch[];
+  search_unavailable?: boolean;  # true only when q was sent and the search store failed while Memgraph is reachable
   filters_applied?: {
     kind?: string[];
     state?: string | null;    // normalised code when accepted
@@ -198,7 +201,7 @@ type PublicGraphDocument = {
 };
 ```
 
-`matches` is omitted or empty when `q` is omitted, and when a unique collapsed journey auto-seeds. `filters_applied` is additive.
+`matches` is omitted or empty when `q` is omitted, and when a unique collapsed journey auto-seeds. `search_unavailable` is omitted or false unless `q` was sent and the search store failed while Memgraph is reachable. `filters_applied` is additive.
 
 OpenAPI for `/v1/graph/subgraph` lists the new params.
 
@@ -237,8 +240,9 @@ Implementation PR, not this spec PR:
 - [ ] Response links use stored allowlisted `rel_type` values only. No ownership edges.
 - [ ] `limit` stays capped at 200. No client Cypher param.
 - [ ] Unreachable Memgraph still returns `available: false`, empty nodes/links, HTTP 200.
-- [ ] Unavailable archive search store returns `available: false` and does not fall back to the unfiltered sample.
-- [ ] Any live empty Graph result, filtered or not, stays live and empty. Demo fallback remains only for unreachable Memgraph or fetch error.
+- [ ] Unavailable archive search store, with Memgraph reachable, returns `available: true`, empty nodes/links/matches, and `search_unavailable: true`. It does not fall back to the unfiltered sample.
+- [ ] Graph shows an honest search-unavailable state for that result and does not swap in the demo fixture.
+- [ ] Any live empty Graph result, filtered or not, stays live and empty. Demo fallback remains only for unreachable Memgraph (`available: false`) or fetch error.
 - [ ] Engine tests do not open live Memgraph port 7687.
 - [ ] This spec PR adds no API or UI implementation.
 
@@ -254,6 +258,7 @@ Implementation PR, not this spec PR:
 | Postgres and Memgraph disagree | Memgraph is the link source; Postgres is a read-only seed helper; empty is honest |
 | Tests wipe the live graph | Spec 0068 isolated graph / fake driver only |
 | Graph demo hides a true empty live result | Any live empty Graph result stays live and empty |
+| Search-store failure looks like Memgraph down | `available: true` plus `search_unavailable`; no demo swap |
 
 ## 7. Open questions
 
