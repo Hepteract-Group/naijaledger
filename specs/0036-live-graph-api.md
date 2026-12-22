@@ -98,4 +98,4 @@ Query: `seed_id?: string`, `limit?: int` (default 80, max 200).
 
 ## 7. Open questions
 
-None blocking. Geo-aware subgraph seeds (Postgres → Memgraph expand) is a follow-up.
+None blocking. Geo-aware subgraph seeds were the follow-up. Spec 0061 is the contract for `kind`, `state`, `q`, and a connected default sample (#167).
