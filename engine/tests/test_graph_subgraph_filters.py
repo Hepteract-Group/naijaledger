@@ -18,7 +18,7 @@ from fakes.graph_driver import (
 )
 from naijaledger.api.app import create_app
 from naijaledger.api.v1.graph import get_memgraph_client
-from naijaledger.graph.read import SearchStoreUnavailable, fetch_subgraph
+from naijaledger.graph.read import SearchStoreUnavailable, fetch_subgraph, like_contains_pattern
 from naijaledger.graph.subgraph_filters import collapse_search_hits, collect_bounded_nodes
 
 
@@ -172,6 +172,93 @@ def test_kind_and_state_query_before_limit_on_fake_driver() -> None:
     assert all(
         node.get("state_code") in {None, "EK"} or node["kind"] == "party" for node in ekiti["nodes"]
     )
+
+
+def _query_is_bounded(query: str) -> bool:
+    return "LIMIT" in query
+
+
+def test_sample_and_seed_reads_use_bounded_bolt_queries() -> None:
+    agency = party("a1", "Works")
+    road = tender("t1", "Road works", state_code="EK")
+    driver = FakeGraphDriver([agency, road], [rel(agency, road, "ISSUED", 1)])
+
+    fetch_subgraph(driver, limit=10)
+    sample_queries = [query for query, _params in driver.session().queries]
+    assert sample_queries
+    assert all(_query_is_bounded(query) for query in sample_queries)
+    assert not any("nl:node_page" in query for query in sample_queries)
+
+    driver.session().queries.clear()
+    fetch_subgraph(driver, seed_id="a1", limit=10)
+    seed_queries = [query for query, _params in driver.session().queries]
+    assert seed_queries
+    assert all(_query_is_bounded(query) for query in seed_queries)
+    assert any("nl:seed" in query or "nl:ego" in query for query in seed_queries)
+    assert not any("nl:rel_page" in query for query in seed_queries)
+    assert not any("nl:node_page" in query for query in seed_queries)
+
+
+def test_hub_seed_does_not_return_more_than_limit() -> None:
+    hub = party("hub", "Hub agency")
+    nodes = [hub]
+    relationships = []
+    for index in range(30):
+        road = tender(f"t{index}", f"Road {index}")
+        nodes.append(road)
+        relationships.append(rel(hub, road, "ISSUED", index))
+    driver = FakeGraphDriver(nodes, relationships)
+    doc = fetch_subgraph(driver, seed_id="hub", limit=3)
+    assert len(doc["nodes"]) <= 3
+    ego_limits = [
+        params.get("limit") for query, params in driver.session().queries if "nl:ego" in query
+    ]
+    assert ego_limits
+    assert all(isinstance(limit, int) and limit <= 200 for limit in ego_limits)
+
+
+def test_neighbour_kept_for_link_counts_toward_limit() -> None:
+    issuer = party("p-issuer", "Issuer")
+    road = tender("t-road", "Road")
+    driver = FakeGraphDriver([issuer, road], [rel(issuer, road, "ISSUED", 1)])
+    capped = fetch_subgraph(driver, kind=["tender"], limit=1)
+    assert len(capped["nodes"]) == 1
+    assert capped["nodes"][0]["id"] == "t-road"
+    with_neighbour = fetch_subgraph(driver, kind=["tender"], limit=2)
+    assert {node["id"] for node in with_neighbour["nodes"]} == {"t-road", "p-issuer"}
+    assert len(with_neighbour["nodes"]) <= 2
+
+
+def test_state_ek_inherits_award_and_contract_and_drops_lagos() -> None:
+    ek_agency = party("ek-agency", "Ekiti Works")
+    ek_tender = tender("ek-tender", "Ekiti road", state_code="EK")
+    ek_award = award("ek-award")
+    ek_contract = contract("ek-contract")
+    lagos_supplier = party("la-supplier", "Lagos supplier")
+    lagos_award = award("la-award")
+    driver = FakeGraphDriver(
+        [ek_agency, ek_tender, ek_award, ek_contract, lagos_supplier, lagos_award],
+        [
+            rel(ek_agency, ek_tender, "ISSUED", 1),
+            rel(ek_tender, ek_award, "RESULTED_IN", 2),
+            rel(ek_contract, ek_award, "FROM_AWARD", 3),
+            rel(lagos_award, lagos_supplier, "AWARDED_TO", 4),
+        ],
+    )
+    doc = fetch_subgraph(driver, state="EK", limit=20)
+    ids = {node["id"] for node in doc["nodes"]}
+    assert "ek-award" in ids
+    assert "ek-contract" in ids
+    assert "ek-tender" in ids
+    assert "ek-agency" in ids
+    assert "la-award" not in ids
+    assert "la-supplier" not in ids
+
+
+def test_like_contains_pattern_escapes_wildcards() -> None:
+    assert like_contains_pattern("100%") == r"%100\%%"
+    assert like_contains_pattern("a_b") == r"%a\_b%"
+    assert like_contains_pattern(r"a\b") == r"%a\\b%"
 
 
 def test_unknown_state_is_empty_live() -> None:

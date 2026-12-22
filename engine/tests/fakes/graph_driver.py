@@ -23,6 +23,15 @@ class FakeNode:
         return self._props.get(key, default)
 
 
+def _page(rows: list[Any], params: dict[str, Any]) -> list[Any]:
+    skip = int(params.get("skip") or 0)
+    limit = params.get("limit")
+    sliced = rows[skip:]
+    if limit is None:
+        return sliced
+    return sliced[: int(limit)]
+
+
 class FakeGraphSession:
     def __init__(
         self,
@@ -34,6 +43,7 @@ class FakeGraphSession:
         self._nodes = {str(node["id"]): node for node in nodes}
         self._relationships = relationships
         self._search_error = search_error
+        self.queries: list[tuple[str, dict[str, Any]]] = []
 
     def __enter__(self) -> FakeGraphSession:
         return self
@@ -43,44 +53,80 @@ class FakeGraphSession:
 
     def run(self, query: str, **params: Any) -> list[dict[str, Any]]:
         text = " ".join(str(query).split())
-        if "MATCH (a)-[r]->(b)" in text:
-            return [
-                {
-                    "a": rel["start"],
-                    "b": rel["end"],
-                    "rel_type": rel["rel_type"],
-                    "rid": rel["rid"],
-                }
-                for rel in self._relationships
-            ]
-        if "MATCH (seed" in text:
-            return self._ego(str(params.get("id", "")))
-        if "CONTAINS" in text:
-            if self._search_error is not None:
-                raise self._search_error
-            needle = str(params.get("q", "")).casefold()
-            hits = []
-            for node in self._nodes.values():
-                haystacks = [
-                    str(node.get("name") or ""),
-                    str(node.get("canonical_name") or ""),
-                    str(node.get("title") or ""),
-                    str(node.get("ocid") or ""),
-                    str(node.get("id") or ""),
-                ]
-                if any(needle in value.casefold() for value in haystacks if value):
-                    hits.append({"n": node})
-            return hits
-        if "MATCH (n)" in text:
-            return [{"n": node} for node in self._nodes.values()]
+        self.queries.append((text, dict(params)))
+        if "nl:rel_exists" in text:
+            return self._rel_exists()
+        if "nl:rel_page" in text:
+            return self._rel_page(params)
+        if "nl:rel_among" in text:
+            return self._rel_among(params)
+        if "nl:seed" in text:
+            return self._seed(str(params.get("id", "")))
+        if "nl:ego" in text:
+            return self._ego(str(params.get("id", "")), params)
+        if "nl:search" in text:
+            return self._search(params)
+        if "nl:node_page" in text:
+            return self._node_page(params)
+        if "nl:award_tenders" in text:
+            return self._award_tenders(params)
+        if "nl:contract_awards" in text:
+            return self._contract_awards(params)
+        if "nl:award_contracts" in text:
+            return self._award_contracts(params)
+        if "nl:tender_awards" in text:
+            return self._tender_awards(params)
+        if "nl:neighbours" in text:
+            return self._neighbours(params)
         return []
 
-    def _ego(self, seed_id: str) -> list[dict[str, Any]]:
+    def _ordered_rels(self) -> list[dict[str, Any]]:
+        return sorted(
+            self._relationships,
+            key=lambda rel: (
+                str(rel["rel_type"]),
+                str(rel["start"]["id"]),
+                str(rel["end"]["id"]),
+            ),
+        )
+
+    def _rel_row(self, rel: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "a": rel["start"],
+            "b": rel["end"],
+            "rel_type": rel["rel_type"],
+            "rid": rel["rid"],
+        }
+
+    def _rel_exists(self) -> list[dict[str, Any]]:
+        for rel in self._relationships:
+            return [{"rel_type": rel["rel_type"]}]
+        return []
+
+    def _rel_page(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        return [self._rel_row(rel) for rel in _page(self._ordered_rels(), params)]
+
+    def _rel_among(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        ids = {str(item) for item in params.get("ids") or []}
+        rows = [
+            rel
+            for rel in self._ordered_rels()
+            if str(rel["start"]["id"]) in ids and str(rel["end"]["id"]) in ids
+        ]
+        return [self._rel_row(rel) for rel in _page(rows, params)]
+
+    def _seed(self, seed_id: str) -> list[dict[str, Any]]:
+        seed = self._nodes.get(seed_id)
+        if seed is None:
+            return []
+        return [{"seed": seed}]
+
+    def _ego(self, seed_id: str, params: dict[str, Any]) -> list[dict[str, Any]]:
         seed = self._nodes.get(seed_id)
         if seed is None:
             return []
         rows: list[dict[str, Any]] = []
-        for rel in self._relationships:
+        for rel in self._ordered_rels():
             start = rel["start"]
             end = rel["end"]
             if str(start["id"]) != seed_id and str(end["id"]) != seed_id:
@@ -97,19 +143,122 @@ class FakeGraphSession:
                     "rid": rel["rid"],
                 }
             )
-        if not rows:
-            rows.append(
-                {
-                    "seed": seed,
-                    "r": None,
-                    "m": None,
-                    "start_n": None,
-                    "end_n": None,
-                    "rel_type": None,
-                    "rid": None,
-                }
-            )
-        return rows
+        return _page(rows, params)
+
+    def _search(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        if self._search_error is not None:
+            raise self._search_error
+        needle = str(params.get("q", "")).casefold()
+        hits = []
+        for node in sorted(self._nodes.values(), key=lambda item: str(item["id"])):
+            haystacks = [
+                str(node.get("name") or ""),
+                str(node.get("canonical_name") or ""),
+                str(node.get("title") or ""),
+                str(node.get("ocid") or ""),
+                str(node.get("id") or ""),
+            ]
+            if any(needle in value.casefold() for value in haystacks if value):
+                hits.append({"n": node})
+        return _page(hits, params)
+
+    def _node_page(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        nodes = sorted(self._nodes.values(), key=lambda item: str(item["id"]))
+        return [{"n": node} for node in _page(nodes, params)]
+
+    def _award_tenders(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        ids = {str(item) for item in params.get("ids") or []}
+        rows: list[dict[str, Any]] = []
+        for rel in self._relationships:
+            if rel["rel_type"] != "RESULTED_IN":
+                continue
+            start = rel["start"]
+            end = rel["end"]
+            award = end if "Award" in end.labels else start
+            tender_node = start if "Tender" in start.labels else end
+            if str(award["id"]) in ids and "Award" in award.labels:
+                rows.append(
+                    {
+                        "award_id": str(award["id"]),
+                        "tender_id": str(tender_node["id"]),
+                        "state_code": tender_node.get("state_code"),
+                        "tender": tender_node,
+                    }
+                )
+        return _page(rows, params)
+
+    def _contract_awards(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        ids = {str(item) for item in params.get("ids") or []}
+        rows: list[dict[str, Any]] = []
+        for rel in self._relationships:
+            if rel["rel_type"] != "FROM_AWARD":
+                continue
+            start = rel["start"]
+            end = rel["end"]
+            contract_node = start if "Contract" in start.labels else end
+            award_node = end if "Award" in end.labels else start
+            if str(contract_node["id"]) in ids and "Contract" in contract_node.labels:
+                rows.append(
+                    {
+                        "contract_id": str(contract_node["id"]),
+                        "award_id": str(award_node["id"]),
+                        "award": award_node,
+                        "contract": contract_node,
+                    }
+                )
+        return _page(rows, params)
+
+    def _award_contracts(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        ids = {str(item) for item in params.get("ids") or []}
+        rows: list[dict[str, Any]] = []
+        for rel in self._relationships:
+            if rel["rel_type"] != "FROM_AWARD":
+                continue
+            start = rel["start"]
+            end = rel["end"]
+            contract_node = start if "Contract" in start.labels else end
+            award_node = end if "Award" in end.labels else start
+            if str(award_node["id"]) in ids and "Award" in award_node.labels:
+                rows.append(
+                    {
+                        "contract_id": str(contract_node["id"]),
+                        "award_id": str(award_node["id"]),
+                        "award": award_node,
+                        "contract": contract_node,
+                    }
+                )
+        return _page(rows, params)
+
+    def _tender_awards(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        ids = {str(item) for item in params.get("ids") or []}
+        rows: list[dict[str, Any]] = []
+        for rel in self._relationships:
+            if rel["rel_type"] != "RESULTED_IN":
+                continue
+            start = rel["start"]
+            end = rel["end"]
+            tender_node = start if "Tender" in start.labels else end
+            award_node = end if "Award" in end.labels else start
+            if str(tender_node["id"]) in ids:
+                rows.append(
+                    {
+                        "tender_id": str(tender_node["id"]),
+                        "award": award_node,
+                    }
+                )
+        return _page(rows, params)
+
+    def _neighbours(self, params: dict[str, Any]) -> list[dict[str, Any]]:
+        ids = {str(item) for item in params.get("ids") or []}
+        rows: list[dict[str, Any]] = []
+        for rel in self._ordered_rels():
+            start = rel["start"]
+            end = rel["end"]
+            if str(start["id"]) in ids:
+                rows.append({"id": str(start["id"]), "n": end})
+            if str(end["id"]) in ids:
+                rows.append({"id": str(end["id"]), "n": start})
+        return _page(rows, params)
 
 
 class FakeGraphDriver:

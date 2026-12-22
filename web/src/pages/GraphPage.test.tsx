@@ -182,6 +182,8 @@ describe("Graph archive filters", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Search archive" }));
     expect(await screen.findByRole("button", { name: /Market road/i })).toBeTruthy();
+    expect(screen.queryByText(/no stored connections match these filters/i)).toBeNull();
+    expect(await screen.findByText(/several archive records match\. choose one/i)).toBeTruthy();
     expect(subgraphUrls(fetchMock).some((url) => url.includes("q=Market"))).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: /Market road/i }));
     await waitFor(() => {

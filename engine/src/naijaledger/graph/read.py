@@ -19,6 +19,7 @@ from naijaledger.graph.subgraph_filters import (
     node_matches_filters,
     ordered_search_matches,
     parse_kind_filters,
+    relationship_is_candidate,
     seed_id_from_collapsed_key,
     trim_query_text,
 )
@@ -27,6 +28,10 @@ GraphNodeKind = Literal["party", "tender", "award", "contract"]
 
 _DEFAULT_LIMIT = 80
 _MAX_LIMIT = 200
+_SEARCH_HIT_CAP = 80
+_LINK_CAP = 800
+_HOP_CAP = 400
+_NEIGHBOUR_PAGE = 40
 
 _SEED_LABEL_FILTER = (
     "seed:Agency OR seed:Company OR seed:Person OR seed:Tender OR seed:Award OR seed:Contract"
@@ -215,15 +220,8 @@ def fetch_subgraph(
         )
 
     with driver.session() as session:
-        relationships = _fetch_relationships(session)
-        isolated_nodes = _fetch_nodes(session)
-        in_state_ids = (
-            _in_state_ids(
-                relationships,
-                isolated_nodes,
-                state_code=normalised_state,
-                connection=connection,
-            )
+        state_index = (
+            _StateIndex(session, state_code=normalised_state, connection=connection)
             if normalised_state
             else None
         )
@@ -233,7 +231,7 @@ def fetch_subgraph(
                 session,
                 seed_id=seed_id,
                 kinds=kinds,
-                in_state_ids=in_state_ids,
+                state_index=state_index,
                 limit=capped,
                 filters_applied=filters_applied,
             )
@@ -243,8 +241,6 @@ def fetch_subgraph(
                 hits, tender_ids = _search_archive(
                     session,
                     query=trimmed_q,
-                    nodes=isolated_nodes,
-                    relationships=relationships,
                     connection=connection,
                 )
             except SearchStoreUnavailable:
@@ -275,16 +271,15 @@ def fetch_subgraph(
                 session,
                 seed_id=chosen,
                 kinds=kinds,
-                in_state_ids=in_state_ids,
+                state_index=state_index,
                 limit=capped,
                 filters_applied=filters_applied,
             )
 
-        nodes, links = collect_bounded_nodes(
-            relationships,
-            isolated_nodes,
+        nodes, links = _bounded_sample(
+            session,
             kinds=kinds,
-            in_state_ids=in_state_ids,
+            state_index=state_index,
             limit=capped,
         )
         return _live_document(
@@ -337,6 +332,12 @@ def search_unavailable_subgraph(
     }
 
 
+def like_contains_pattern(query: str) -> str:
+    """Literal contains pattern: escape LIKE wildcards in the reader query."""
+    escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
 def _filters_applied(
     *,
     kinds: frozenset[GraphNodeKind] | None,
@@ -344,13 +345,12 @@ def _filters_applied(
     q: str | None,
     seed_id: str | None,
 ) -> dict[str, Any]:
-    payload: dict[str, Any] = {
+    return {
         "kind": sorted(kinds) if kinds else None,
         "state": state,
         "q": q,
         "seed_id": seed_id,
     }
-    return payload
 
 
 def _live_document(
@@ -379,16 +379,289 @@ def _live_document(
     return doc
 
 
+def _page_size(limit: int) -> int:
+    return max(20, min(max(limit, 1) * 2, _MAX_LIMIT))
+
+
+def _ids_in_state(
+    state_index: _StateIndex | None,
+    nodes: list[dict[str, Any]],
+) -> frozenset[str] | None:
+    if state_index is None:
+        return None
+    return state_index.ids_for(nodes)
+
+
+class _StateIndex:
+    """Resolve in-state membership from bounded hop reads, not a full projection dump."""
+
+    def __init__(
+        self,
+        session: Any,
+        *,
+        state_code: str,
+        connection: Connection | None,
+    ) -> None:
+        self._session = session
+        self._state_code = state_code
+        self._cache: dict[str, bool] = {}
+        self._postgres_ids = (
+            _postgres_inherited_ids(connection, state_code) if connection is not None else set()
+        )
+
+    def ids_for(self, nodes: list[dict[str, Any]]) -> frozenset[str]:
+        self._resolve(nodes)
+        return frozenset(node_id for node_id, ok in self._cache.items() if ok)
+
+    def _resolve(self, nodes: list[dict[str, Any]]) -> None:
+        pending = [node for node in nodes if str(node["id"]) not in self._cache]
+        if not pending:
+            return
+        for node in pending:
+            node_id = str(node["id"])
+            if node_id in self._postgres_ids:
+                self._cache[node_id] = True
+                continue
+            if node["kind"] == "tender":
+                self._cache[node_id] = str(node.get("state_code") or "").upper() == self._state_code
+        award_ids = [
+            str(node["id"])
+            for node in pending
+            if node["kind"] == "award" and str(node["id"]) not in self._cache
+        ]
+        if award_ids:
+            self._resolve_awards(award_ids)
+        contract_ids = [
+            str(node["id"])
+            for node in pending
+            if node["kind"] == "contract" and str(node["id"]) not in self._cache
+        ]
+        if contract_ids:
+            self._resolve_contracts(contract_ids)
+        party_nodes = [
+            node
+            for node in pending
+            if node["kind"] == "party" and str(node["id"]) not in self._cache
+        ]
+        if party_nodes:
+            self._resolve_parties(party_nodes)
+        for node in pending:
+            self._cache.setdefault(str(node["id"]), False)
+
+    def _resolve_awards(self, award_ids: list[str]) -> None:
+        skip = 0
+        while True:
+            rows = list(
+                self._session.run(
+                    """
+                    /* nl:award_tenders */
+                    MATCH (t:Tender)-[r:RESULTED_IN]-(a:Award)
+                    WHERE a.id IN $ids
+                    RETURN a.id AS award_id, t.id AS tender_id,
+                           t.state_code AS state_code, t AS tender
+                    SKIP $skip
+                    LIMIT $limit
+                    """,
+                    ids=award_ids,
+                    skip=skip,
+                    limit=_HOP_CAP,
+                )
+            )
+            for record in rows:
+                award_id = str(record["award_id"])
+                tender = public_node_from_bolt(record["tender"])
+                state_code = record.get("state_code")
+                in_state = (
+                    str(state_code or "").upper() == self._state_code
+                    or str(record["tender_id"]) in self._postgres_ids
+                    or (
+                        tender is not None
+                        and str(tender.get("state_code") or "").upper() == self._state_code
+                    )
+                )
+                if in_state:
+                    self._cache[award_id] = True
+                    self._cache[str(record["tender_id"])] = True
+                else:
+                    self._cache.setdefault(award_id, False)
+            if len(rows) < _HOP_CAP:
+                break
+            skip += _HOP_CAP
+        for award_id in award_ids:
+            self._cache.setdefault(award_id, False)
+
+    def _resolve_contracts(self, contract_ids: list[str]) -> None:
+        skip = 0
+        award_for_contract: dict[str, str] = {}
+        while True:
+            rows = list(
+                self._session.run(
+                    """
+                    /* nl:contract_awards */
+                    MATCH (c:Contract)-[r:FROM_AWARD]-(a:Award)
+                    WHERE c.id IN $ids
+                    RETURN c.id AS contract_id, a.id AS award_id, a AS award
+                    SKIP $skip
+                    LIMIT $limit
+                    """,
+                    ids=contract_ids,
+                    skip=skip,
+                    limit=_HOP_CAP,
+                )
+            )
+            awards: list[dict[str, Any]] = []
+            for record in rows:
+                contract_id = str(record["contract_id"])
+                award_id = str(record["award_id"])
+                award_for_contract[contract_id] = award_id
+                public_award = public_node_from_bolt(record["award"])
+                if public_award is not None:
+                    awards.append(public_award)
+            if awards:
+                self._resolve(awards)
+            if len(rows) < _HOP_CAP:
+                break
+            skip += _HOP_CAP
+        for contract_id in contract_ids:
+            linked_award = award_for_contract.get(contract_id)
+            inherited = bool(linked_award and self._cache.get(linked_award)) or (
+                contract_id in self._postgres_ids
+            )
+            self._cache[contract_id] = inherited
+
+    def _resolve_parties(self, party_nodes: list[dict[str, Any]]) -> None:
+        remaining = {str(node["id"]) for node in party_nodes}
+        skip = 0
+        while remaining:
+            rows = list(
+                self._session.run(
+                    f"""
+                    /* nl:neighbours */
+                    MATCH (p)-[r]-(n)
+                    WHERE p.id IN $ids
+                      AND type(r) IN $rel_types
+                      AND ({_NEIGHBOR_LABEL_FILTER})
+                    RETURN p.id AS id, n
+                    SKIP $skip
+                    LIMIT $limit
+                    """,
+                    ids=list(remaining),
+                    rel_types=list(ALLOWED_REL_TYPES),
+                    skip=skip,
+                    limit=_NEIGHBOUR_PAGE,
+                )
+            )
+            neighbours: list[dict[str, Any]] = []
+            seen_for_party: dict[str, list[dict[str, Any]]] = {
+                party_id: [] for party_id in remaining
+            }
+            for record in rows:
+                party_id = str(record["id"])
+                public = public_node_from_bolt(record["n"])
+                if public is None:
+                    continue
+                neighbours.append(public)
+                seen_for_party.setdefault(party_id, []).append(public)
+            non_party = [node for node in neighbours if node["kind"] != "party"]
+            if non_party:
+                self._resolve(non_party)
+            for party_id, linked in seen_for_party.items():
+                if party_id not in remaining:
+                    continue
+                in_state_neighbour = any(
+                    self._cache.get(str(node["id"])) for node in linked if node["kind"] != "party"
+                )
+                if in_state_neighbour:
+                    self._cache[party_id] = True
+                    remaining.discard(party_id)
+            if len(rows) < _NEIGHBOUR_PAGE:
+                break
+            skip += _NEIGHBOUR_PAGE
+        for party_id in remaining:
+            self._cache.setdefault(party_id, False)
+
+
+def _bounded_sample(
+    session: Any,
+    *,
+    kinds: frozenset[GraphNodeKind] | None,
+    state_index: _StateIndex | None,
+    limit: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if not _has_allowlisted_rel(session):
+        return _isolated_sample(session, kinds=kinds, state_index=state_index, limit=limit)
+
+    page_size = _page_size(limit)
+    skip = 0
+    candidate_rels: list[dict[str, Any]] = []
+    matching_ids: dict[str, dict[str, Any]] = {}
+    while True:
+        page = _rel_page(session, skip=skip, limit=page_size)
+        if not page:
+            break
+        skip += len(page)
+        endpoints = _neighbour_nodes(page)
+        in_state_ids = _ids_in_state(state_index, endpoints)
+        for rel in page:
+            if relationship_is_candidate(
+                rel["start"], rel["end"], kinds=kinds, in_state_ids=in_state_ids
+            ):
+                candidate_rels.append(rel)
+                for endpoint in (rel["start"], rel["end"]):
+                    if node_matches_filters(endpoint, kinds=kinds, in_state_ids=in_state_ids):
+                        matching_ids[str(endpoint["id"])] = endpoint
+        if len(matching_ids) >= limit:
+            break
+        if len(page) < page_size:
+            break
+
+    in_state_ids = _ids_in_state(state_index, _neighbour_nodes(candidate_rels))
+    nodes, _unused_links = collect_bounded_nodes(
+        candidate_rels,
+        [],
+        kinds=kinds,
+        in_state_ids=in_state_ids,
+        limit=limit,
+    )
+    links = _links_among(session, [str(node["id"]) for node in nodes])
+    return nodes, links
+
+
+def _isolated_sample(
+    session: Any,
+    *,
+    kinds: frozenset[GraphNodeKind] | None,
+    state_index: _StateIndex | None,
+    limit: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    page_size = _page_size(limit)
+    skip = 0
+    isolated: list[dict[str, Any]] = []
+    while len(isolated) < limit:
+        page = _node_page(session, skip=skip, limit=page_size)
+        if not page:
+            break
+        skip += len(page)
+        in_state_ids = _ids_in_state(state_index, page)
+        for node in page:
+            if node_matches_filters(node, kinds=kinds, in_state_ids=in_state_ids):
+                isolated.append(node)
+                if len(isolated) >= limit:
+                    break
+        if len(page) < page_size:
+            break
+    return isolated[:limit], []
+
+
 def _seeded_document(
     session: Any,
     *,
     seed_id: str,
     kinds: frozenset[GraphNodeKind] | None,
-    in_state_ids: frozenset[str] | None,
+    state_index: _StateIndex | None,
     limit: int,
     filters_applied: dict[str, Any],
 ) -> dict[str, Any]:
-    seed, neighbourhood, links = _ego_records(session, seed_id=seed_id)
     empty = _live_document(
         doc_id=f"live-{seed_id}",
         title=f"Neighborhood of {seed_id}",
@@ -396,13 +669,59 @@ def _seeded_document(
         links=[],
         filters_applied=filters_applied,
     )
+    seed = _fetch_seed(session, seed_id)
     if seed is None:
         return empty
+    in_state_ids = _ids_in_state(state_index, [seed])
     if not node_matches_filters(seed, kinds=kinds, in_state_ids=in_state_ids):
         return empty
+
+    page_size = _page_size(limit)
+    skip = 0
+    neighbourhood: list[dict[str, Any]] = []
+    while True:
+        page_rels, _page_links = _ego_page(session, seed_id=seed_id, skip=skip, limit=page_size)
+        if not page_rels:
+            break
+        skip += len(page_rels)
+        neighbourhood.extend(page_rels)
+        neighbour_nodes = [
+            seed,
+            *[node for node in _neighbour_nodes(neighbourhood) if node["id"] != seed["id"]],
+        ]
+        in_state_ids = _ids_in_state(state_index, neighbour_nodes)
+        nodes, kept_links = collect_bounded_nodes(
+            neighbourhood,
+            neighbour_nodes,
+            kinds=kinds,
+            in_state_ids=in_state_ids,
+            limit=limit,
+        )
+        if seed["id"] not in {node["id"] for node in nodes}:
+            nodes = [seed, *nodes][:limit]
+            kept_ids = {node["id"] for node in nodes}
+            kept_links = [
+                link
+                for link in kept_links
+                if link["source"] in kept_ids and link["target"] in kept_ids
+            ]
+        if len(nodes) >= limit or len(page_rels) < page_size:
+            return _live_document(
+                doc_id=f"live-{seed_id}",
+                title=f"Neighborhood of {seed_id}",
+                nodes=nodes[:limit],
+                links=kept_links,
+                filters_applied=filters_applied,
+            )
+
+    neighbour_nodes = [
+        seed,
+        *[node for node in _neighbour_nodes(neighbourhood) if node["id"] != seed["id"]],
+    ]
+    in_state_ids = _ids_in_state(state_index, neighbour_nodes)
     nodes, kept_links = collect_bounded_nodes(
         neighbourhood,
-        [seed, *[node for node in _neighbour_nodes(neighbourhood) if node["id"] != seed["id"]]],
+        neighbour_nodes if neighbourhood else [seed],
         kinds=kinds,
         in_state_ids=in_state_ids,
         limit=limit,
@@ -411,11 +730,7 @@ def _seeded_document(
         nodes = [seed, *nodes][:limit]
         kept_ids = {node["id"] for node in nodes}
         kept_links = [
-            link
-            for link in links
-            if link["source"] in kept_ids
-            and link["target"] in kept_ids
-            and link["rel_type"] in ALLOWED_REL_TYPE_SET
+            link for link in kept_links if link["source"] in kept_ids and link["target"] in kept_ids
         ]
     return _live_document(
         doc_id=f"live-{seed_id}",
@@ -434,38 +749,96 @@ def _neighbour_nodes(relationships: list[dict[str, Any]]) -> list[dict[str, Any]
     return list(nodes.values())
 
 
-def _fetch_relationships(session: Any) -> list[dict[str, Any]]:
+def _has_allowlisted_rel(session: Any) -> bool:
     result = session.run(
         f"""
+        /* nl:rel_exists */
+        MATCH (a)-[r]->(b)
+        WHERE type(r) IN $rel_types
+          AND ({_START_LABEL_FILTER})
+          AND ({_END_LABEL_FILTER})
+        RETURN type(r) AS rel_type
+        LIMIT 1
+        """,
+        rel_types=list(ALLOWED_REL_TYPES),
+    )
+    return any(True for _record in result)
+
+
+def _rel_page(session: Any, *, skip: int, limit: int) -> list[dict[str, Any]]:
+    result = session.run(
+        f"""
+        /* nl:rel_page */
         MATCH (a)-[r]->(b)
         WHERE type(r) IN $rel_types
           AND ({_START_LABEL_FILTER})
           AND ({_END_LABEL_FILTER})
         RETURN a, b, type(r) AS rel_type, id(r) AS rid
         ORDER BY type(r), a.id, b.id
+        SKIP $skip
+        LIMIT $limit
         """,
         rel_types=list(ALLOWED_REL_TYPES),
+        skip=skip,
+        limit=limit,
     )
-    relationships: list[dict[str, Any]] = []
-    for record in result:
-        start = public_node_from_bolt(record["a"])
-        end = public_node_from_bolt(record["b"])
-        if start is None or end is None:
+    return _relationships_from_records(result)
+
+
+def _links_among(session: Any, node_ids: list[str]) -> list[dict[str, Any]]:
+    if not node_ids:
+        return []
+    result = session.run(
+        f"""
+        /* nl:rel_among */
+        MATCH (a)-[r]->(b)
+        WHERE type(r) IN $rel_types
+          AND a.id IN $ids
+          AND b.id IN $ids
+          AND ({_START_LABEL_FILTER})
+          AND ({_END_LABEL_FILTER})
+        RETURN a, b, type(r) AS rel_type, id(r) AS rid
+        ORDER BY type(r), a.id, b.id
+        LIMIT $limit
+        """,
+        rel_types=list(ALLOWED_REL_TYPES),
+        ids=node_ids,
+        limit=_LINK_CAP,
+    )
+    links: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for rel in _relationships_from_records(result):
+        source = str(rel["start"]["id"])
+        target = str(rel["end"]["id"])
+        rel_type = str(rel["rel_type"])
+        link_id = f"{rel_type}:{source}:{target}:{rel['rid']}"
+        if link_id in seen:
             continue
-        relationships.append(
+        seen.add(link_id)
+        links.append(
             {
-                "start": start,
-                "end": end,
-                "rel_type": str(record["rel_type"]),
-                "rid": record["rid"],
+                "id": link_id,
+                "source": source,
+                "target": target,
+                "rel_type": rel_type,
             }
         )
-    return relationships
+    return links
 
 
-def _fetch_nodes(session: Any) -> list[dict[str, Any]]:
+def _node_page(session: Any, *, skip: int, limit: int) -> list[dict[str, Any]]:
     result = session.run(
-        f"MATCH (n) WHERE {_NODE_LABEL_FILTER} RETURN n ORDER BY n.id",
+        f"""
+        /* nl:node_page */
+        MATCH (n)
+        WHERE {_NODE_LABEL_FILTER}
+        RETURN n
+        ORDER BY n.id
+        SKIP $skip
+        LIMIT $limit
+        """,
+        skip=skip,
+        limit=limit,
     )
     nodes: list[dict[str, Any]] = []
     for record in result:
@@ -475,30 +848,50 @@ def _fetch_nodes(session: Any) -> list[dict[str, Any]]:
     return nodes
 
 
-def _ego_records(
-    session: Any,
-    *,
-    seed_id: str,
-) -> tuple[dict[str, Any] | None, list[dict[str, Any]], list[dict[str, Any]]]:
+def _fetch_seed(session: Any, seed_id: str) -> dict[str, Any] | None:
     result = session.run(
         f"""
+        /* nl:seed */
         MATCH (seed {{id: $id}})
         WHERE {_SEED_LABEL_FILTER}
-        OPTIONAL MATCH (seed)-[r]-(m)
-        WHERE m IS NULL OR ({_NEIGHBOR_LABEL_FILTER})
-        RETURN seed, r, m,
-               startNode(r) AS start_n, endNode(r) AS end_n,
-               type(r) AS rel_type, id(r) AS rid
+        RETURN seed
+        LIMIT 1
         """,
         id=seed_id,
     )
-    seed: dict[str, Any] | None = None
+    for record in result:
+        return public_node_from_bolt(record["seed"])
+    return None
+
+
+def _ego_page(
+    session: Any,
+    *,
+    seed_id: str,
+    skip: int,
+    limit: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    result = session.run(
+        f"""
+        /* nl:ego */
+        MATCH (seed {{id: $id}})
+        WHERE {_SEED_LABEL_FILTER}
+        MATCH (seed)-[r]-(m)
+        WHERE {_NEIGHBOR_LABEL_FILTER}
+        RETURN seed, r, m,
+               startNode(r) AS start_n, endNode(r) AS end_n,
+               type(r) AS rel_type, id(r) AS rid
+        ORDER BY type(r), startNode(r).id, endNode(r).id
+        SKIP $skip
+        LIMIT $limit
+        """,
+        id=seed_id,
+        skip=skip,
+        limit=limit,
+    )
     relationships: list[dict[str, Any]] = []
     links: list[dict[str, Any]] = []
     for record in result:
-        public_seed = public_node_from_bolt(record["seed"])
-        if public_seed is not None:
-            seed = public_seed
         if record["r"] is None or record["m"] is None:
             continue
         start = public_node_from_bolt(record["start_n"])
@@ -517,47 +910,25 @@ def _ego_records(
                 "rel_type": rel_type,
             }
         )
-    return seed, relationships, links
+    return relationships, links
 
 
-def _in_state_ids(
-    relationships: list[dict[str, Any]],
-    nodes: list[dict[str, Any]],
-    *,
-    state_code: str,
-    connection: Connection | None,
-) -> frozenset[str]:
-    in_state: set[str] = set()
-    for node in nodes:
-        if node["kind"] == "tender" and str(node.get("state_code") or "").upper() == state_code:
-            in_state.add(str(node["id"]))
-    tender_ids = set(in_state)
-    award_ids: set[str] = set()
-    for rel in relationships:
-        if rel["rel_type"] == "RESULTED_IN" and str(rel["start"]["id"]) in tender_ids:
-            award_ids.add(str(rel["end"]["id"]))
-        if rel["rel_type"] == "RESULTED_IN" and str(rel["end"]["id"]) in tender_ids:
-            award_ids.add(str(rel["start"]["id"]))
-    in_state.update(award_ids)
-    for rel in relationships:
-        if rel["rel_type"] != "FROM_AWARD":
+def _relationships_from_records(result: Any) -> list[dict[str, Any]]:
+    relationships: list[dict[str, Any]] = []
+    for record in result:
+        start = public_node_from_bolt(record["a"])
+        end = public_node_from_bolt(record["b"])
+        if start is None or end is None:
             continue
-        start_id = str(rel["start"]["id"])
-        end_id = str(rel["end"]["id"])
-        if start_id in award_ids:
-            in_state.add(end_id)
-        if end_id in award_ids:
-            in_state.add(start_id)
-    if connection is not None:
-        in_state.update(_postgres_inherited_ids(connection, state_code))
-    for rel in relationships:
-        start = rel["start"]
-        end = rel["end"]
-        if start["kind"] == "party" and str(end["id"]) in in_state:
-            in_state.add(str(start["id"]))
-        if end["kind"] == "party" and str(start["id"]) in in_state:
-            in_state.add(str(end["id"]))
-    return frozenset(in_state)
+        relationships.append(
+            {
+                "start": start,
+                "end": end,
+                "rel_type": str(record["rel_type"]),
+                "rid": record["rid"],
+            }
+        )
+    return relationships
 
 
 def _postgres_inherited_ids(connection: Connection, state_code: str) -> set[str]:
@@ -602,11 +973,8 @@ def _search_archive(
     session: Any,
     *,
     query: str,
-    nodes: list[dict[str, Any]],
-    relationships: list[dict[str, Any]],
     connection: Connection | None,
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
-    tender_ids = _tender_ids_by_record(relationships)
     hits: dict[str, dict[str, Any]] = {}
 
     def add_hit(node: dict[str, Any]) -> None:
@@ -616,47 +984,31 @@ def _search_archive(
             "name": node["name"],
         }
 
-    node_by_id = {str(node["id"]): node for node in nodes}
     try:
         cypher_hits = _search_memgraph(session, query)
     except Exception as exc:
         raise SearchStoreUnavailable("memgraph search failed") from exc
     for node in cypher_hits:
         add_hit(node)
-        node_by_id[str(node["id"])] = node
-    for node in node_by_id.values():
-        if _node_matches_query(node, query):
-            add_hit(node)
 
-    matching_tenders = [
-        node
-        for node in node_by_id.values()
+    matching_tender_ids = {
+        str(node["id"])
+        for node in cypher_hits
         if node["kind"] == "tender"
         and (
             archive_text_matches(str(node.get("name") or ""), query)
             or archive_text_matches(str(node.get("ocid") or ""), query)
         )
-    ]
-    matching_tender_ids = {str(node["id"]) for node in matching_tenders}
-    for rel in relationships:
-        start = rel["start"]
-        end = rel["end"]
-        if rel["rel_type"] == "RESULTED_IN":
-            tender = start if start["kind"] == "tender" else end
-            award = end if end["kind"] == "award" else start
-            if str(tender["id"]) in matching_tender_ids and award["kind"] == "award":
-                add_hit(award)
-        if rel["rel_type"] == "FROM_AWARD":
-            award = start if start["kind"] == "award" else end
-            contract = end if end["kind"] == "contract" else start
-            award_tender = tender_ids.get(str(award["id"]))
-            if award_tender in matching_tender_ids and contract["kind"] == "contract":
-                add_hit(contract)
+    }
+    tender_ids = _expand_tender_journeys(session, matching_tender_ids, add_hit)
 
     if connection is not None:
         try:
-            for hit in _search_postgres(connection, query):
+            postgres_hits = _search_postgres(connection, query)
+            for hit in postgres_hits:
                 hits[str(hit["id"])] = hit
+            postgres_tenders = {str(hit["id"]) for hit in postgres_hits if hit["kind"] == "tender"}
+            tender_ids.update(_expand_tender_journeys(session, postgres_tenders, add_hit))
         except Exception as exc:
             if not hits:
                 raise SearchStoreUnavailable("postgres search failed") from exc
@@ -664,18 +1016,67 @@ def _search_archive(
     return list(hits.values()), tender_ids
 
 
-def _node_matches_query(node: dict[str, Any], query: str) -> bool:
-    fields = (
-        str(node.get("name") or ""),
-        str(node.get("ocid") or ""),
-        str(node.get("id") or ""),
+def _expand_tender_journeys(
+    session: Any,
+    tender_ids: set[str],
+    add_hit: Any,
+) -> dict[str, str]:
+    mapping: dict[str, str] = {}
+    if not tender_ids:
+        return mapping
+    award_rows = list(
+        session.run(
+            """
+            /* nl:tender_awards */
+            MATCH (t:Tender)-[r:RESULTED_IN]-(a:Award)
+            WHERE t.id IN $ids
+            RETURN t.id AS tender_id, a AS award
+            LIMIT $limit
+            """,
+            ids=list(tender_ids),
+            limit=_HOP_CAP,
+        )
     )
-    return any(archive_text_matches(field, query) for field in fields)
+    award_ids: list[str] = []
+    for record in award_rows:
+        award_node = public_node_from_bolt(record["award"])
+        if award_node is None:
+            continue
+        tender_id = str(record["tender_id"])
+        award_id = str(award_node["id"])
+        mapping[award_id] = tender_id
+        award_ids.append(award_id)
+        add_hit(award_node)
+    if not award_ids:
+        return mapping
+    contract_rows = list(
+        session.run(
+            """
+            /* nl:award_contracts */
+            MATCH (c:Contract)-[r:FROM_AWARD]-(a:Award)
+            WHERE a.id IN $ids
+            RETURN c.id AS contract_id, a.id AS award_id, c AS contract
+            LIMIT $limit
+            """,
+            ids=award_ids,
+            limit=_HOP_CAP,
+        )
+    )
+    for record in contract_rows:
+        contract_node = public_node_from_bolt(record.get("contract"))
+        award_id = str(record["award_id"])
+        linked_tender = mapping.get(award_id)
+        if contract_node is None or linked_tender is None:
+            continue
+        mapping[str(contract_node["id"])] = linked_tender
+        add_hit(contract_node)
+    return mapping
 
 
 def _search_memgraph(session: Any, query: str) -> list[dict[str, Any]]:
     result = session.run(
         f"""
+        /* nl:search */
         MATCH (n)
         WHERE {_NODE_LABEL_FILTER}
           AND (
@@ -686,8 +1087,11 @@ def _search_memgraph(session: Any, query: str) -> list[dict[str, Any]]:
             OR toLower(toString(n.id)) CONTAINS $q
           )
         RETURN n
+        ORDER BY n.id
+        LIMIT $limit
         """,
         q=query.casefold(),
+        limit=_SEARCH_HIT_CAP,
     )
     nodes: list[dict[str, Any]] = []
     for record in result:
@@ -698,7 +1102,7 @@ def _search_memgraph(session: Any, query: str) -> list[dict[str, Any]]:
 
 
 def _search_postgres(connection: Connection, query: str) -> list[dict[str, Any]]:
-    pattern = f"%{query}%"
+    pattern = like_contains_pattern(query)
     hits: list[dict[str, Any]] = []
     party_rows = connection.execute(
         text(
@@ -706,7 +1110,7 @@ def _search_postgres(connection: Connection, query: str) -> list[dict[str, Any]]
             SELECT id, canonical_name
             FROM parties
             WHERE merged_into_id IS NULL
-              AND canonical_name ILIKE :pattern
+              AND canonical_name ILIKE :pattern ESCAPE '\\'
             """
         ),
         {"pattern": pattern},
@@ -718,7 +1122,7 @@ def _search_postgres(connection: Connection, query: str) -> list[dict[str, Any]]
             """
             SELECT id, title, ocid
             FROM tenders
-            WHERE title ILIKE :pattern OR ocid ILIKE :pattern
+            WHERE title ILIKE :pattern ESCAPE '\\' OR ocid ILIKE :pattern ESCAPE '\\'
             """
         ),
         {"pattern": pattern},
@@ -758,13 +1162,13 @@ def _search_postgres(connection: Connection, query: str) -> list[dict[str, Any]]
                 {"id": str(row[0]), "kind": "contract", "name": f"Contract · {str(row[0])[:8]}"}
             )
     award_id_rows = connection.execute(
-        text("SELECT id FROM awards WHERE id::text ILIKE :pattern"),
+        text("SELECT id FROM awards WHERE id::text ILIKE :pattern ESCAPE '\\'"),
         {"pattern": pattern},
     )
     for row in award_id_rows:
         hits.append({"id": str(row[0]), "kind": "award", "name": f"Award · {str(row[0])[:8]}"})
     contract_id_rows = connection.execute(
-        text("SELECT id FROM contracts WHERE id::text ILIKE :pattern"),
+        text("SELECT id FROM contracts WHERE id::text ILIKE :pattern ESCAPE '\\'"),
         {"pattern": pattern},
     )
     for row in contract_id_rows:
@@ -772,30 +1176,3 @@ def _search_postgres(connection: Connection, query: str) -> list[dict[str, Any]]
             {"id": str(row[0]), "kind": "contract", "name": f"Contract · {str(row[0])[:8]}"}
         )
     return hits
-
-
-def _tender_ids_by_record(relationships: list[dict[str, Any]]) -> dict[str, str]:
-    mapping: dict[str, str] = {}
-    award_to_tender: dict[str, str] = {}
-    for rel in relationships:
-        if rel["rel_type"] != "RESULTED_IN":
-            continue
-        start = rel["start"]
-        end = rel["end"]
-        if start["kind"] == "tender" and end["kind"] == "award":
-            award_to_tender[str(end["id"])] = str(start["id"])
-            mapping[str(end["id"])] = str(start["id"])
-        elif end["kind"] == "tender" and start["kind"] == "award":
-            award_to_tender[str(start["id"])] = str(end["id"])
-            mapping[str(start["id"])] = str(end["id"])
-    for rel in relationships:
-        if rel["rel_type"] != "FROM_AWARD":
-            continue
-        start = rel["start"]
-        end = rel["end"]
-        award_id = str(start["id"] if start["kind"] == "award" else end["id"])
-        contract_id = str(start["id"] if start["kind"] == "contract" else end["id"])
-        tender_id = award_to_tender.get(award_id)
-        if tender_id:
-            mapping[contract_id] = tender_id
-    return mapping

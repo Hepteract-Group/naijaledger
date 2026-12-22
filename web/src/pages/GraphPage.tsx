@@ -145,7 +145,10 @@ export function GraphPage() {
   const liveAvailable = load.kind === "live";
   const searchUnavailable = load.kind === "live" && load.searchUnavailable;
   const archiveMatches = load.kind === "live" ? load.matches : [];
-  const liveEmpty = load.kind === "live" && load.doc.nodes.length === 0 && !searchUnavailable;
+  const searchPicker =
+    load.kind === "live" && archiveMatches.length > 0 && load.doc.nodes.length === 0;
+  const liveEmpty =
+    load.kind === "live" && load.doc.nodes.length === 0 && !searchUnavailable && !searchPicker;
 
   const banner =
     load.kind === "loading"
@@ -156,9 +159,11 @@ export function GraphPage() {
           : "The live network is unavailable, so here is a labelled sample. These are not published claims."
         : searchUnavailable
           ? "Search could not look through the archive just now. The live network is still up."
-          : liveEmpty
-            ? "No stored connections match these filters."
-            : "Live network of agencies, companies, and contracts";
+          : searchPicker
+            ? "Several archive records match. Choose one to draw its stored connections."
+            : liveEmpty
+              ? "No stored connections match these filters."
+              : "Live network of agencies, companies, and contracts";
 
   const patchParams = (patch: Record<string, string | null>) => {
     const next = new URLSearchParams(params);
