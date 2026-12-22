@@ -60,7 +60,24 @@ services:
       retries: 5
       start_period: 15s
 
+  # Isolated graph for engine tests. Not started by default `docker compose up`.
+  # Separate volume; host 127.0.0.1:17687 only — does not bind 7687 or 7444.
+  memgraph-test:
+    profiles: ["test"]
+    image: memgraph/memgraph:3.8.0
+    ports:
+      - "127.0.0.1:17687:7687"
+    volumes:
+      - memgraph_test_data:/var/lib/memgraph
+    healthcheck:
+      test: ["CMD-SHELL", "echo 'RETURN 1;' | mgconsole --host 127.0.0.1 --port 7687 || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
 volumes:
   postgres_data:
   minio_data:
   memgraph_data:
+  memgraph_test_data:

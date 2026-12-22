@@ -24,9 +24,17 @@ from naijaledger.finance.demo_load_registry import (
 )
 from naijaledger.finance.loader_pacing import pace_between_publications, pacing_from_settings
 from naijaledger.finance.portal_load_cli import PortalSource, run_portal_vertical_slice
+from naijaledger.graph.client import LIVE_MEMGRAPH_URL, resolve_rebuild_memgraph_url
 from naijaledger.graph.rebuild_cli import main as graph_rebuild_main
 
 logger = logging.getLogger("naijaledger.finance.demo_load")
+
+
+def _ensure_explicit_live_rebuild_uri() -> None:
+    """Demo-load rebuilds the live local-run graph with an explicit URI (spec 0068)."""
+    if os.environ.get("MEMGRAPH_URL", "").strip() or os.environ.get("MEMGRAPH_URI", "").strip():
+        return
+    os.environ["MEMGRAPH_URI"] = LIVE_MEMGRAPH_URL
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -184,7 +192,9 @@ def run(argv: list[str] | None = None) -> None:
             ran_any = True
 
     if not args.skip_graph:
-        logger.info("demo-load: graph-rebuild")
+        _ensure_explicit_live_rebuild_uri()
+        rebuild_url = resolve_rebuild_memgraph_url()
+        logger.info("demo-load: graph-rebuild (%s)", rebuild_url)
         code = graph_rebuild_main([])
         if code != 0:
             print("demo-load failed: graph-rebuild exited non-zero", file=sys.stderr)

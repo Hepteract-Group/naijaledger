@@ -176,6 +176,9 @@ govspend-load: seed-sources archive-init
 	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-govspend-load $(if $(MAX_PAGES),--max-pages $(MAX_PAGES),)
 
 # Rebuild Memgraph finance projection from Postgres (idempotent). Run after portal/ocp load.
+# Default path refuses the live graph. Explicit live rebuild:
+#   MEMGRAPH_URI=bolt://localhost:7687 make graph-rebuild
+# Demo-load sets that live URI itself before rebuild (see demo_load_cli).
 graph-rebuild:
 	cd engine && DATABASE_URL="$(DATA_PLANE_DATABASE_URL)" uv run naijaledger-graph-rebuild
 

@@ -71,7 +71,10 @@ make portal-load-anambra              # Anambra awarded-contracts HTML (identity
 make portal-load-osun                 # Osun awarded-contracts HTML (identity=ocp; converges with OCP archive)
 make ocp-load                         # OCP state pubs (incl. founder-unlocked Oyo/Plateau; skips already-loaded)
 make govspend-load                    # full GovSpend pagination (accredited; resumes by default)
-make graph-rebuild
+# Default graph-rebuild refuses bolt://localhost:7687. Live rebuild is explicit:
+# MEMGRAPH_URI=bolt://localhost:7687 make graph-rebuild
+# Engine tests use the isolated graph bolt://127.0.0.1:17687, never port 7687.
+# docker compose --profile test up -d memgraph-test
 # Smoke-test caps only when needed:
 # MAX_ROWS=20 make portal-load-ekiti
 # MAX_RELEASES=20 make ocp-load

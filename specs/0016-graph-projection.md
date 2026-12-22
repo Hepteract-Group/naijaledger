@@ -19,12 +19,13 @@ Derives from `SYSTEM_DESIGN.md` §4.8 and ROADMAP E6.4.
 - **In scope**
   - Pure builders: Postgres rows → Cypher-oriented graph ops (nodes/edges).
   - Memgraph client wrapper (Bolt) with explicit connection URL from env
-    (`MEMGRAPH_URL`, default `bolt://localhost:7687`).
+    (`MEMGRAPH_URL`, default `bolt://localhost:7687` for the local-run API).
+    Test and default-rebuild isolation is `specs/0068-isolated-test-memgraph.md`.
   - `rebuild_finance_graph(connection, graph)` — wipe projection labels for finance domain,
     reload parties (canonical only), tenders, awards, contracts + relationships.
   - Idempotent rebuild (safe to re-run).
-  - Tests: unit tests on builders without Memgraph; optional integration test skipped unless
-    `MEMGRAPH_URL` is reachable.
+  - Tests: unit tests on builders without Memgraph; rebuild integration uses the
+    isolated graph in spec 0068, never port 7687.
 - **Out of scope**
   - Beneficial-ownership edges (#38, blocked on access).
   - Payments / budget_lines projection (follow-up).
@@ -111,7 +112,8 @@ Package: `naijaledger.graph` (plan + memgraph client).
 - [x] Merged parties are omitted; FKs resolve to survivor id in the plan.
 - [x] `rebuild_finance_graph` against Memgraph (when available) is idempotent: second rebuild
       yields same node count.
-- [x] Without Memgraph, integration test skips cleanly.
+- [x] Rebuild integration uses `bolt://127.0.0.1:17687` (spec 0068). CI may skip
+      only when no isolated graph is configured. Tests never use port 7687.
 - [x] No Postgres writes from the graph package.
 
 ## 6. Risks & mitigations

@@ -6,13 +6,14 @@ from naijaledger.agents.models import AgentContext, register_tools
 from naijaledger.agents.runtime import run_agent
 from naijaledger.agents.smoke import EchoToolsAgent, NeverFinishAgent
 from naijaledger.agents.tools import (
+    GraphNeighborsTool,
     LookupPartyTool,
     SearchDocumentsTool,
     default_tools,
 )
 from naijaledger.finance.models import PartyCreate
 from naijaledger.finance.service import create_party
-from naijaledger.graph.client import memgraph_reachable
+from naijaledger.graph.client import MemgraphClient
 
 
 def test_default_tools_unique_read_only() -> None:
@@ -136,8 +137,6 @@ def test_tool_exception_becomes_tool_result() -> None:
 
 
 def test_graph_neighbors_without_client() -> None:
-    from naijaledger.agents.tools import GraphNeighborsTool
-
     ctx = AgentContext(
         connection=None,
         tools=register_tools([]),
@@ -150,11 +149,7 @@ def test_graph_neighbors_without_client() -> None:
 
 
 def test_graph_neighbors_unreachable_ok_false() -> None:
-    if memgraph_reachable():
-        return
-    from naijaledger.agents.tools import GraphNeighborsTool
-    from naijaledger.graph.client import MemgraphClient
-
+    # Port 1 is never the live graph; do not probe bolt://localhost:7687.
     client = MemgraphClient.from_url("bolt://127.0.0.1:1")
     try:
         ctx = AgentContext(
