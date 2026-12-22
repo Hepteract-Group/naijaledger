@@ -47,4 +47,4 @@ File a GitHub bug with `.github/ISSUE_TEMPLATE/story.md`, type `bug`, and a `pri
 
 ## Five QA gates
 
-The pre-merge checklist is [`docs/qa-gate-checklist.md`](qa-gate-checklist.md). How those gates can move into CI later is [`docs/qa-ci-plan.md`](qa-ci-plan.md).
+The pre-merge checklist is [`docs/qa-gate-checklist.md`](qa-gate-checklist.md). How those gates can move into CI later is [`docs/qa-ci-plan.md`](qa-ci-plan.md). The post-#221 Contracts/tenders baseline on `main` is [`docs/qa-258-contracts-reverify.md`](qa-258-contracts-reverify.md).
