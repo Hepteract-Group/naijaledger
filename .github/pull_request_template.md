@@ -12,6 +12,17 @@ Which spec does this satisfy? `specs/NNNN-...md` (or N/A + reason)
 - [ ] tests
 - [ ] acceptance criteria met
 
+## QA gate
+See `docs/qa-gate-checklist.md`. Docs-only PRs may run the smoke subset (health + one web route).
+
+- Regression: pass | fail
+- Functional: pass | fail
+- Frontend design: pass | fail
+- Interactive automation: pass | fail (tool: Playwright Chrome / manual)
+- Performance: pass | fail | watch
+- Bugs filed: none | #N …
+- Waiver: none | needs-human + reason
+
 ## Rollback
 How to revert this safely if needed.
 

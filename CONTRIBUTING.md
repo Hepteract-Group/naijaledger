@@ -112,12 +112,20 @@ That expands to:
 
 | Area | Lint | Typecheck | Tests |
 | --- | --- | --- | --- |
-| `/engine` | `ruff check` and `ruff format --check` | `mypy src` | `pytest` |
+| `/engine` | `ruff check` and `ruff format --check` (`src`, `tests`, `../scripts`) | `mypy src` | `pytest` |
 | `/web` | `pnpm lint` (ESLint and Prettier) | `pnpm typecheck` | `pnpm --filter @naijaledger/web test` |
 
 `make test` always sets `DATABASE_URL`, so the engine tests that need a database will fail if the
 containers are not running. Run `make docker-up migrate` first, which is also what CI does against
 Postgres. `make format` fixes formatting problems.
+
+When the local UI and engine are already running, also run the Release 0.1 smoke:
+
+```bash
+make qa-smoke
+```
+
+That command is read-only. It does not start, stop, or reload the stack. See [`docs/qa-smoke.md`](docs/qa-smoke.md) and [`docs/qa-gate-checklist.md`](docs/qa-gate-checklist.md).
 
 ## Rules for data sources
 
