@@ -31,8 +31,8 @@ install-web:
 lint: lint-engine lint-web
 
 lint-engine:
-	cd engine && uv run ruff check src tests
-	cd engine && uv run ruff format --check src tests
+	cd engine && uv run ruff check src tests ../scripts
+	cd engine && uv run ruff format --check src tests ../scripts
 
 lint-web:
 	pnpm lint
@@ -56,7 +56,7 @@ test-web:
 format: format-engine format-web
 
 format-engine:
-	cd engine && uv run ruff format src tests
+	cd engine && uv run ruff format src tests ../scripts
 
 format-web:
 	pnpm format

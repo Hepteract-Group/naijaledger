@@ -17,7 +17,7 @@ Current CI (`.github/workflows/ci.yml`): engine lint/type/tests, web lint/type/v
 - Written smoke path: [`docs/qa-smoke.md`](qa-smoke.md)
 - Checklist: [`docs/qa-gate-checklist.md`](qa-gate-checklist.md)
 - Local command: `make qa-smoke` (functional HTTP + Playwright with system Chrome)
-- CI: unchanged. Browser smoke stays local until Phase B.
+- CI: `pnpm typecheck` includes `web/e2e` and `web/playwright.config.ts`. Browser smoke stays local until Phase B.
 
 ## Phase B — Optional browser smoke in Actions
 

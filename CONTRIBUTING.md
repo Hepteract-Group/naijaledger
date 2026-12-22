@@ -112,7 +112,7 @@ That expands to:
 
 | Area | Lint | Typecheck | Tests |
 | --- | --- | --- | --- |
-| `/engine` | `ruff check` and `ruff format --check` | `mypy src` | `pytest` |
+| `/engine` | `ruff check` and `ruff format --check` (`src`, `tests`, `../scripts`) | `mypy src` | `pytest` |
 | `/web` | `pnpm lint` (ESLint and Prettier) | `pnpm typecheck` | `pnpm --filter @naijaledger/web test` |
 
 `make test` always sets `DATABASE_URL`, so the engine tests that need a database will fail if the

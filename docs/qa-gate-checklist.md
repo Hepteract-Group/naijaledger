@@ -29,7 +29,7 @@ Companion docs: [`docs/qa-smoke.md`](qa-smoke.md), [`docs/qa-ci-plan.md`](qa-ci-
 - [ ] No `/v1` HTTP 429 during a normal primary-nav click-through on the default local env.
 - [ ] Error copy: 429 is not “start the engine”; HTTP 5xx is not `make dev-engine`; the engine hint is only for a true connection failure.
 
-`make qa-smoke` covers the HTTP rows and the click path in [`docs/qa-smoke.md`](qa-smoke.md).
+`make qa-smoke` covers the HTTP rows, the click path in [`docs/qa-smoke.md`](qa-smoke.md), and the missing story/source not-found walks.
 
 ### 3. Frontend design quality
 
@@ -49,10 +49,11 @@ Must actually use the product. Health-only is not enough.
 - [ ] Click the primary CTA into Explore.
 - [ ] Open the Contracts tab. A tender list loads, or the page shows honest empty copy. No false engine-down banner while `/health` is 200.
 - [ ] Open the first Contracts row. Expect provenance present, missing, or unavailable — never invented.
-- [ ] Visit Graph, Map, Stories, Sources; open one source detail if listed.
+- [ ] Visit Graph, Map, Stories, Sources; confirm each heading; open one source detail if listed.
 - [ ] Toggle theme once.
 - [ ] On mobile viewport, open Menu and navigate once.
 - [ ] Hit `/this/is/broken` and confirm 404 UX.
+- [ ] Open a missing story id and a missing source id; confirm dedicated not-found pages.
 - [ ] Capture screenshots when anything fails.
 
 Until CI owns browser smoke (Phase B in [`docs/qa-ci-plan.md`](qa-ci-plan.md)), attach a short pass/fail note on the PR.

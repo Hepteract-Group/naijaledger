@@ -30,11 +30,12 @@ If demo data is not loaded yet, run the functional script without `--require-row
 4. After demo load, `GET /api/v1/tenders?limit=1` has at least one row. Open that tender’s JSON, journey, and provenance.
 5. Open `/`. Brand **NaijaLedger** is in the hero. Click **Enter the ledger**.
 6. On Explore, open **Contracts**. The list loads, or the page shows honest empty copy. There is no `Could not reach the API` / `make dev-engine` banner while health is 200.
-7. Open the first contract. The record page shows provenance (present, missing, or unavailable — never invented).
-8. Visit Graph, Map, Stories, and Sources. Open one source if the list is non-empty.
+7. Open the first contract. The record page shows provenance (present, missing, or unavailable — never invented). Wait until `Loading provenance…` is gone.
+8. Visit Graph, Map, Stories, and Sources. Confirm each destination URL and heading. Open one source if the list is non-empty.
 9. Toggle theme once.
 10. At ~390px width, open **Menu** and go to Explore.
 11. Open `/this/is/broken` and confirm the 404 page **This trail ends here**.
+12. Open a missing story id and a missing source id. Confirm **Story not found** and **Source not found**, not a blank shell.
 
 ## Empty states
 
