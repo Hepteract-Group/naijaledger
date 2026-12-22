@@ -3,8 +3,10 @@
 - **Epic / Issue**: E10.4 follow-up / #141
 - **Status**: Implemented
 - **Author**: agent
-- **Needs human decision?**: no — no user Cypher; geo hop filter deferred
-  (projection has no state props).
+- **Needs human decision?**: no — no user Cypher.
+- **Follow-up**: spec 0061 supersedes the geo/search-seed deferral. Tender
+  nodes already carry `state_code` (spec 0016, #262). Graph State must query
+  the archive; it must not only seed search text.
 
 ## 1. Problem
 
@@ -17,13 +19,15 @@ Memgraph projection, the page cannot leave demo mode.
   - `GET /v1/graph/subgraph` — read-only bounded subgraph shaped as
     `GraphDocument` (web canvas contract).
   - Optional `seed_id` (ego 1-hop) and `limit` (hard-capped).
+  - Later `kind`, `state`, and `q` params: spec 0061.
   - Soft degrade when Memgraph is unreachable (`available: false`).
   - Web: prefer live API; demo fixture fallback when unavailable / fetch error.
   - Allowlisted labels only; no client-supplied Cypher.
   - Additive tender/award finance props on public nodes when present (#262).
 - **Out of scope**
-  - Geo/year filtering in Memgraph (facet still seeds search text; state/year
-    appear on node props for the selected panel).
+  - Year filtering in Memgraph (year may still appear on node props).
+  - Geo filtering and Graph State as a real archive query: superseded by
+    spec 0061. The old “facet seeds search text” behaviour is the #167 bug.
   - Write routes, full-graph dump, Sigma.js scale-up.
   - Separate `/neighbors` HTTP (UI uses subgraph links).
   - Browser → Bolt.
@@ -32,7 +36,7 @@ Memgraph projection, the page cannot leave demo mode.
 
 ```text
 Memgraph finance projection (spec 0016)
-  → GET /v1/graph/subgraph(?seed_id=&limit=)
+  → GET /v1/graph/subgraph(?seed_id=&limit=&kind=&state=&q=)  # kind/state/q: spec 0061
   → GraphPage → toForceGraphData (unchanged)
 ```
 
@@ -79,6 +83,8 @@ type PublicGraphDocument = {
 ```
 
 Query: `seed_id?: string`, `limit?: int` (default 80, max 200).
+Spec 0061 adds `kind`, `state`, and `q`. Those params constrain the archive
+query before `limit`.
 
 ## 5. Acceptance criteria
 
@@ -88,6 +94,7 @@ Query: `seed_id?: string`, `limit?: int` (default 80, max 200).
 - [x] Rejects / ignores client Cypher (no such param).
 - [x] GraphPage prefers live when `available` and non-empty; demo on error/`available: false`.
 - [x] Live empty projection shows non-demo empty banner (not illustrative fixture).
+- Spec 0061 restates that any live empty Graph result, filtered or not, stays live and empty. Current GraphPage still swaps the labelled sample when `available: true` and `nodes` is empty; the #167 implementation must close that gap. Demo fallback stays only for unreachable Memgraph or fetch error until spec 0060.
 - [x] Engine + web lint/typecheck/tests pass.
 
 ## 6. Risks
@@ -98,4 +105,4 @@ Query: `seed_id?: string`, `limit?: int` (default 80, max 200).
 
 ## 7. Open questions
 
-None blocking. Geo-aware subgraph seeds were the follow-up. Spec 0061 is the contract for `kind`, `state`, `q`, and a connected default sample (#167).
+None blocking. Spec 0061 is the contract for `kind`, `state`, `q`, a connected default sample, and Graph State as an archive query (#167).
