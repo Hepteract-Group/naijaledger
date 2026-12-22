@@ -9,6 +9,7 @@ from unittest.mock import MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from fakes.graph_driver import FakeGraphDriver, FakeNode, party, rel, tender
 from naijaledger.api.app import create_app
 from naijaledger.api.v1.graph import get_memgraph_client
 from naijaledger.graph.read import (
@@ -38,21 +39,6 @@ def test_clamp_subgraph_limit() -> None:
     assert clamp_subgraph_limit(999) == 200
 
 
-class _FakeNode:
-    def __init__(self, labels: list[str], props: dict[str, Any]) -> None:
-        self.labels = labels
-        self._props = props
-
-    def __iter__(self):
-        return iter(self._props.items())
-
-    def keys(self):
-        return self._props.keys()
-
-    def __getitem__(self, key: str) -> Any:
-        return self._props[key]
-
-
 def test_public_extra_props_allowlist_and_state_name() -> None:
     assert public_extra_props(
         {
@@ -79,7 +65,7 @@ def test_public_extra_props_allowlist_and_state_name() -> None:
 
 
 def test_public_node_from_bolt_includes_award_finance_props() -> None:
-    award = _FakeNode(
+    award = FakeNode(
         ["Award"],
         {
             "id": "aw1",
@@ -97,35 +83,12 @@ def test_public_node_from_bolt_includes_award_finance_props() -> None:
 
 
 def test_fetch_subgraph_sample_with_fake_driver() -> None:
-    agency = _FakeNode(["Agency", "FinanceParty"], {"id": "a1", "name": "Works"})
-    tender = _FakeNode(
-        ["Tender"],
-        {
-            "id": "t1",
-            "title": "Road works",
-            "ocid": "ocds-1",
-            "value_amount": 5000,
-            "currency": "NGN",
-            "state_code": "EK",
-            "fiscal_year": 2026,
-        },
-    )
-    session = MagicMock()
-    session.run.side_effect = [
-        [{"n": agency}, {"n": tender}],
-        [
-            {
-                "source": "a1",
-                "target": "t1",
-                "rel_type": "ISSUED",
-                "rid": 1,
-            }
-        ],
-    ]
-    session.__enter__ = lambda s: s
-    session.__exit__ = MagicMock(return_value=False)
-    driver = MagicMock()
-    driver.session.return_value = session
+    agency = party("a1", "Works")
+    road = tender("t1", "Road works", state_code="EK", ocid="ocds-1")
+    road._props["value_amount"] = 5000
+    road._props["currency"] = "NGN"
+    road._props["fiscal_year"] = 2026
+    driver = FakeGraphDriver([agency, road], [rel(agency, road, "ISSUED", 1)])
 
     doc = fetch_subgraph(driver, limit=10)
     assert doc["available"] is True
@@ -141,26 +104,9 @@ def test_fetch_subgraph_sample_with_fake_driver() -> None:
 
 
 def test_fetch_subgraph_ego_seed_with_fake_driver() -> None:
-    agency = _FakeNode(["Agency", "FinanceParty"], {"id": "a1", "name": "Works"})
-    tender = _FakeNode(["Tender"], {"id": "t1", "title": "Road works"})
-    session = MagicMock()
-    session.run.side_effect = [
-        [
-            {
-                "seed": agency,
-                "r": object(),
-                "m": tender,
-                "start_n": agency,
-                "end_n": tender,
-                "rel_type": "ISSUED",
-                "rid": 7,
-            }
-        ],
-    ]
-    session.__enter__ = lambda s: s
-    session.__exit__ = MagicMock(return_value=False)
-    driver = MagicMock()
-    driver.session.return_value = session
+    agency = party("a1", "Works")
+    road = tender("t1", "Road works")
+    driver = FakeGraphDriver([agency, road], [rel(agency, road, "ISSUED", 7)])
 
     doc = fetch_subgraph(driver, seed_id="a1", limit=10)
     assert doc["id"] == "live-a1"
@@ -207,16 +153,7 @@ def test_graph_subgraph_unavailable(graph_api_client: TestClient) -> None:
 
 def test_graph_subgraph_live_override() -> None:
     application = create_app()
-    agency = _FakeNode(["Agency", "FinanceParty"], {"id": "a1", "name": "Works"})
-    session = MagicMock()
-    session.run.side_effect = [
-        [{"n": agency}],
-        [],
-    ]
-    session.__enter__ = lambda s: s
-    session.__exit__ = MagicMock(return_value=False)
-    driver = MagicMock()
-    driver.session.return_value = session
+    driver = FakeGraphDriver([party("a1", "Works")], [])
     fake_client = MagicMock()
     fake_client._driver = driver
     fake_client.driver = driver

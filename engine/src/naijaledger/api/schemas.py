@@ -184,8 +184,21 @@ class PublicGraphLink(BaseModel):
     rel_type: str
 
 
+class PublicGraphMatch(BaseModel):
+    id: str
+    kind: Literal["party", "tender", "award", "contract"]
+    name: str
+
+
+class PublicGraphFiltersApplied(BaseModel):
+    kind: list[str] | None = None
+    state: str | None = None
+    q: str | None = None
+    seed_id: str | None = None
+
+
 class PublicGraphDocument(BaseModel):
-    """Live Memgraph subgraph (spec 0036). available=false when Bolt unreachable."""
+    """Live Memgraph subgraph (specs 0036, 0061). available=false when Bolt unreachable."""
 
     id: str
     title: str
@@ -193,6 +206,9 @@ class PublicGraphDocument(BaseModel):
     available: bool = True
     nodes: list[PublicGraphNode]
     links: list[PublicGraphLink]
+    matches: list[PublicGraphMatch] | None = None
+    search_unavailable: bool | None = None
+    filters_applied: PublicGraphFiltersApplied | None = None
 
 
 class PublicAward(BaseModel):
