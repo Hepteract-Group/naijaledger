@@ -13,7 +13,7 @@ Spec-driven development for NaijaLedger. Specs are the contract between the desi
 | 0058 | FAAC monthly disbursement PDFs → `faac_allocations` | E2/E5 / #197 | In review |
 | 0059 | Budget Office quarterly implementation reports (archive) | E2/E3 / #330 | In review |
 | 0060 | Analytics information architecture | #336 | Draft |
-| 0061 | Connections reads and filters | #336 | Draft |
+| 0061 | Connections reads and filters | #336 / #167 | In review |
 | 0062 | State analytics pages and money-spent contributions | #336 | Draft |
 | 0063 | Analytics aggregate API | #336 | Draft |
 | 0064 | Chart builder and PDF/JSON export | #336 | Draft |
