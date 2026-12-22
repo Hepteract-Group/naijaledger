@@ -52,6 +52,7 @@ make demo-load-list   # readiness table, no fetch
 make dev-engine       # API on http://localhost:8000/health
 make dev-web          # UI on http://localhost:5173 (or next free port)
 make lint typecheck test
+make qa-smoke         # read-only smoke against a running local stack
 ```
 
 ### Startup data (Explore / Map / Graph non-empty)

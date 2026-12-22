@@ -1,4 +1,4 @@
-.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun portal-load-kogi portal-load-sokoto portal-load-benue portal-load-adamawa amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun catalog-load-lagos catalog-load-jigawa catalog-load-budget ocp-load govspend-load news-enhancer-ingest nass-enhancer-ingest site-evidence-demo graph-rebuild demo-load-guard demo-load demo-load-list bootstrap-demo bootstrap local-up
+.PHONY: install install-engine install-web lint typecheck test format dev-engine dev-web generate-api docker-up docker-down docker-ps docker-config migrate seed-sources health-monitor archive-init fetch-sources jobs-enqueue jobs-work portal-load-ekiti portal-load-anambra portal-load-osun portal-load-kogi portal-load-sokoto portal-load-benue portal-load-adamawa amount-crosscheck-ekiti amount-crosscheck-anambra amount-crosscheck-osun catalog-load-lagos catalog-load-jigawa catalog-load-budget ocp-load govspend-load news-enhancer-ingest nass-enhancer-ingest site-evidence-demo graph-rebuild demo-load-guard demo-load demo-load-list bootstrap-demo bootstrap local-up qa-smoke
 
 # Default when neither the caller nor .env provides DATABASE_URL.
 DATABASE_URL_DEFAULT := postgresql+psycopg://naijaledger:naijaledger@localhost:5432/naijaledger
@@ -260,3 +260,10 @@ else
 endif
 	@echo "Next: make dev-engine   # :8000"
 	@echo "      make dev-web      # :5173"
+
+# Read-only smoke against an already running local stack. Does not start or reload apps.
+QA_WEB_URL ?= http://127.0.0.1:5173
+QA_ENGINE_URL ?= http://127.0.0.1:8000
+qa-smoke:
+	python3 scripts/qa_functional_smoke.py --web "$(QA_WEB_URL)" --engine "$(QA_ENGINE_URL)" --require-rows
+	cd web && QA_WEB_URL="$(QA_WEB_URL)" pnpm test:e2e

@@ -119,6 +119,14 @@ That expands to:
 containers are not running. Run `make docker-up migrate` first, which is also what CI does against
 Postgres. `make format` fixes formatting problems.
 
+When the local UI and engine are already running, also run the Release 0.1 smoke:
+
+```bash
+make qa-smoke
+```
+
+That command is read-only. It does not start, stop, or reload the stack. See [`docs/qa-smoke.md`](docs/qa-smoke.md) and [`docs/qa-gate-checklist.md`](docs/qa-gate-checklist.md).
+
 ## Rules for data sources
 
 Data is the part of this project with legal and reputational risk, so these rules are strict.
