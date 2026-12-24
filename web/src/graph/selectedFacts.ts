@@ -22,7 +22,11 @@ function placeLabel(node: ForceGraphNode): string | null {
 }
 
 function moneyFact(node: ForceGraphNode): GraphSelectedFact | null {
-  const formatted = formatMoneyFromKobo(node.value_amount, node.currency ?? "NGN");
+  const currency = node.currency?.trim();
+  if (!currency) {
+    return null;
+  }
+  const formatted = formatMoneyFromKobo(node.value_amount, currency);
   if (!formatted) {
     return null;
   }

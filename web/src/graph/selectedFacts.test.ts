@@ -66,4 +66,16 @@ describe("selectedFactsForNode", () => {
     expect(selectedFactsForNode(node({ kind: "tender" }))).toEqual([]);
     expect(selectedFactsForNode(node({ kind: "party" }))).toEqual([]);
   });
+
+  it("does not invent NGN when currency is missing", () => {
+    expect(
+      selectedFactsForNode(
+        node({
+          kind: "award",
+          awarded_at: "2026-11-02",
+          value_amount: ONALAR_KOBO,
+        }),
+      ),
+    ).toEqual([{ label: "Awarded", value: "2026-11-02" }]);
+  });
 });
