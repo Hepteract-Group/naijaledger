@@ -168,7 +168,7 @@ class PublicGraphNode(BaseModel):
     name: str
     kind: Literal["party", "tender", "award", "contract"]
     ocid: str | None = None
-    value_amount: int | None = None
+    value_amount: ValueAmountKobo = None
     currency: str | None = None
     awarded_at: str | None = None
     state_code: str | None = None
