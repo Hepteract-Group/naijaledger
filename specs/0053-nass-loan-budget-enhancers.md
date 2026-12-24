@@ -77,7 +77,11 @@ seed source (nass-senate | nass-house) approved
      if HTML news: title/date/lede extract (same shape as 0052 news extract)
   → enhancer_documents (0051) document_id NOT NULL + chamber + story category + outbound_url
      a later fetch of the same source URL with the same archived bytes reuses that
-     enhancer row and its pending review
+     enhancer row. If the latest story review is still pending, that pending review
+     is reused. If the latest review is already decided (`approve_publish`,
+     `reject`, or `needs_more_evidence`), the refetch does not insert a new pending
+     review. A later fetch of different bytes at the same URL inserts a new
+     enhancer and a new pending review.
   → text_policy:
         official public record → prefer excerpt of non-copyright-risk headings
           / resolution lines when short (≤ EXCERPT_MAX_CHARS); else paraphrase|metadata_only + link
@@ -161,6 +165,10 @@ def ingest_nass_enhancer_leaf(...) -> EnhancerIngestResult: ...
       for these artifacts in v0.
 - [ ] Documented hook from enhancer → `enqueue_narrative_for_review` /
       `approve_publish` / `stories` per 0051 (including `PublicStory.category`).
+- [ ] Same source URL plus same archived bytes after a decided review does not
+      insert a new pending review. Changed bytes at that URL still open a new
+      enhancer and a new pending review. Pending rows do not stack while one
+      review is open.
 - [ ] SSRF: non-allowlisted host / localhost / `file:` rejected before archive
       (shared 0051 guard).
 
