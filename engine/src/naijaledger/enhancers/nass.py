@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Mapping, Sequence
 from datetime import datetime
@@ -80,6 +81,7 @@ _PRINTED_DATE_RE = re.compile(
 _TAG_RE = re.compile(r"<[^>]+>")
 _WS_RE = re.compile(r"\s+")
 _AMOUNT_KEYS = ("amount", "vote_count", "loan_total", "budget_total")
+logger = logging.getLogger("naijaledger.enhancers.nass")
 
 
 class NassExtract(TypedDict):
@@ -528,7 +530,12 @@ def fetch_nass_enhancer_source(
         now=requested_at,
     )
     if result["ok"] and result["enhancer_id"] is not None:
-        enqueue_enhancer_review_if_needed(connection, result["enhancer_id"])
+        enqueued = enqueue_enhancer_review_if_needed(connection, result["enhancer_id"])
+        logger.info(
+            "NASS fetch enhancer %s review_enqueue=%s",
+            result["enhancer_id"],
+            "enqueued" if enqueued else "skipped",
+        )
     if result["fetch_record_id"] is None:
         msg = result["error"] or "NASS enhancer fetch failed before archive"
         raise ValueError(msg)

@@ -135,8 +135,12 @@ def enqueue_enhancer_for_review(
 def enqueue_enhancer_review_if_needed(
     connection: Connection,
     enhancer_id: UUID,
-) -> None:
-    """Enqueue review unless the latest story decision is already closed."""
+) -> bool:
+    """Enqueue review unless the latest story decision is already closed.
+
+    Returns True when a pending review was created or reused. Returns False
+    when the latest review is already decided.
+    """
     latest = connection.execute(
         text(
             """
@@ -150,5 +154,6 @@ def enqueue_enhancer_review_if_needed(
         {"subject_id": enhancer_id},
     ).first()
     if latest is not None and latest.decision != "pending":
-        return
+        return False
     enqueue_enhancer_for_review(connection, enhancer_id)
+    return True

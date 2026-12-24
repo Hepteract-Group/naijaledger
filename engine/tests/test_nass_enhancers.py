@@ -13,7 +13,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.engine import Connection
 
-from naijaledger.archive.storage import ArchiveStoreResult
+from naijaledger.archive.storage import ArchiveStoreResult, archive_object_key, content_hash
 from naijaledger.enhancers.narrative import enqueue_enhancer_for_review
 from naijaledger.enhancers.nass import (
     NASS_ALLOWED_HOSTS,
@@ -61,9 +61,10 @@ def _fake_store(
     data: bytes,
     **_kwargs: object,
 ) -> ArchiveStoreResult:
+    digest = content_hash(data)
     return ArchiveStoreResult(
-        archive_key="sha256/nassfixture",
-        content_hash="nassfixture",
+        archive_key=archive_object_key(digest),
+        content_hash=digest,
         byte_count=len(data),
         created=True,
     )
@@ -530,6 +531,81 @@ def test_nass_refetch_does_not_reopen_decided_review(
     assert pending == 0
     assert enhancers == 1
     assert db_connection.execute(text("SELECT COUNT(*) FROM stories")).scalar_one() == 1
+
+
+def test_nass_refetch_changed_bytes_opens_new_enhancer_and_review(
+    db_connection: Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = _approved(
+        db_connection,
+        name="NASS Senate (Stories enhancer — loans/budgets)",
+        url="https://nass.gov.ng/documents/download/11040",
+    )
+    source = source.model_copy(update={"added_by": NASS_SEED_ADDED_BY})
+    monkeypatch.setattr("naijaledger.fetch.capture.store_raw_bytes", _fake_store)
+    bodies = [SENATE_VOTES.read_bytes(), MISSING_AMOUNT.read_bytes()]
+
+    def _get(url: str, *, follow_redirects: bool = False) -> httpx.Response:
+        assert follow_redirects is False
+        return httpx.Response(
+            200,
+            content=bodies.pop(0),
+            headers={"content-type": "application/pdf"},
+            request=httpx.Request("GET", url),
+        )
+
+    http_client = MagicMock()
+    http_client.get.side_effect = _get
+    first = fetch_nass_enhancer_source(
+        db_connection,
+        source,
+        http_client=http_client,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    pending_id = db_connection.execute(
+        text("SELECT id FROM review_decisions WHERE decision = 'pending'"),
+    ).scalar_one()
+    decide_review(
+        db_connection,
+        pending_id,
+        decision="approve_publish",
+        reviewer="human:alice",
+    )
+    second = fetch_nass_enhancer_source(
+        db_connection,
+        source,
+        http_client=http_client,
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert first["ok"] is True
+    assert second["ok"] is True
+    assert first["document_id"] != second["document_id"]
+    enhancers = db_connection.execute(
+        text("SELECT count(*) FROM enhancer_documents WHERE source_id = :source_id"),
+        {"source_id": source.id},
+    ).scalar_one()
+    pending = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM review_decisions
+            WHERE subject_type = 'story' AND decision = 'pending'
+            """
+        )
+    ).scalar_one()
+    decided = db_connection.execute(
+        text(
+            """
+            SELECT count(*) FROM review_decisions
+            WHERE subject_type = 'story' AND decision = 'approve_publish'
+            """
+        )
+    ).scalar_one()
+    assert enhancers == 2
+    assert pending == 1
+    assert decided == 1
 
 
 def test_nass_worker_fetch_enqueues_review_without_normalize(
