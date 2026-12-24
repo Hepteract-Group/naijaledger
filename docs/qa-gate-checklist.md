@@ -2,7 +2,7 @@
 
 Run this before a PR that changes product UI, public API, routing, or local boot. Failures become GitHub bugs with `priority:*` labels. Do not merge a red gate unless a human waives it with `needs-human` and a written reason.
 
-Companion docs: [`docs/qa-smoke.md`](qa-smoke.md), [`docs/qa-ci-plan.md`](qa-ci-plan.md).
+Companion docs: [`docs/qa-smoke.md`](qa-smoke.md), [`docs/qa-ci-plan.md`](qa-ci-plan.md), [`docs/qa-258-contracts-reverify.md`](qa-258-contracts-reverify.md).
 
 ## When it applies
 
