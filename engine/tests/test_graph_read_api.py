@@ -141,6 +141,16 @@ def graph_api_client() -> Generator[TestClient, None, None]:
     application.dependency_overrides.clear()
 
 
+def test_openapi_graph_node_value_amount_is_kobo(graph_api_client: TestClient) -> None:
+    spec = graph_api_client.get("/openapi.json").json()
+    schema = spec["components"]["schemas"]["PublicGraphNode"]["properties"]["value_amount"]
+    description = str(schema.get("description", "")).lower()
+    if not description:
+        for option in schema.get("anyOf", []):
+            description = str(option.get("description", "")).lower() or description
+    assert "kobo" in description or "minor units" in description
+
+
 def test_graph_subgraph_unavailable(graph_api_client: TestClient) -> None:
     response = graph_api_client.get("/v1/graph/subgraph")
     assert response.status_code == 200

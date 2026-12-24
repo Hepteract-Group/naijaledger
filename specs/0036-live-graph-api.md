@@ -7,6 +7,8 @@
 - **Follow-up**: spec 0061 supersedes the geo/search-seed deferral. Tender
   nodes already carry `state_code` (spec 0016, #262). Graph State must query
   the archive; it must not only seed search text.
+- **Money**: graph node `value_amount` is integer kobo, same as other public
+  money fields (`ValueAmountKobo`).
 
 ## 1. Problem
 
