@@ -358,9 +358,32 @@ def ingest_nass_enhancer_captured(
             fetch_record_id=capture["fetch_record_id"],
         )
 
+    # Compare the archived hash before extract. Same bytes at the same public
+    # URL reuse the latest enhancer and must not append another extraction.
+    archived = get_document(connection, capture["document_id"])
+    existing = find_latest_enhancer_for_source_url(
+        connection,
+        source_id=source.id,
+        outbound_url=url,
+    )
+    if existing is not None:
+        previous = get_document(connection, existing.document_id)
+        if previous.sha256 == archived.sha256:
+            logger.info(
+                "NASS ingest enhancer %s extract=skipped hash_match=true",
+                existing.id,
+            )
+            return EnhancerIngestResult(
+                enhancer_id=existing.id,
+                fetch_record_id=capture["fetch_record_id"],
+                document_id=capture["document_id"],
+                ok=True,
+                error=None,
+            )
+
     is_pdf = body.startswith(b"%PDF")
     if is_pdf:
-        document = get_document(connection, capture["document_id"])
+        document = archived
         if parse_pdf_fn is None:
             outcome = extract_document(document, body, enable_pass2=False)
         else:
@@ -393,25 +416,6 @@ def ingest_nass_enhancer_captured(
             fetch_record_id=capture["fetch_record_id"],
             document_id=capture["document_id"],
         )
-
-    # Weekly due-fetch archives a new fetch_record, but the same bytes at the
-    # same public URL must not open another pending story.
-    existing = find_latest_enhancer_for_source_url(
-        connection,
-        source_id=source.id,
-        outbound_url=url,
-    )
-    if existing is not None:
-        archived = get_document(connection, capture["document_id"])
-        previous = get_document(connection, existing.document_id)
-        if previous.sha256 == archived.sha256:
-            return EnhancerIngestResult(
-                enhancer_id=existing.id,
-                fetch_record_id=capture["fetch_record_id"],
-                document_id=capture["document_id"],
-                ok=True,
-                error=None,
-            )
 
     excerpt = extracted["excerpt"] if text_policy == "excerpt" else None
     try:

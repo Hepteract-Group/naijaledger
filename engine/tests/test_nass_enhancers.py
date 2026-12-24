@@ -457,6 +457,7 @@ def test_nass_refetch_same_bytes_keeps_one_pending_story(
     assert first["ok"] is True
     assert second["ok"] is True
     assert first["fetch_record_id"] != second["fetch_record_id"]
+    assert first["document_id"] == second["document_id"]
     enhancers = db_connection.execute(
         text("SELECT count(*) FROM enhancer_documents WHERE source_id = :source_id"),
         {"source_id": source.id},
@@ -469,8 +470,13 @@ def test_nass_refetch_same_bytes_keeps_one_pending_story(
             """
         )
     ).scalar_one()
+    extractions = db_connection.execute(
+        text("SELECT count(*) FROM extractions WHERE document_id = :document_id"),
+        {"document_id": first["document_id"]},
+    ).scalar_one()
     assert enhancers == 1
     assert pending == 1
+    assert extractions == 1
 
 
 def test_nass_refetch_does_not_reopen_decided_review(
@@ -583,6 +589,14 @@ def test_nass_refetch_changed_bytes_opens_new_enhancer_and_review(
     assert first["ok"] is True
     assert second["ok"] is True
     assert first["document_id"] != second["document_id"]
+    first_extractions = db_connection.execute(
+        text("SELECT count(*) FROM extractions WHERE document_id = :document_id"),
+        {"document_id": first["document_id"]},
+    ).scalar_one()
+    second_extractions = db_connection.execute(
+        text("SELECT count(*) FROM extractions WHERE document_id = :document_id"),
+        {"document_id": second["document_id"]},
+    ).scalar_one()
     enhancers = db_connection.execute(
         text("SELECT count(*) FROM enhancer_documents WHERE source_id = :source_id"),
         {"source_id": source.id},
@@ -606,6 +620,8 @@ def test_nass_refetch_changed_bytes_opens_new_enhancer_and_review(
     assert enhancers == 2
     assert pending == 1
     assert decided == 1
+    assert first_extractions == 1
+    assert second_extractions == 1
 
 
 def test_nass_worker_fetch_enqueues_review_without_normalize(

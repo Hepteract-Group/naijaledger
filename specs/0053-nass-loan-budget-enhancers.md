@@ -73,15 +73,15 @@ seed source (nass-senate | nass-house) approved
   → URL guard (0051 SSRF rules) on leaf + every redirect
   → fetch allowlisted nass.gov.ng URL
   → archive + fetch_records + documents dedup
+  → a later fetch of the same source URL with the same archived bytes reuses that
+     enhancer row and skips extract. If the latest story review is still pending,
+     that pending review is reused. If the latest review is already decided
+     (`approve_publish`, `reject`, or `needs_more_evidence`), the refetch does
+     not insert a new pending review. A later fetch of different bytes at the
+     same URL extracts, then inserts a new enhancer and a new pending review.
   → if PDF: Pass-1 extract (0009) with page/region provenance_edges on documents
      if HTML news: title/date/lede extract (same shape as 0052 news extract)
   → enhancer_documents (0051) document_id NOT NULL + chamber + story category + outbound_url
-     a later fetch of the same source URL with the same archived bytes reuses that
-     enhancer row. If the latest story review is still pending, that pending review
-     is reused. If the latest review is already decided (`approve_publish`,
-     `reject`, or `needs_more_evidence`), the refetch does not insert a new pending
-     review. A later fetch of different bytes at the same URL inserts a new
-     enhancer and a new pending review.
   → text_policy:
         official public record → prefer excerpt of non-copyright-risk headings
           / resolution lines when short (≤ EXCERPT_MAX_CHARS); else paraphrase|metadata_only + link
@@ -169,6 +169,8 @@ def ingest_nass_enhancer_leaf(...) -> EnhancerIngestResult: ...
       insert a new pending review. Changed bytes at that URL still open a new
       enhancer and a new pending review. Pending rows do not stack while one
       review is open.
+- [ ] Same-hash reuse compares the archived SHA-256 before extract and does not
+      append another extraction for that document.
 - [ ] SSRF: non-allowlisted host / localhost / `file:` rejected before archive
       (shared 0051 guard).
 
