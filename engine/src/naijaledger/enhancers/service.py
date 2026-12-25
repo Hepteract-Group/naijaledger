@@ -38,6 +38,13 @@ _COLUMNS = """
     chamber, event_fingerprint, also_reported_by, summary_model,
     summary_model_version, raw_extract, created_at, updated_at
 """
+
+
+def _qualified_enhancer_columns() -> str:
+    names = [part.strip() for part in _COLUMNS.split(",") if part.strip()]
+    return ", ".join(f"enhancer_documents.{name}" for name in names)
+
+
 _MAX_REDIRECTS = 5
 
 
@@ -199,6 +206,34 @@ def find_latest_enhancer_for_source_url(
             """
         ),
         {"source_id": source_id, "outbound_url": outbound_url},
+    ).first()
+    if row is None:
+        return None
+    return _row_to_document(row)
+
+
+def find_enhancer_for_source_url_sha256(
+    connection: Connection,
+    *,
+    source_id: UUID,
+    outbound_url: str,
+    sha256: str,
+) -> EnhancerDocument | None:
+    """Return the newest enhancer for this source URL whose document sha256 matches."""
+    row = connection.execute(
+        text(
+            f"""
+            SELECT {_qualified_enhancer_columns()}
+            FROM enhancer_documents
+            JOIN documents ON documents.id = enhancer_documents.document_id
+            WHERE enhancer_documents.source_id = :source_id
+              AND enhancer_documents.outbound_url = :outbound_url
+              AND documents.sha256 = :sha256
+            ORDER BY enhancer_documents.created_at DESC, enhancer_documents.id DESC
+            LIMIT 1
+            """
+        ),
+        {"source_id": source_id, "outbound_url": outbound_url, "sha256": sha256},
     ).first()
     if row is None:
         return None
