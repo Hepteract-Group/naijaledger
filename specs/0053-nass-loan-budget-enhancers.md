@@ -167,9 +167,9 @@ def ingest_nass_enhancer_leaf(...) -> EnhancerIngestResult: ...
 - [ ] Documented hook from enhancer → `enqueue_narrative_for_review` /
       `approve_publish` / `stories` per 0051 (including `PublicStory.category`).
 - [ ] Same source URL plus same archived bytes after a decided review does not
-      insert a new pending review. Changed bytes at that URL still open a new
-      enhancer and a new pending review. Pending rows do not stack while one
-      review is open.
+      insert a new pending review. Bytes that match no prior enhancer for that
+      URL still open a new enhancer and a new pending review. Pending rows do
+      not stack while one review is open.
 - [ ] Same-hash reuse compares the archived SHA-256 before extract and does not
       append another extraction for that document.
 - [ ] Same-hash reuse matches any prior enhancer for that source URL, not only

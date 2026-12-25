@@ -38,6 +38,13 @@ _COLUMNS = """
     chamber, event_fingerprint, also_reported_by, summary_model,
     summary_model_version, raw_extract, created_at, updated_at
 """
+
+
+def _qualified_enhancer_columns() -> str:
+    names = [part.strip() for part in _COLUMNS.split(",") if part.strip()]
+    return ", ".join(f"enhancer_documents.{name}" for name in names)
+
+
 _MAX_REDIRECTS = 5
 
 
@@ -215,18 +222,8 @@ def find_enhancer_for_source_url_sha256(
     """Return the newest enhancer for this source URL whose document sha256 matches."""
     row = connection.execute(
         text(
-            """
-            SELECT enhancer_documents.id, enhancer_documents.source_id,
-                   enhancer_documents.fetch_record_id, enhancer_documents.document_id,
-                   enhancer_documents.outbound_url, enhancer_documents.title,
-                   enhancer_documents.published_at, enhancer_documents.authors,
-                   enhancer_documents.lede, enhancer_documents.excerpt,
-                   enhancer_documents.summary, enhancer_documents.text_policy,
-                   enhancer_documents.category, enhancer_documents.chamber,
-                   enhancer_documents.event_fingerprint, enhancer_documents.also_reported_by,
-                   enhancer_documents.summary_model, enhancer_documents.summary_model_version,
-                   enhancer_documents.raw_extract, enhancer_documents.created_at,
-                   enhancer_documents.updated_at
+            f"""
+            SELECT {_qualified_enhancer_columns()}
             FROM enhancer_documents
             JOIN documents ON documents.id = enhancer_documents.document_id
             WHERE enhancer_documents.source_id = :source_id

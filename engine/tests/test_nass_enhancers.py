@@ -659,15 +659,6 @@ def test_nass_refetch_reuses_any_prior_matching_hash(
         minio_client=MagicMock(),
         bucket="test-bucket",
     )
-    pending_id = db_connection.execute(
-        text("SELECT id FROM review_decisions WHERE decision = 'pending'"),
-    ).scalar_one()
-    decide_review(
-        db_connection,
-        pending_id,
-        decision="approve_publish",
-        reviewer="human:alice",
-    )
     second = fetch_nass_enhancer_source(
         db_connection,
         source,
@@ -675,18 +666,6 @@ def test_nass_refetch_reuses_any_prior_matching_hash(
         minio_client=MagicMock(),
         bucket="test-bucket",
     )
-    third = fetch_nass_enhancer_source(
-        db_connection,
-        source,
-        http_client=http_client,
-        minio_client=MagicMock(),
-        bucket="test-bucket",
-    )
-    assert first["ok"] is True
-    assert second["ok"] is True
-    assert third["ok"] is True
-    assert first["document_id"] != second["document_id"]
-    assert third["document_id"] == first["document_id"]
     first_enhancer = db_connection.execute(
         text(
             """
@@ -705,7 +684,42 @@ def test_nass_refetch_reuses_any_prior_matching_hash(
         ),
         {"source_id": source.id, "document_id": second["document_id"]},
     ).scalar_one()
+    pending_b = db_connection.execute(
+        text(
+            """
+            SELECT id FROM review_decisions
+            WHERE subject_type = 'story'
+              AND subject_id = :subject_id
+              AND decision = 'pending'
+            """
+        ),
+        {"subject_id": second_enhancer},
+    ).scalar_one()
+    decide_review(
+        db_connection,
+        pending_b,
+        decision="approve_publish",
+        reviewer="human:alice",
+    )
+    third = ingest_nass_enhancer_captured(
+        db_connection,
+        source,
+        url=source.url,
+        body=SENATE_VOTES.read_bytes(),
+        headers={"content-type": "application/pdf"},
+        status_code=200,
+        category="loan",
+        chamber="senate",
+        minio_client=MagicMock(),
+        bucket="test-bucket",
+    )
+    assert first["ok"] is True
+    assert second["ok"] is True
+    assert third["ok"] is True
+    assert first["document_id"] != second["document_id"]
+    assert third["document_id"] == first["document_id"]
     assert first_enhancer != second_enhancer
+    assert third["enhancer_id"] == first_enhancer
     first_extractions = db_connection.execute(
         text("SELECT count(*) FROM extractions WHERE document_id = :document_id"),
         {"document_id": first["document_id"]},
@@ -714,14 +728,18 @@ def test_nass_refetch_reuses_any_prior_matching_hash(
         text("SELECT count(*) FROM enhancer_documents WHERE source_id = :source_id"),
         {"source_id": source.id},
     ).scalar_one()
-    pending = db_connection.execute(
-        text(
-            """
-            SELECT count(*) FROM review_decisions
+    pending_subjects = (
+        db_connection.execute(
+            text(
+                """
+            SELECT subject_id FROM review_decisions
             WHERE subject_type = 'story' AND decision = 'pending'
             """
+            )
         )
-    ).scalar_one()
+        .scalars()
+        .all()
+    )
     decided = db_connection.execute(
         text(
             """
@@ -731,7 +749,7 @@ def test_nass_refetch_reuses_any_prior_matching_hash(
         )
     ).scalar_one()
     assert enhancers == 2
-    assert pending == 1
+    assert pending_subjects == [first_enhancer]
     assert decided == 1
     assert first_extractions == 1
 
