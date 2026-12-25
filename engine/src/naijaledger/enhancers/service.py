@@ -205,6 +205,44 @@ def find_latest_enhancer_for_source_url(
     return _row_to_document(row)
 
 
+def find_enhancer_for_source_url_sha256(
+    connection: Connection,
+    *,
+    source_id: UUID,
+    outbound_url: str,
+    sha256: str,
+) -> EnhancerDocument | None:
+    """Return the newest enhancer for this source URL whose document sha256 matches."""
+    row = connection.execute(
+        text(
+            """
+            SELECT enhancer_documents.id, enhancer_documents.source_id,
+                   enhancer_documents.fetch_record_id, enhancer_documents.document_id,
+                   enhancer_documents.outbound_url, enhancer_documents.title,
+                   enhancer_documents.published_at, enhancer_documents.authors,
+                   enhancer_documents.lede, enhancer_documents.excerpt,
+                   enhancer_documents.summary, enhancer_documents.text_policy,
+                   enhancer_documents.category, enhancer_documents.chamber,
+                   enhancer_documents.event_fingerprint, enhancer_documents.also_reported_by,
+                   enhancer_documents.summary_model, enhancer_documents.summary_model_version,
+                   enhancer_documents.raw_extract, enhancer_documents.created_at,
+                   enhancer_documents.updated_at
+            FROM enhancer_documents
+            JOIN documents ON documents.id = enhancer_documents.document_id
+            WHERE enhancer_documents.source_id = :source_id
+              AND enhancer_documents.outbound_url = :outbound_url
+              AND documents.sha256 = :sha256
+            ORDER BY enhancer_documents.created_at DESC, enhancer_documents.id DESC
+            LIMIT 1
+            """
+        ),
+        {"source_id": source_id, "outbound_url": outbound_url, "sha256": sha256},
+    ).first()
+    if row is None:
+        return None
+    return _row_to_document(row)
+
+
 def _resolve_text_fields(
     *,
     text_policy: EnhancerTextPolicy,
