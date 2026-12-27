@@ -104,6 +104,8 @@ Child `documents.meta`:
 
 Skip / log reasons for operators: `off_origin`, `not_download`, `http_error`, `empty_body`. Size is not a skip for archive.
 
+A listed file can be refused by the portal. On 2026-12-27 the 2023 first, second and third quarter downloads redirected to the portal login page, and the 2022 third quarter download returned HTTP 404. The loader does not follow the login redirect. It records a failed fetch with `login_required`, `not_pdf`, `too_many_redirects`, or one of the reasons above, archives nothing for that URL, and tries it again on the next run.
+
 Implementation adds a `docs/licences/` note for this public Budget Office tree.
 
 Follow-up normalize contract (not built here): printed table rows only; unit as printed; dedicated table; provenance to page; never `budget_lines`.

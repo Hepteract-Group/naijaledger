@@ -53,6 +53,20 @@ _FEDERAL_SOURCES: list[SourceCreate] = [
         ingest_role="catalog",
     ),
     SourceCreate(
+        name="Budget Office of the Federation — Quarterly Budget Implementation Reports",
+        jurisdiction="federal",
+        category="budget",
+        url=(
+            "https://budgetoffice.gov.ng/index.php/resources/internal-resources/"
+            "reports/quarterly-budget-implementation"
+        ),
+        fetch_method="http",
+        format="html",
+        expected_cadence=timedelta(days=90),
+        added_by=SEED_ADDED_BY,
+        ingest_role="catalog",
+    ),
+    SourceCreate(
         name="NEITI — Documents library",
         jurisdiction="federal",
         category="other",
