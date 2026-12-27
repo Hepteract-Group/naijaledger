@@ -14,6 +14,7 @@ from naijaledger.sources.types import IngestRole
 SEED_ADDED_BY = "seed:e2.3"
 SEED_APPROVED_BY = "human:decision-brief-2026-07-07"
 NASS_SEED_ADDED_BY = "seed:stories-enhancer-0053"
+QUARTERLY_REPORTS_SEED_ADDED_BY = "seed:budget-quarterly-0059"
 
 # Roles that may enter the approved fetch schedule (spec 0039).
 SEED_AUTO_APPROVE_ROLES: frozenset[IngestRole] = frozenset({"leaf", "catalog"})
@@ -21,12 +22,13 @@ SEED_AUTO_APPROVE_ROLES: frozenset[IngestRole] = frozenset({"leaf", "catalog"})
 
 def seed_entry_stays_proposed(entry: SourceCreate) -> bool:
     """OCP seeds without a signed approval stay proposed. NASS seeds stay
-    proposed until the founder approval recorded on the catalog entry."""
+    proposed until the founder approval recorded on the catalog entry. Quarterly
+    budget reports stay proposed until the maintainer signs their licence note."""
     if entry.approved_by is not None:
         return False
     if entry.name.startswith("OCP Data Registry"):
         return True
-    return entry.added_by == NASS_SEED_ADDED_BY
+    return entry.added_by in {NASS_SEED_ADDED_BY, QUARTERLY_REPORTS_SEED_ADDED_BY}
 
 
 _FEDERAL_SOURCES: list[SourceCreate] = [
@@ -63,7 +65,7 @@ _FEDERAL_SOURCES: list[SourceCreate] = [
         fetch_method="http",
         format="html",
         expected_cadence=timedelta(days=90),
-        added_by=SEED_ADDED_BY,
+        added_by=QUARTERLY_REPORTS_SEED_ADDED_BY,
         ingest_role="catalog",
     ),
     SourceCreate(

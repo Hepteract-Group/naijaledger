@@ -53,13 +53,13 @@ _PDF_MAGIC_WINDOW = 1024
 
 # The portal prints some years with a letter O ("2O22", "2o25").
 _YEAR = re.compile(r"(?<![0-9a-z])2[0o][0-9]{2}(?![0-9a-z])")
-# "First & Second Quarter" prints two quarters; both words must count.
-_QUARTER = re.compile(
-    r"\b(?:q([1-4])\b|(first|second|third|fourth)"
-    r"(?=(?: and)?(?: (?:second|third|fourth))? quarter\b))"
-)
-_QUARTER_WORDS = {"first": 1, "second": 2, "third": 3, "fourth": 4}
-_IMPLEMENTATION_REPORT = re.compile(r"\bbudget impl[ei]mentation report\b|\bbir\b")
+# Every ordinal counts, so "First & Second Quarter" reads as two quarters, not one.
+_QUARTER = re.compile(r"\b(?:q([1-4])|(first|second|third|fourth|1st|2nd|3rd|4th))\b")
+_QUARTER_WORDS = {
+    **{"first": 1, "second": 2, "third": 3, "fourth": 4},
+    **{"1st": 1, "2nd": 2, "3rd": 3, "4th": 4},
+}
+_IMPLEMENTATION_REPORT = re.compile(r"\bbudget impl[ei]mentation reports?\b|\bbirs?\b")
 
 
 class ReportLabels(TypedDict):
@@ -98,13 +98,23 @@ class _AnchorExtractor(HTMLParser):
 def _anchors(html: bytes, *, base_url: str) -> list[tuple[str, str]]:
     parser = _AnchorExtractor()
     parser.feed(html.decode("utf-8", errors="replace"))
-    return [(urljoin(base_url, href), label) for href, label in parser.anchors]
+    joined = [(_join(base_url, href), label) for href, label in parser.anchors]
+    return [(url, label) for url, label in joined if url is not None]
+
+
+def _join(base_url: str, href: str) -> str | None:
+    """Resolve a link the portal sent. A malformed one is dropped, not raised."""
+    try:
+        return urljoin(base_url, href)
+    except ValueError:
+        return None
 
 
 def _is_fetchable(url: str) -> bool:
-    if not same_origin(QUARTERLY_REPORTS_URL, url):
-        return False
     try:
+        # HTTPS only: a downgraded file could be swapped in transit.
+        if urlparse(url).scheme != "https" or not same_origin(QUARTERLY_REPORTS_URL, url):
+            return False
         validate_probe_url(url)
     except ValueError:
         return False
@@ -159,7 +169,12 @@ def _printed_years(text: str) -> set[int]:
 
 
 def _printed_quarters(text: str) -> set[int]:
-    return {int(digit) if digit else _QUARTER_WORDS[word] for digit, word in _QUARTER.findall(text)}
+    quarter_word = "quarter" in text
+    return {
+        int(digit) if digit else _QUARTER_WORDS[word]
+        for digit, word in _QUARTER.findall(text)
+        if digit or quarter_word
+    }
 
 
 def label_report(*, title: str, url: str) -> ReportLabels:
@@ -186,22 +201,26 @@ def _get_same_origin(http_client: httpx.Client, url: str) -> tuple[httpx.Respons
     """GET without ever leaving the portal or entering its login page."""
     response = http_client.get(url, follow_redirects=False)
     for _ in range(_MAX_REDIRECTS):
-        if not response.is_redirect:
+        if not response.has_redirect_location:
             return response, None
-        target = urljoin(str(response.url), response.headers["location"])
+        target = _join(str(response.url), response.headers["location"])
+        if target is None or not _is_fetchable(target):
+            return response, "off_origin"
         if "view=login" in urlparse(target).query:
             return response, "login_required"
-        if not _is_fetchable(target):
-            return response, "off_origin"
         response = http_client.get(target, follow_redirects=False)
     return response, "too_many_redirects"
 
 
 def _refusal(response: httpx.Response, *, expect_pdf: bool) -> str | None:
-    if response.status_code >= 400:
+    if response.status_code >= 300:
         return f"http_error: HTTP {response.status_code}"
     if not response.content:
         return "empty_body"
+    if not expect_pdf and not urlparse(str(response.url)).path.startswith(
+        urlparse(QUARTERLY_REPORTS_URL).path
+    ):
+        return "redirected_away"
     if expect_pdf and _PDF_MAGIC not in response.content[:_PDF_MAGIC_WINDOW]:
         return "not_pdf"
     return None
@@ -274,6 +293,8 @@ def fetch_quarterly_reports(
         return summary
     pacing = pacing_from_settings(settings or load_settings())
     folders = extract_year_folder_links(index_html)
+    if not folders:
+        logger.warning("quarterly reports: the index lists no year folders")
     seen: set[str] = set()
     already_archived = 0
 
@@ -303,7 +324,10 @@ def fetch_quarterly_reports(
         if folder_document_id is None:
             continue
 
-        for link in extract_report_links(folder_html, base_url=folder_url):
+        links = extract_report_links(folder_html, base_url=folder_url)
+        if not links:
+            logger.warning("quarterly reports: no files listed on %s", folder_url)
+        for link in links:
             url = link["url"]
             if url in seen:
                 continue

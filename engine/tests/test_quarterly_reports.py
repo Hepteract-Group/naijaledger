@@ -21,7 +21,7 @@ from naijaledger.fetch.quarterly_reports import (
 from naijaledger.fetch.static import static_fetch_source
 from naijaledger.finance.adapters import adapter_for_source
 from naijaledger.finance.award_registers import is_budget_appropriation_candidate
-from naijaledger.seeds.catalog import SEED_CATALOG
+from naijaledger.seeds.catalog import SEED_CATALOG, seed_entry_stays_proposed
 from naijaledger.sources.models import SourceRecord
 from naijaledger.sources.service import approve_source, create_source
 
@@ -109,6 +109,31 @@ def test_labels_come_from_what_the_portal_prints(
         "fiscal_year": fiscal_year,
         "quarter": quarter,
     }
+
+
+@pytest.mark.parametrize(
+    ("title", "quarter"),
+    [
+        ("First to Third Quarter 2027 Budget Implementation Report", None),
+        ("1st Quarter 2027 Budget Implementation Report", 1),
+        ("Fourth Quarter 2027 Budget Implementation Reports", 4),
+    ],
+)
+def test_likely_future_titles(title: str, quarter: int | None) -> None:
+    labels = label_report(title=title, url=f"{QUARTERLY_REPORTS_URL}/x/download")
+    assert labels == {"report_kind": "quarterly_bir", "fiscal_year": 2027, "quarter": quarter}
+
+
+def test_source_waits_for_the_signed_licence_note() -> None:
+    entry = next(item for item in SEED_CATALOG if item.url == QUARTERLY_REPORTS_URL)
+    assert seed_entry_stays_proposed(entry)
+
+
+def test_malformed_link_does_not_stop_the_page() -> None:
+    good = f"{QUARTERLY_REPORTS_URL}/a/download"
+    html = f'<a href="http://[bad">x</a><a href="{good}">Report</a>'.encode()
+    links = extract_report_links(html, base_url=QUARTERLY_REPORTS_URL)
+    assert links == [{"url": good, "title": "Report"}]
 
 
 def test_misspelled_implementation_title_is_a_quarterly_report() -> None:
@@ -218,6 +243,11 @@ def _refused(kind: str) -> httpx.Response:
     return {
         "login_required": httpx.Response(303, headers={"location": _LOGIN}),
         "off_origin": httpx.Response(302, headers={"location": "https://evil.example/a.pdf"}),
+        "off_origin: http": httpx.Response(
+            302, headers={"location": "http://budgetoffice.gov.ng/a.pdf"}
+        ),
+        "off_origin: malformed": httpx.Response(302, headers={"location": "http://[bad/"}),
+        "http_error: no location": httpx.Response(302),
         "not_pdf": httpx.Response(200, content=b"<html>Please log in</html>"),
         "empty_body": httpx.Response(200, content=b""),
         "http_error": httpx.Response(404, content=b"<html>Not found</html>"),
@@ -225,7 +255,17 @@ def _refused(kind: str) -> httpx.Response:
 
 
 @pytest.mark.parametrize(
-    "reason", ["login_required", "off_origin", "not_pdf", "empty_body", "http_error"]
+    "reason",
+    [
+        "login_required",
+        "off_origin",
+        "off_origin: http",
+        "off_origin: malformed",
+        "http_error: no location",
+        "not_pdf",
+        "empty_body",
+        "http_error",
+    ],
 )
 def test_refused_file_is_a_failed_fetch_and_is_retried(
     db_connection, quarterly_source, reason: str
@@ -244,19 +284,29 @@ def test_refused_file_is_a_failed_fetch_and_is_retried(
         text("SELECT ok, error, archive_key FROM fetch_records WHERE url = :url"), {"url": target}
     ).one()
     assert (record.ok, record.archive_key) == (False, None)
-    assert record.error.startswith(reason)
+    assert record.error.startswith(reason.split(":")[0])
 
     _load(db_connection, quarterly_source)
     assert _pdf_count(db_connection) == 63
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(503),
+        httpx.Response(302, headers={"location": "https://budgetoffice.gov.ng/"}),
+    ],
+    ids=["error", "sent_to_homepage"],
+)
 def test_failed_year_folder_is_recorded_and_the_rest_continue(
-    db_connection, quarterly_source
+    db_connection, quarterly_source, answer: httpx.Response
 ) -> None:
     broken = _folder(2024)
 
     def handler(url: str) -> httpx.Response:
-        return httpx.Response(503) if url == broken else _portal(url)
+        if url == "https://budgetoffice.gov.ng/":
+            return httpx.Response(200, content=b"<html>Home</html>")
+        return answer if url == broken else _portal(url)
 
     summary = _load(db_connection, quarterly_source, handler)
     assert summary["failed"] == 1
