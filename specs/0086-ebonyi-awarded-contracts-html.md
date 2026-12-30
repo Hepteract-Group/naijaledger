@@ -3,7 +3,10 @@
 - **Epic / Issue**: E5 / #199 (also E2 seed leaf). Part of #5 and #2.
 - **Status**: In review
 - **Author**: agent
-- **Needs human decision?**: no
+- **Needs human decision?**: yes — live-leaf licence gate only. Mapping,
+  identity, and the 2026-12-30 probe facts in this spec stay closed. Only the
+  founder signs `docs/licences` records. The live leaf stays off until a signed
+  record for that leaf is on `main`.
 
 ## 1. Problem
 
@@ -33,8 +36,11 @@ rows on the same URL. This pass counted 698 API rows.
   - Map only fields printed on that table / in that JSON.
   - Convert mapped rows to an OCDS release package and load with
     `identity="ocp"` so live rows converge with the OCP archive.
-  - Seed catalog leaf for the live HTML URL. The existing OCP bulk URL stays a
-    separate approved source.
+  - Later implementation may seed and enable the live HTML leaf only after a
+    founder-signed `docs/licences` record for that leaf is on `main`. Until that
+    record is on `main`, the later implementation must not seed or enable the
+    live leaf. The existing OCP bulk URL stays a separate approved source gated
+    by `docs/licences/ocp-state-ebonyi.md`.
   - Fixture tests (≥2 OCIDs, no live network). Idempotent reload.
   - CLI / make target (`portal-load-ebonyi` or shared `--source ebonyi`).
 - **Out of scope**
@@ -52,6 +58,10 @@ rows on the same URL. This pass counted 698 API rows.
   - OCP bulk download itself (already 0041).
   - Inventing a PDDL phrase for the live portal. None was printed on the awards
     page.
+  - Agent-written or agent-signed `docs/licences` records. Only the founder
+    signs those files.
+  - Seeding or enabling the live leaf before a founder-signed live-leaf
+    licence record is on `main`.
   - Published claims.
 
 ## 3. Design
@@ -193,16 +203,22 @@ identify the `ocid` (and the leaf URL or fetch id). Every loaded tender and
 award needs a `provenance_edge`.
 
 `www.ebonyieprocure.eb.gov.ng/award_contract_.php` served the same empty shell.
-Seed the non-`www` URL from the ticket.
+If a later implementation seeds the leaf after the licence gate below, use the
+non-`www` URL from the ticket.
 
-Implementation seed (not this PR): live HTML leaf, `ingest_role=leaf`,
-`format=html`, `approved_by=human:issue-199`. Keep
-`OCP Data Registry — Ebonyi awards` unchanged. Dedicated portal-load fetch
+Keep `OCP Data Registry — Ebonyi awards` unchanged. Dedicated portal-load fetch
 must POST the admin API; a scrapling GET of the leaf alone yields zero rows.
 
 No licence phrase (`licence`, `license`, `PDDL`, `Creative Commons`) appeared on
-the awards HTML. Do not invent one. The OCP archive remains gated by
-`docs/licences/ocp-state-ebonyi.md`.
+the awards HTML on 2026-12-30. Do not invent one. The OCP archive remains gated
+by `docs/licences/ocp-state-ebonyi.md`. That record covers publication 86 only.
+It does not authorize the live leaf.
+
+Founder rule: only the founder signs `docs/licences` records. A source stays off
+until a signed record for that source is on `main`. Later implementation must
+not seed the live leaf, must not set `approved_by` for it, and must not enable
+it, until that signed note is on `main`. Do not use
+`approved_by=human:issue-199` or any agent signature to turn the leaf on.
 
 ## 4. Data contracts / schemas
 
@@ -270,8 +286,12 @@ These apply to the implementation PR, not this spec PR.
 - [ ] Conflicting duplicate OCID fixture writes neither contractor for that
       `ocid` and increments `duplicate_ocid_conflict`.
 - [ ] Printed OCID with `/` is stored unchanged.
-- [ ] Catalog seeds `https://ebonyieprocure.eb.gov.ng/award_contract_.php` and
-      leaves the OCP Ebonyi bulk URL in place.
+- [ ] Until a founder-signed `docs/licences` record for the live Ebonyi awards
+      leaf is on `main`, the implementation PR does not seed that URL, does not
+      set `approved_by` for it, and does not enable it. After that record is on
+      `main`, catalog seeds `https://ebonyieprocure.eb.gov.ng/award_contract_.php`
+      (`ingest_role=leaf`, `format=html`) and leaves the OCP Ebonyi bulk URL in
+      place. `approved_by=human:issue-199` is not a signed licence record.
 - [ ] Live fetch archives the admin API JSON before parse. A GET-only HTML
       fixture with an empty `<tbody>` loads zero awards.
 - [ ] Unit tests do not call the live portal.
@@ -291,10 +311,17 @@ These apply to the implementation PR, not this spec PR.
 | Bare `₦` or year-0001 date stored as a real value | Null; never invent |
 | Portal later requires an access code | Fail closed; no credential stuffing |
 | Layout / JSON cell-shape drift | Versioned fixture from 2026-12-30; `method_version` |
+| Live leaf seeded or enabled with no signed licence note | Later implementation must not seed or enable until a founder-signed `docs/licences` record for the live leaf is on `main` |
+| Agent invents a PDDL phrase or reuses the OCP archive record for the live leaf | Page printed no licence phrase; OCP record covers publication 86 only; only the founder signs licence records |
 
 ## 7. Open questions
 
-None blocking.
+- **Licence gate (blocking, founder only).** The live awards page printed no
+  licence phrase on 2026-12-30. Only the founder may sign a `docs/licences`
+  record for that leaf. Until that signed note is on `main`, later
+  implementation must not seed or enable
+  `https://ebonyieprocure.eb.gov.ng/award_contract_.php`. Mapping, identity,
+  and probe facts in this spec stay as written.
 
 `contract_view.php` links 404’d on this pass, so v1 does not depend on detail
 pages. If those pages later publish a real award id or contract id, a follow-up
