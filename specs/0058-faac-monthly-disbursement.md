@@ -19,7 +19,7 @@ This spec is separate from quarterly Budget Office reports (`specs/0059-quarterl
 
 - **In scope**
   - Seed one approved `ingest_role=catalog` source: the OAGF FAAC index. Use `fetch_method=http` and a monthly cadence.
-  - Discover every paginated OAGF catalog page. Archive child PDF bytes with `fetch_records` and content-hash MinIO keys before parse.
+  - Discover every paginated OAGF catalog page. Archive every fetched OAGF FAAC catalog page, including `https://oagf.gov.ng/publications/faac-report/` and `/publications/faac-report/page/N/`, plus same-origin Disbursement PDF bytes, with `fetch_records` and content-hash MinIO keys before parse.
   - Walk WordPress pagination (`/publications/faac-report/page/N/`) until a page has no further FAAC disbursement child. Do not stop at the default `catalog_discovery_max_children` of 50; this catalog listed 86 PDFs on 2026-12-17 and still listed 2019 months on page 8 on 2026-12-18.
   - Normalize **printed** Table I federation-tier rows, Table II Federal Government / FCT-Abuja rows, and Table III state rows from an OAGF PDF into dedicated `faac_allocations`.
   - Store amounts as integer kobo. A printed dash is null. Parentheses are a printed negative. Thousands separators are stripped before kobo conversion.
@@ -41,9 +41,10 @@ This spec is separate from quarterly Budget Office reports (`specs/0059-quarterl
 
 ```text
 OAGF catalog https://oagf.gov.ng/publications/faac-report/
+  → archive catalog HTML (page 1 and /page/N/) with fetch_records + content-hash keys
   → paginate page/2 … last
   → child PDF under https://oagf.gov.ng/wp-content/uploads/…/Disbursement-*.pdf
-  → archive → documents
+  → archive PDF bytes → documents
 
 archived OAGF PDF
   → table extract (Docling or frozen grids in tests)
@@ -63,7 +64,7 @@ archived OAGF PDF
 
 **Catalog allowlist.** A child is in scope when the URL is same-origin on `oagf.gov.ng`, the path ends in `.pdf`, and the catalog title or filename contains `Disbursement`. Do not broaden `is_budget_appropriation_candidate`. Do not request `microdata.nigerianstat.gov.ng` or `nigerianstat.gov.ng`.
 
-**Fetch posture.** TLS verify on. Pace requests. Same-origin only on the OAGF host. robots.txt on OAGF allows general crawl and disallows `/wp-admin/`. No login. No expired-TLS exception. Do not seed or fetch NBS catalog 156.
+**Fetch posture.** TLS verify on. Pace requests. Same-origin only on the OAGF host. robots.txt on OAGF allows general crawl and disallows `/wp-admin/`. No login. No expired-TLS exception. Do not seed or fetch NBS catalog 156. Archive every fetched catalog HTML page before parse, matching the signed note `docs/licences/faac-monthly-disbursement.md`.
 
 **Size.** FAAC PDFs observed so far are a few megabytes. Archive is not skipped for byte length. If a later FAAC file exceeds a new `faac_pdf_max_bytes` extract gate, archive still succeeds and extract records a skip.
 
@@ -210,13 +211,14 @@ Load the 36 state rows. Do not load the printed totals row as a state. `deductio
 
 Do not seed NBS catalog 156. The signed licence note is `docs/licences/faac-monthly-disbursement.md`. Implementation follows that note. Do not invent a reuse licence. Enabling the OAGF source is a later implementation step; this spec refresh does not turn a source on.
 
-**Skip reasons:** `month_unreadable`, `table_missing`, `beneficiary_unreadable`, `amount_unreadable`, `not_oagf_primary`.
+**Skip reasons:** `month_unreadable`, `table_missing`, `beneficiary_unreadable`, `amount_unreadable`.
 
 **Provenance.** Each loaded row has a `provenance_edges` record with `subject_type=faac_allocation`, `subject_id` of the allocation row, `document_id`, `extraction_id`, and `page` when known.
 
 ## 5. Acceptance criteria (testable)
 
 - [ ] Catalog fixture HTML for OAGF page 1 yields at least one `Disbursement-*.pdf` URL; pagination fixture yields the next page URL.
+- [ ] A pagination fixture archives every fetched OAGF FAAC catalog HTML page, including `/publications/faac-report/` and `/publications/faac-report/page/N/`, with `fetch_records` and content-hash keys, as well as the same-origin Disbursement PDFs.
 - [ ] Discovery follows pagination until no further FAAC child; a 50-child default cap does not drop later months.
 - [ ] Seeded FAAC source is OAGF only. It uses `fetch_method=http` and `expected_cadence` of 30 days. Catalog seed and fetch tests assert that NBS catalog 156 is absent and that no `microdata.nigerianstat.gov.ng` or `nigerianstat.gov.ng` URL is requested.
 - [ ] NBS catalog 156 is not seeded, fetched, or archived in v1.
