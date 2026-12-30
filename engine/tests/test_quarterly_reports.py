@@ -124,7 +124,7 @@ def test_likely_future_titles(title: str, quarter: int | None) -> None:
     assert labels == {"report_kind": "quarterly_bir", "fiscal_year": 2027, "quarter": quarter}
 
 
-def test_source_waits_for_the_signed_licence_note() -> None:
+def test_source_stays_proposed_until_a_maintainer_approves_it() -> None:
     entry = next(item for item in SEED_CATALOG if item.url == QUARTERLY_REPORTS_URL)
     assert seed_entry_stays_proposed(entry)
 

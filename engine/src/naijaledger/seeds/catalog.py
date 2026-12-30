@@ -23,7 +23,7 @@ SEED_AUTO_APPROVE_ROLES: frozenset[IngestRole] = frozenset({"leaf", "catalog"})
 def seed_entry_stays_proposed(entry: SourceCreate) -> bool:
     """OCP seeds without a signed approval stay proposed. NASS seeds stay
     proposed until the founder approval recorded on the catalog entry. Quarterly
-    budget reports stay proposed until the maintainer signs their licence note."""
+    budget reports stay proposed until a maintainer records approval the same way."""
     if entry.approved_by is not None:
         return False
     if entry.name.startswith("OCP Data Registry"):
