@@ -1,12 +1,12 @@
-# Spec 0070 — Adversarial source-manipulation threat model + defences
+# Spec 0079 — Adversarial source-manipulation threat model + defences
 
 - **Epic / Issue**: E12 / #92 (Part of #12; relates to #60, #21, #89, #90, #93)
 - **Status**: In review
 - **Author**: agent
 - **Needs human decision?**: yes — publication-facing tradeoffs in §7 are not decided. Label
   #92 `needs-human` before implementation. This spec does not guess those answers.
-- **Numbering**: `0069` is already used on open PR #381 (`specs/0069-internal-admin-portal.md`).
-  This file is **0070**.
+- **Numbering**: assigned **0079** so this file does not collide with other open spec PRs
+  that reused `0069`.
 
 ## 1. Problem
 
