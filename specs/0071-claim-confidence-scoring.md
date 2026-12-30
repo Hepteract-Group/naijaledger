@@ -1,4 +1,4 @@
-# Spec 0069 — Claim confidence scoring + graduated review thresholds
+# Spec 0071 — Claim confidence scoring + graduated review thresholds
 
 - **Epic / Issue**: E8 / #90 (works with E8.3 review queue #45 and E7 flags #40)
 - **Status**: In review
@@ -214,7 +214,7 @@ or a verdict to fill the gap.
 ```python
 HIGH_MIN = 0.80
 MID_MIN = 0.50
-SCORER_VERSION = "0069.1"
+SCORER_VERSION = "0071.1"
 ```
 
 ### 4.2 Python (functional)
