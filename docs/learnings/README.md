@@ -12,3 +12,4 @@ Reusable lessons from closed work. Prefer short notes. Link the originating issu
 | 2026-12-12 | [Punch + Vanguard news enhancer probe](2026-12-12-punch-vanguard-news-enhancers.md) | #252 |
 | 2026-12-12 | [NASS Senate/House loan and budget probe](2026-12-12-nass-loan-budget-probe.md) | #253 |
 | 2026-12-12 | [Founder Stories ingest and publish request](2026-12-12-founder-stories-ingest-publish.md) | #313 |
+| 2026-12-22 | [Playwright settled waits](2026-12-22-playwright-settled-waits.md) | #221 |
