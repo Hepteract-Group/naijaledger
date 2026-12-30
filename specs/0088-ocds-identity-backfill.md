@@ -1,4 +1,4 @@
-# Spec 0069 — OCDS identity backfill and duplicate merge
+# Spec 0088 — OCDS identity backfill and duplicate merge
 
 - **Epic / Issue**: E5 / #208
 - **Status**: In review
