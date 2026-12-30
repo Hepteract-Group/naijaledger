@@ -1,4 +1,4 @@
-# Spec 0069 — Merkle transparency log + periodic public anchoring
+# Spec 0074 — Merkle transparency log + periodic public anchoring
 
 - **Epic / Issue**: E12.1 / #60 (part of #12)
 - **Status**: In review
