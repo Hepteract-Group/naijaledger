@@ -1,4 +1,4 @@
-# Spec 0069 — Admiralty Code two-axis source reliability
+# Spec 0080 — Admiralty Code two-axis source reliability
 
 - **Epic / Issue**: E2 / #93 (Part of #2)
 - **Status**: In review
@@ -29,7 +29,8 @@ Every score must be auditable. A letter or number with no rationale is not allow
 
 This derives from `SYSTEM_DESIGN.md` §4.1 (Source Registry), P2 (provenance), P3
 (human gate), and P7 (nonpartisan credibility). Related, not owned here: #89
-(corroboration framework) and #90 (claim confidence).
+(corroboration framework) and #90 (claim confidence). This spec is the Admiralty
+contract those tickets consume.
 
 ## 2. Scope & non-scope
 
@@ -214,7 +215,7 @@ Publishing a grade about a named public body is a later product decision.
   signal with Admiralty fields; keep `reliability_score` as derived.
 - `docs/architecture/SYSTEM_DESIGN.md` §4.1: name `reliability_grade` beside the
   registry fields.
-- `specs/0001-source-registry-schema.md`: note that 0069 supersedes the 0–1 score as
+- `specs/0001-source-registry-schema.md`: note that 0080 supersedes the 0–1 score as
   the canonical reliability signal.
 
 ## 4. Data contracts / schemas
@@ -315,8 +316,12 @@ Stored for backward compatibility with spec 0001. Not independently writable.
 | E | `0.200` |
 | F | `0.000` |
 
-#90 may reuse this table for reliability weights. Credibility weights, if #90 needs
-them:
+This table exists only to keep `sources.reliability_score` derived and readable.
+#90 owns composite claim-confidence weights. If #90 needs a reliability weight, it
+may use this table or its own published mapping. Either way it must store the
+Admiralty letter, not the weight, as the trust signal.
+
+Credibility weights, if a later scorer needs a derived number:
 
 | Grade | suggested weight |
 | --- | --- |
@@ -426,6 +431,10 @@ def list_pending_reviews_for_triage(
 - `credibility_grade`, `credibility_assessment_id`, `credibility_rationale`
 - `fetch_reliability_grade` and `fetch_reliability_assessment_id` when a fetch
   snapshot is resolvable from provenance; otherwise the current source grade
+- `reliability_is_default` true when the current reliability assessment actor is
+  `system:source-create` or `system:admiralty-backfill`
+- `credibility_is_default` true when the current credibility assessment actor is
+  `system:credibility-default` or `system:admiralty-backfill`
 - `notes` for missing links
 
 When a subject cites several sources, `TrustInputs.reliability_grade` is the
@@ -478,7 +487,8 @@ Same prefix convention as spec 0022:
       values.
 - [ ] `trust_inputs_for_subject` returns letter, number, assessment ids, and
       rationales. For a multi-source subject it returns the weakest reliability
-      grade.
+      grade. A freshly created source reports `reliability_is_default = true`.
+      After a human reliability write, that flag is false.
 - [ ] `list_pending_reviews` still returns pending rows in `created_at` order.
 - [ ] `list_pending_reviews_for_triage` orders weaker reliability, then weaker
       credibility, then `created_at`. A pending item with no source link sorts as F.
