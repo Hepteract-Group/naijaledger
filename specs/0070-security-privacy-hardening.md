@@ -1,4 +1,4 @@
-# Spec 0069 — Security & privacy hardening (E12.3)
+# Spec 0070 — Security & privacy hardening (E12.3)
 
 - **Epic / Issue**: E12.3 / [#62](https://github.com/Hepteract-Group/naijaledger/issues/62)
 - **Status**: In review
@@ -302,7 +302,7 @@ a documented local default.
 
 Inventory / spec PR (this change):
 
-- [ ] `specs/0069-security-privacy-hardening.md` exists and maps every
+- [ ] `specs/0070-security-privacy-hardening.md` exists and maps every
       security-and-privacy rule bullet to a gap or a “already met” note.
 - [ ] Spec lists `#126`, `#129`, `#102`, `#56`, `#232` as out of scope
       with owners.
