@@ -50,6 +50,8 @@ ReportKind = Literal[
 _MAX_REDIRECTS = 5
 _PDF_MAGIC = b"%PDF-"
 _PDF_MAGIC_WINDOW = 1024
+# When the portal breaks, Joomla sends its crash page with HTTP 200.
+_CRASH_PAGE = b"<title>An Error Occurred"
 
 # The portal prints some years with a letter O ("2O22", "2o25").
 _YEAR = re.compile(r"(?<![0-9a-z])2[0o][0-9]{2}(?![0-9a-z])")
@@ -221,6 +223,8 @@ def _refusal(response: httpx.Response, *, expect_pdf: bool) -> str | None:
         urlparse(QUARTERLY_REPORTS_URL).path
     ):
         return "redirected_away"
+    if not expect_pdf and _CRASH_PAGE in response.content:
+        return "portal_error"
     if expect_pdf and _PDF_MAGIC not in response.content[:_PDF_MAGIC_WINDOW]:
         return "not_pdf"
     return None
@@ -294,7 +298,21 @@ def fetch_quarterly_reports(
     pacing = pacing_from_settings(settings or load_settings())
     folders = extract_year_folder_links(index_html)
     if not folders:
-        logger.warning("quarterly reports: the index lists no year folders")
+        # The page itself was a 200, so without this a broken portal looks like a clean run.
+        no_folders = persist_fetch_capture(
+            connection,
+            source,
+            url=QUARTERLY_REPORTS_URL,
+            requested_at=requested_at,
+            status_code=None,
+            body=None,
+            headers=None,
+            error="no_year_folders",
+            minio_client=minio_client,
+            bucket=bucket,
+        )
+        record_batch_result(summary, no_folders)
+        return summary
     seen: set[str] = set()
     already_archived = 0
 

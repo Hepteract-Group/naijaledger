@@ -313,6 +313,44 @@ def test_failed_year_folder_is_recorded_and_the_rest_continue(
     assert _pdf_count(db_connection) == 57
 
 
+# The portal's crash page arrives as HTTP 200 (seen on every URL on 2026-12-30).
+_CRASH = b"""<html><head><title>An Error Occurred: Whoops, looks like something went wrong.</title>
+</head><body>The server returned a "500 - Whoops, looks like something went wrong."</body></html>"""
+
+
+def test_crash_page_on_a_year_folder_is_a_failed_fetch(db_connection, quarterly_source) -> None:
+    broken = _folder(2024)
+
+    def handler(url: str) -> httpx.Response:
+        return httpx.Response(200, content=_CRASH) if url == broken else _portal(url)
+
+    summary = _load(db_connection, quarterly_source, handler)
+    assert summary["failed"] == 1
+    query = text("SELECT ok, error, archive_key FROM fetch_records WHERE url = :url")
+    assert tuple(db_connection.execute(query, {"url": broken}).one()) == (
+        False,
+        "portal_error",
+        None,
+    )
+    assert _pdf_count(db_connection) == 57
+
+
+def test_index_without_year_folders_is_reported_as_a_failure(
+    db_connection, quarterly_source
+) -> None:
+    summary = _load(
+        db_connection, quarterly_source, lambda _url: httpx.Response(200, content=_CRASH)
+    )
+    assert summary == {"attempted": 1, "succeeded": 0, "failed": 1}
+    query = text("SELECT error FROM fetch_records WHERE url = :url AND NOT ok")
+    assert db_connection.execute(query, {"url": QUARTERLY_REPORTS_URL}).scalar_one() == (
+        "no_year_folders"
+    )
+
+    _load(db_connection, quarterly_source)
+    assert _pdf_count(db_connection) == 63
+
+
 def test_report_larger_than_25_mib_is_archived(db_connection, quarterly_source) -> None:
     target = next(url for url in _all_report_urls() if "2024-third-quarter" in url)
     size = 25 * 1024 * 1024 + 1
