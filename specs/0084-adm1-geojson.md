@@ -1,4 +1,4 @@
-# Spec 0069 — Vendored simplified ADM1 GeoJSON for polygon map extrusions
+# Spec 0084 — Vendored simplified ADM1 GeoJSON for polygon map extrusions
 
 - **Epic / Issue**: E10 follow-up / #163 (follows #143, specs 0030 and 0035)
 - **Status**: In review
@@ -10,9 +10,9 @@
 ## 1. Problem
 
 `/map` extrudes live state aggregates as centroid `ColumnLayer` disks (specs 0030 and 0035).
-Users cannot see state shapes. Specs 0030 and 0035 left ADM1 polygons out because no GeoJSON
-was in the repo. SYSTEM_DESIGN §4.12 asks for 3D extrusions per state by contract volume or
-anomaly density.
+Users cannot see state shapes. Specs 0030 and 0035 left first-level administrative
+(ADM1) polygons out because no GeoJSON was in the repo. SYSTEM_DESIGN §4.12 asks for 3D
+extrusions per state by contract volume or anomaly density.
 
 #163 asks for a vendored simplified ADM1 GeoJSON, with licensing, simplification, and
 `GeoJsonLayer` wiring specified before build.
@@ -20,7 +20,8 @@ anomaly density.
 ## 2. Scope & non-scope
 
 - **In scope**
-  - Pin and vendor one Nigeria ADM1 polygon file for the 36 states plus FCT.
+  - Pin and vendor one Nigeria ADM1 polygon file for the 36 states plus the Federal
+    Capital Territory (FCT).
   - Record the licence phrases as read, then simplify for the web map.
   - Join polygons to existing `StateMetric` rows by the two-letter codes in
     `engine/src/naijaledger/geo/nigeria_states.json`.
@@ -37,8 +38,8 @@ anomaly density.
   - Changing tender `state_code` assignment or inventing state names.
   - Election polling-unit maps.
   - Time animation, clustering, heatmaps, or a second map library.
-  - Survey-grade or “official OSGOF cadastral” claims. GRID3 describes these as
-    operational state boundaries.
+  - Survey-grade or “official Office of the Surveyor General of the Federation
+    (OSGOF) cadastral” claims. GRID3 describes these as operational state boundaries.
   - Signing `docs/licences/` in this spec PR. No GeoJSON lands in this spec PR.
 
 ## 3. Design
@@ -48,14 +49,15 @@ anomaly density.
 Vendor only a source whose reuse phrase was read. Do not invent a licence. Do not treat a
 search snippet as a licence.
 
-**Chosen v1 source:** geoBoundaries gbOpen Nigeria ADM1, derived from GRID3.
+**Chosen v1 source:** geoBoundaries gbOpen Nigeria ADM1, derived from
+Geo-Referenced Infrastructure and Demographic Data for Development (GRID3).
 
 Phrases as read on 2026-12-30:
 
 | Record | URL | Phrase as read |
 | --- | --- | --- |
 | geoBoundaries gbOpen NGA ADM1 API | https://www.geoboundaries.org/api/current/gbOpen/NGA/ADM1/ | `boundaryLicense`: `Creative Commons Attribution 4.0 International (CC BY 4.0)`. `boundarySource`: `GRID3`. `admUnitCount`: `37`. `boundaryYearRepresented`: `2022`. `buildDate`: `Nov 02, 2026`. `licenseSource` points at the GRID3 dataset. |
-| GRID3 ArcGIS item `c41532b720504f4799fe20438b7e3b7f` (`GRID3 NGA - Operational State Boundaries`) | https://www.arcgis.com/sharing/rest/content/items/c41532b720504f4799fe20438b7e3b7f?f=json | `licenseInfo`: `The data is licensed under a Creative Commons Attribution 4.0 International License, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0) and specified in legal code (https://creativecommons.org/licenses/by/4.0/legalcode).` `accessInformation`: `eHealth Africa and Proxy Logics. 2020. Nigeria Operational State Boundaries. Geo-Referenced Infrastructure and Demographic Data for Development (GRID3). https://grid3.gov.ng/.` |
+| Geo-Referenced Infrastructure and Demographic Data for Development (GRID3) ArcGIS item `c41532b720504f4799fe20438b7e3b7f` (`GRID3 NGA - Operational State Boundaries`) | https://www.arcgis.com/sharing/rest/content/items/c41532b720504f4799fe20438b7e3b7f?f=json | `licenseInfo`: `The data is licensed under a Creative Commons Attribution 4.0 International License, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0) and specified in legal code (https://creativecommons.org/licenses/by/4.0/legalcode).` `accessInformation`: `eHealth Africa and Proxy Logics. 2020. Nigeria Operational State Boundaries. Geo-Referenced Infrastructure and Demographic Data for Development (GRID3). https://grid3.gov.ng/.` |
 | geoBoundaries site licence note | https://www.geoboundaries.org/ | `gbOpen is available under licenses compatible with CC-BY 4.0 or ODbL. Attribution to geoBoundaries is required.` Also: `Place the name “geoBoundaries” and a link to www.geoboundaries.org prominently on the page that uses the data.` |
 | CC BY 4.0 deed | https://creativecommons.org/licenses/by/4.0/ | `Share — copy and redistribute the material in any medium or format for any purpose, even commercially.` `Adapt — remix, transform, and build upon the material for any purpose, even commercially.` `Attribution — You must give appropriate credit, provide a link to the license, and indicate if changes were made.` |
 
@@ -84,9 +86,9 @@ Product copy keeps `FCT` from `nigeria_states.json`.
 | --- | --- |
 | GADM, https://gadm.org/license.html | `The data are freely available for academic use and other non-commercial use. Redistribution or commercial use is not allowed without prior permission.` |
 | Natural Earth 10m admin-1, https://www.naturalearthdata.com/about/terms-of-use/ | Public domain, and usable, but it is a global 1:10m layer. v1 uses the GRID3 / geoBoundaries Nigeria ADM1 file whose 37 units already match our codes. |
-| UN SALB via geoBoundaries API docs | API docs: `Non-commercial use under the UN SALB Terms of Use. Changes to geometry or source content require the contributor’s consent.` Simplifying would change geometry. |
-| OpenStreetMap via geoBoundaries API docs | `Open Database License (ODbL) 1.0` share-alike on adapted databases. v1 avoids that extra duty while a CC BY 4.0 Nigeria ADM1 file is available. |
-| HDX COD-AB Nigeria | HDX pages returned HTTP 403 in this spec session. No COD-AB licence phrase was read here, so this spec does not adopt that file. |
+| United Nations Second Administrative Level Boundaries (UN SALB) via geoBoundaries API docs | API docs: `Non-commercial use under the UN SALB Terms of Use. Changes to geometry or source content require the contributor’s consent.` Simplifying would change geometry. |
+| OpenStreetMap via geoBoundaries API docs | `Open Database License (ODbL) 1.0` share-alike on adapted databases. v1 avoids that extra duty while a Creative Commons Attribution 4.0 (CC BY 4.0) Nigeria ADM1 file is available. |
+| Humanitarian Data Exchange (HDX) Common Operational Dataset for Administrative Boundaries (COD-AB) Nigeria | HDX pages returned HTTP 403 in this spec session. No COD-AB licence phrase was read here, so this spec does not adopt that file. |
 
 **Implementation gate.** Before any GeoJSON is committed, the implementation PR adds
 `docs/licences/nigeria-adm1-geojson.md` with: publication URL, download URL, licence phrase
