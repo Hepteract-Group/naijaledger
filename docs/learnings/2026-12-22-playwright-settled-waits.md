@@ -19,6 +19,16 @@ A heading named `Provenance` is not proof that provenance loaded. The heading ca
 
 Wait for a settled heading, list, empty copy, or error copy. Then assert. Do not treat `toHaveCount(0)` / `count()` as loaded.
 
-For a contract record, wait until `Loading provenance…` is gone and the strip shows provenance present, missing, or unavailable.
+A page title visible during `Loading …` is not settled. These titles stay on screen while the body is still loading:
+
+- `Follow a trail` while `Loading contracts…`
+- `Who connects to whom` while `Loading connections…`
+- `Where the money lands` while `Loading the map…`
+- `Stories` while `Loading stories…`
+- `Sources` while `Loading sources…`
+
+Wait for the list, empty copy, error copy, or other settled body copy as well.
+
+For a contract record, the provenance strip must be on screen and show `.provenance-strip__body`, `Provenance missing`, or `Provenance not available yet`. Absence of `Loading provenance…` is not enough. While the contract page is still `Loading contract…`, the strip is not mounted, so that loading string is already absent.
 
 The current smoke waits live in `web/e2e/smoke.spec.ts`. The written walk is in [`docs/qa-smoke.md`](../qa-smoke.md).
