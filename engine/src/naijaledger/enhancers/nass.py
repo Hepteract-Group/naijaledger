@@ -31,7 +31,7 @@ from naijaledger.enhancers.service import (
     _follow_redirects_safely,
     _require_approved_source,
     _resolve_text_fields,
-    find_latest_enhancer_for_source_url,
+    find_enhancer_for_source_url_sha256,
     insert_enhancer_document,
 )
 from naijaledger.enhancers.url_guard import (
@@ -359,27 +359,26 @@ def ingest_nass_enhancer_captured(
         )
 
     # Compare the archived hash before extract. Same bytes at the same public
-    # URL reuse the latest enhancer and must not append another extraction.
+    # URL reuse any prior matching enhancer and must not append another extraction.
     archived = get_document(connection, capture["document_id"])
-    existing = find_latest_enhancer_for_source_url(
+    existing = find_enhancer_for_source_url_sha256(
         connection,
         source_id=source.id,
         outbound_url=url,
+        sha256=archived.sha256,
     )
     if existing is not None:
-        previous = get_document(connection, existing.document_id)
-        if previous.sha256 == archived.sha256:
-            logger.info(
-                "NASS ingest enhancer %s extract=skipped hash_match=true",
-                existing.id,
-            )
-            return EnhancerIngestResult(
-                enhancer_id=existing.id,
-                fetch_record_id=capture["fetch_record_id"],
-                document_id=capture["document_id"],
-                ok=True,
-                error=None,
-            )
+        logger.info(
+            "NASS ingest enhancer %s extract=skipped hash_match=true",
+            existing.id,
+        )
+        return EnhancerIngestResult(
+            enhancer_id=existing.id,
+            fetch_record_id=capture["fetch_record_id"],
+            document_id=capture["document_id"],
+            ok=True,
+            error=None,
+        )
 
     is_pdf = body.startswith(b"%PDF")
     if is_pdf:
