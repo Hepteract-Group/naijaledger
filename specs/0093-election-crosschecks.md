@@ -22,8 +22,8 @@ This spec PR adds only this file. It does not implement the runner.
   - Idempotent runner that writes `result_crosschecks` using the spec 0073 columns and `check_kind` values.
   - Inequality: votes cast ≤ accredited ≤ registered, including the reserved `overvote` flag.
   - Pairwise channel compares: `ec8a_vs_irev`, `ec8a_vs_collation`, `irev_vs_collation`, per party and as a turnout rollup.
-  - Compare sheet `registered_voters` with `polling_units.registered_voters` when both are present; store that detail on the existing `accredited_le_registered` row.
-  - Provenance edges with `subject_type='result_crosscheck'`.
+  - Compare each compared live extracted sheet’s `registered_voters` with `polling_units.registered_voters` when both are present; store that detail on the existing `accredited_le_registered` row.
+  - One provenance edge per compared sheet with `subject_type='result_crosscheck'`.
   - Isolated test database. Fixture sheets only.
 - **Out of scope**
   - Creating the five election tables or seeding polling units ([#55 E11.1 Election schema + INEC polling-unit seed](https://github.com/Hepteract-Group/naijaledger/issues/55) / spec 0073).
@@ -91,10 +91,9 @@ On one sheet, `votes_cast` is:
 
 1. `total_votes_cast` when that column is not null
 2. else `valid_votes + rejected_votes` when both are not null
-3. else the sum of `polling_unit_results.votes` for that sheet, when at least one party row exists
-4. else null — skip the votes-cast half of the inequality for that channel
+3. else null — skip that channel’s votes-cast half of the inequality and the turnout channel compare
 
-Do not treat a missing total as zero.
+Do not use the sum of `polling_unit_results.votes` as `votes_cast`. Party votes omit rejected ballots, so that sum can under-count votes cast and hide an overvote. Sheet arithmetic in §3.5 still compares the party-vote sum with `valid_votes` when both exist. Do not treat a missing total as zero. Channel columns that store `votes_cast` stay null when this function returns null.
 
 ### 3.5 Inequality checks
 
@@ -116,7 +115,7 @@ One `votes_le_accredited` row and one `accredited_le_registered` row per `(polli
 - Fail when both numbers are present and `accredited_voters > registered_voters`.
 - `overvote=false` on this row. Overvote is the votes-cast failure.
 - Same match / mismatch / skip rules as above.
-- When sheet `registered_voters` and `polling_units.registered_voters` are both present and differ, set `discrepancy.register_mismatch=true` and `status='mismatch'` even if the inequality itself holds. Spec 0073 named this compare as #58 work. Do not invent a sixth `check_kind`.
+- Set `discrepancy.register_mismatch=true` and `status='mismatch'` when **any** compared live extracted sheet has `registered_voters` that differs from `polling_units.registered_voters`, even if each channel’s accredited ≤ registered inequality holds. Record those sheet ids on `discrepancy.register_mismatch_sheet_ids`. Spec 0073 named this compare as #58 work. Do not invent a sixth `check_kind`. A sheet with null `registered_voters` does not trigger this compare.
 
 Internal sheet arithmetic, stored on `votes_le_accredited.discrepancy.sheet_arithmetic` when the inputs exist:
 
@@ -134,19 +133,28 @@ For each pairwise kind (`ec8a_vs_irev`, `ec8a_vs_collation`, `irev_vs_collation`
 
 Two integers **agree** when they are equal. No relative band in v1 (same numeric rule as spec 0077 §3.5).
 
+IReV and collation stay two sheet channels even when both documents share one INEC `documents.source_id`. Channel identity is `polling_unit_result_sheets.source`. A shared `source_id` does not skip `irev_vs_collation` or any other pairwise kind.
+
 Status for a channel compare:
 
 | Condition | `status` |
 | --- | --- |
 | Both required channels present and every compared integer agrees | `match` |
-| Both required channels present and any integer disagrees | `mismatch` |
+| Both required channels present and any compared integer disagrees (both sides non-null and unequal) | `mismatch` |
+| Both required channels present and a turnout `votes_cast` is null on either side | skip the turnout rollup; see null turnout rule |
 | The kind needs IReV, IReV is absent, and at least one other required channel is present | `missing_irev` |
 | Fewer than the channels needed, and the missing channel is not IReV | write no row |
 | Human set `under_review` | leave `under_review`; refresh values and `discrepancy`; do not auto-clear |
 
+Null turnout rule: if both required sheets are extracted and a compared turnout `votes_cast` is null on either side, do not treat null as zero and do not treat null as agreement. Skip that turnout rollup row. If a `votes_le_accredited` row exists for the same polling unit and election, set `discrepancy.turnout_gap=true` on that row. Party `votes` are `NOT NULL` when the party row exists, so party rows still compare. Write `status='mismatch'` on a turnout rollup only when both turnout integers exist and differ.
+
 `overvote` on a channel-compare row is a copy of the PU `votes_le_accredited.overvote` boolean after that inequality row is written. Spec 0077 may copy the same boolean later. It must not invent the inequality.
 
 `discrepancy` on a channel row holds sheet ids, document ids, party values, magnitude (`abs` difference of the two channel values; for a party row, that party’s difference), and provenance ids.
+
+### 3.6.1 Provenance
+
+Each written `result_crosschecks` row gets one `provenance_edges` row per compared sheet. A channel compare that cites two sheets writes two edges. Each edge sets `subject_type='result_crosscheck'`, `subject_id` to that row’s `id`, and the compared sheet’s `document_id` plus that document’s `extraction_id`. Copy `method`, `derivation`, and `confidence` from that extraction (spec 0013). Set `page` when the archive is a paged file. Do not write one edge that names only one of two compared documents.
 
 ### 3.7 Flags
 
@@ -172,7 +180,7 @@ require spec 0073 tables (fail closed if result_crosschecks is absent)
        pick channel sheets (§3.3)
        write votes_le_accredited + accredited_le_registered
        write pairwise channel rows (turnout + party_code)
-       provenance_edges subject_type='result_crosscheck'
+       provenance_edges subject_type='result_crosscheck' (one edge per compared sheet)
        upsert flags (§3.7)
   → return counts
 ```
@@ -191,7 +199,7 @@ When spec 0077 lands:
 - Its election adapter upserts the **same** spec 0073 keys this spec writes: one row per `(polling_unit_id, election_id, check_kind, party_code)`, using `check_kind` `ec8a_vs_irev` / `ec8a_vs_collation` / `irev_vs_collation`. It does **not** collapse the PU to a single sketched rollup row that would fight `uq_result_crosschecks_kind`.
 - Spec 0077 §3.8 said “upsert one `result_crosschecks` row” against the old `data-model.md` sketch. Spec 0073 replaced that sketch with `check_kind`. This spec follows spec 0073. Per-party detail stays on party rows and in `discrepancy`, matching spec 0077’s requirement that party detail is kept and no second election table appears.
 - The adapter copies `overvote` from the `votes_le_accredited` row this runner wrote. It does not recompute the inequality.
-- If #58 already wrote a channel row, the adapter updates `discrepancy` (claim-crosscheck ids, magnitudes, provenance) on that row. It does not insert a duplicate.
+- #58 writes channel-compare values and `status`. If #58 already wrote a channel row, the adapter updates `discrepancy` (claim-crosscheck ids, magnitudes, provenance) on that row. It does not insert a duplicate. The adapter must not replace a #58 channel `mismatch` with a non-mismatch. Spec 0077 on [PR #387](https://github.com/Hepteract-Group/naijaledger/pull/387) currently describes a different writer split. This PR does not edit that spec. Leave that sequencing to PR #387.
 
 If `result_crosschecks` is absent, the #58 runner writes nothing. Spec 0077’s `project_result_crosschecks` stays a no-op until the table exists.
 
@@ -249,6 +257,8 @@ No hard delete. Re-runs upsert on the unique key.
     }
   },
   "register_mismatch": false,
+  "register_mismatch_sheet_ids": [],
+  "turnout_gap": false,
   "sheet_arithmetic": [],
   "magnitude_abs": 10,
   "provenance_edge_ids": ["…"]
@@ -279,7 +289,6 @@ Omit keys that do not apply. `summary` is required whenever `discrepancy` is non
 ```python
 def votes_cast_on_sheet(
     sheet: ResultSheetSnapshot,
-    party_votes: Sequence[PartyVoteSnapshot],
 ) -> int | None: ...
 
 def evaluate_votes_le_accredited(
@@ -314,17 +323,22 @@ Compare functions take no connection. `run_election_crosschecks` writes nothing 
 These apply to the later implementation PR. This spec PR adds only this file.
 
 - [ ] Implementation fails closed when `result_crosschecks` does not exist. It does not create a second election discrepancy table.
-- [ ] Runner writes only spec 0073 tables and columns. Tests assert the five `check_kind` values and the four `status` values.
+- [ ] Runner writes `result_crosschecks` using the spec 0073 columns, plus `flags` and `provenance_edges` as §§3.7–3.8 require. Tests assert the five `check_kind` values and the four `status` values. It does not create a second election discrepancy table.
 - [ ] Fixture: EC8A `total_votes_cast=400`, `accredited_voters=400`, `registered_voters=500` → `votes_le_accredited` and `accredited_le_registered` status `match`, `overvote=false`, zero `overvote` flags.
 - [ ] Fixture: `total_votes_cast=401`, `accredited_voters=400` → `votes_le_accredited` status `mismatch`, `overvote=true`, one open flag with rule `overvote` and evidence `summary`.
 - [ ] Fixture: `total_votes_cast` null, `valid_votes=300`, `rejected_votes=10` → `votes_cast` is 310.
+- [ ] Fixture: party votes sum 390, `accredited_voters=400`, `total_votes_cast` and `rejected_votes` null → `votes_cast` stays null and that channel is not a `votes_le_accredited` match.
+- [ ] Fixture: `total_votes_cast=400`, `valid_votes=390`, party-vote sum `400` (or `valid_votes + rejected_votes` differs from `total_votes_cast`) → `votes_le_accredited` status `mismatch` and one `overvote` flag.
 - [ ] Fixture: `accredited_voters=501`, registered 500 → `accredited_le_registered` status `mismatch`.
-- [ ] Fixture: sheet `registered_voters=500`, `polling_units.registered_voters=480` → `accredited_le_registered` status `mismatch` and `discrepancy.register_mismatch=true`. No new `check_kind`.
+- [ ] Fixture: EC8A sheet `registered_voters=500`, `polling_units.registered_voters=480` → `accredited_le_registered` status `mismatch` and `discrepancy.register_mismatch=true`. No new `check_kind`.
+- [ ] Fixture: IReV or collation sheet `registered_voters` differs from `polling_units.registered_voters` → same `register_mismatch` result, with that sheet id in `discrepancy.register_mismatch_sheet_ids`.
 - [ ] Null accredited or null votes_cast on every channel writes no inequality row and invents no figure.
 - [ ] Two extracted `ec8a_photo` sheets: the later `captured_at` supplies `ec8a_value`; both ids appear in `discrepancy.ec8a_candidate_sheet_ids`. No majority vote.
 - [ ] `captured` or `quarantined` sheets are ignored.
 - [ ] Agreeing EC8A and collation party votes, IReV absent → `ec8a_vs_collation` status `match`; `ec8a_vs_irev` and `irev_vs_collation` status `missing_irev`.
 - [ ] EC8A APC votes 100, IReV APC votes 99 → `ec8a_vs_irev` party row `party_code='APC'` status `mismatch`.
+- [ ] IReV and collation sheets, same INEC `source_id`, different `document_id`, APC votes 100 vs 99 → `irev_vs_collation` party row `status='mismatch'`. A shared `documents.source_id` does not skip the channel compare.
+- [ ] Both required channels present, turnout `votes_cast` null on one side → no turnout rollup row is written; null is not treated as zero; the pair is not a turnout `match`. Party rows for that pair still compare.
 - [ ] Party present on EC8A and absent on IReV is `mismatch`; the IReV column stays null.
 - [ ] Exact integer equality only: 100 vs 100 is `match`; 100 vs 101 is `mismatch`.
 - [ ] Channel mismatch opens at most one open flag per `(rule, subject_type, subject_id)` with rule `cross_source_contradiction`. If `ck_flags_rule` lacks that id, the implementation migration adds it.
@@ -332,7 +346,7 @@ These apply to the later implementation PR. This spec PR adds only this file.
 - [ ] Human `under_review` survives a re-run.
 - [ ] After `dismiss_flag`, a re-run does not reopen the same `(rule, subject_type, subject_id)`.
 - [ ] Runner inserts zero `review_decisions` rows and never calls `approve_publish`.
-- [ ] Each written `result_crosschecks` row has a `provenance_edges` row with `subject_type='result_crosscheck'`, plus `document_id` of a compared sheet.
+- [ ] Each written `result_crosschecks` row has one `provenance_edges` row per compared sheet, each with `subject_type='result_crosscheck'`, `document_id`, `extraction_id`, `method`, `derivation`, and `confidence`. `page` is set when the archive is a paged file. A two-sheet channel compare writes two edges.
 - [ ] Fixtures contain no observer name, phone, VIN, or voter name.
 - [ ] Tests write an isolated database only. `naijaledger_demo` and live Memgraph stay untouched.
 - [ ] This spec PR changes no runtime code, no migration, and not `specs/README.md`.
@@ -342,8 +356,10 @@ These apply to the later implementation PR. This spec PR adds only this file.
 - **OCR error read as a polling-unit incident.** Flags stay hypotheses. Humans review election discrepancies. Public copy waits on `approve_publish`.
 - **Several EC8A photos disagree.** v1 uses the latest extracted sheet and records the other ids. #59 owns the three-capture rule.
 - **0073 unique key vs 0077 “one row per PU”.** This spec follows 0073 `check_kind`. 0077’s adapter must project onto those keys. One election discrepancy table remains.
+- **IReV vs collation on one INEC source.** Channel identity is the sheet `source`. A shared `documents.source_id` does not skip the compare.
 - **IReV gaps.** `missing_irev` records absence. It is not a finding that the IReV figure was altered.
-- **Register on PU vs sheet.** Stored on the existing `accredited_le_registered` row. No invented polling-unit count.
+- **Register on PU vs sheet.** Any compared live extracted sheet can trigger `register_mismatch` on the existing `accredited_le_registered` row. No invented polling-unit count.
+- **Party-vote sum as votes cast.** Party votes omit rejected ballots. `votes_cast` uses `total_votes_cast` or `valid_votes + rejected_votes` only.
 - **Flag CHECK order.** #58 adds `cross_source_contradiction` if missing; #89 reuses it if already present. `overvote` already exists.
 - **PII in observer refs.** Runner stores hashes and document ids only.
 - **Schema lag.** Implementation of this spec waits until spec 0073 tables exist. This spec PR does not wait to merge the contract text.
