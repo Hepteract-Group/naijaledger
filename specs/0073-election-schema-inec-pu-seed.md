@@ -20,8 +20,8 @@ Derives from `SYSTEM_DESIGN.md` §4.5 (canonical `polling_unit_result`), §4.7, 
   - Implementation aligns the election section of `docs/architecture/data-model.md` with this spec. This spec PR adds only this file.
   - Pydantic models and `get_*` / `upsert_*` helpers sufficient for tests and later stories.
   - Seed `polling_units` for Lagos (`LA`), Anambra (`AN`), FCT (`FC`), and Kano (`KN`) from an official INEC bulk file, after archive (P1) and provenance (P2).
-  - Insert `elections` rows for 2027 contests INEC has published, and for 2023 contests when INEC still publishes those results.
-  - Fixture bulk for CI. Isolated test database. No row cap on the four pilot geographies.
+  - Insert `elections` rows for 2027 contests INEC has published, and for 2023 contests when INEC still publishes those results. Each insert requires the official publication that names the contest, archive, extraction, and a `provenance_edges` row with `subject_type='election'`. Do not invent a contest INEC has not published.
+  - Synthetic CI fixtures until a founder-signed `docs/licences/` record exists. Isolated test database. No row cap on the four pilot geographies.
 - **Out of scope**
   - Observer capture app (#56), EC8A OCR (#57), cross-check engine (#58), sampling (#59).
   - Filling `polling_unit_result_sheets`, `polling_unit_results`, or `result_crosschecks` from live results. Those tables exist so later stories write to named columns.
@@ -29,6 +29,7 @@ Derives from `SYSTEM_DESIGN.md` §4.5 (canonical `polling_unit_result`), §4.7, 
   - National polling-unit seed beyond the four pilot geographies.
   - Scraping every IReV result-sheet image. 2023 result ingest, when a lawful official bulk exists, is a follow-up that writes the tables named here.
   - Writing `naijaledger_demo` or the live Memgraph graph.
+  - Signing a `docs/licences/` record. That is a human act.
 
 ## 3. Design
 
@@ -56,7 +57,9 @@ Later election specs MUST reuse the table and column names in §4. Parallel name
 
 ### 3.3 Shared conventions
 
-Same as spec 0011: `id uuid`, `created_at` / `updated_at` timestamptz UTC, enums as `text` + `CHECK`, no hard delete on evidentiary rows (`retracted_at` + `retraction_reason`). Integer vote counts. Missing official values stay `NULL`. Never invent coordinates, voter counts, party votes, or delimitation codes.
+Same as spec 0011: `id uuid`, `created_at` / `updated_at` timestamptz UTC, enums as `text` + `CHECK`, no hard delete on evidentiary rows (`retracted_at` + `retraction_reason`). Integer vote counts. Missing official values stay `NULL`. Never invent coordinates, voter counts, party votes, delimitation codes, or polling-unit labels.
+
+A seed row whose official `POLLING UNIT`, `WARD`, `LGA`, `STATE`, or `DELIM` is missing or unparseable is skipped and counted. Never write a placeholder label such as `UNKNOWN`, never copy a neighbour row, and never guess a ward to satisfy `NOT NULL`.
 
 `state_code` uses the two-letter codes already in `engine/src/naijaledger/geo/nigeria_states.json`: Lagos `LA`, Anambra `AN`, FCT `FC`, Kano `KN`. INEC’s own two-digit state number lives in `inec_state_code` and is parsed from the official DELIM, never guessed.
 
@@ -64,33 +67,36 @@ Same as spec 0011: `id uuid`, `created_at` / `updated_at` timestamptz UTC, enums
 
 INEC publishes a delimitation code as State / LGA / Ward / PU. Official 2026 lists print it as `NN-NN-NN-NNN` (example from the November 2026 INEC mock-accreditation list: Lagos Agege `24-01-01-001`). The public INEC polling-unit page also shows the slash form `NN/NN/NN/NNN`.
 
-Canonical store form: hyphenated `NN-NN-NN-NNN`. On ingest, accept hyphen or slash, then persist the hyphen form in `inec_code`. Keep the raw published string in `meta.delim_raw` when it differed. Reject a row whose code does not parse. Do not pad or rewrite digits.
+Canonical store form: hyphenated `NN-NN-NN-NNN`. On ingest, accept hyphen or slash, then persist the hyphen form in `inec_code`. Keep the raw published string in `meta.delim_raw` when it differed. Reject a row whose code does not parse. Do not pad or rewrite digits. Seed of slash input `24/01/01/001` stores `inec_code='24-01-01-001'`. Unparseable DELIM writes no `polling_units` row.
 
 `inec_code` is the natural key for upsert.
 
 ### 3.5 Seed path (2027 prep)
 
 ```text
-discover official INEC bulk URL at seed time
-  → sources row category=election, status=proposed until a human approves
+require sources.status=approved
+require a signed docs/licences/ record for that INEC publication
+  → discover official INEC bulk URL at seed time
   → fetch + WORM archive + fetch_records + documents   (P1)
   → parse into extractions (deterministic, derivation=extracted)
   → parse STATE, LGA, WARD, POLLING UNIT, DELIM
+  → skip and count rows missing any of those five fields, or with unparseable DELIM
   → keep rows whose mapped state_code IN ('LA','AN','FC','KN')
   → upsert polling_units on inec_code
   → provenance_edges subject_type='polling_unit'
+    (page when the archive is a PDF or other paged file;
+     region when the extractor has a bbox)
 ```
 
-Prefer a current official INEC polling-unit directory or register. A file INEC labels as a mock-exercise or other subset is archived if fetched, and the seed waits for a full official register. If no current official bulk covers a pilot geography, that geography stays empty and the job fails closed for it.
+If `sources.status` is not `approved`, live seed refuses: it does not call the live downloader and it does not write `polling_units`. If no signed `docs/licences/` record exists for that INEC publication, live seed refuses the same way. Signing that record is a human act. Agents must not sign.
+
+Prefer a current official INEC polling-unit directory or register. A file INEC labels as a mock-exercise or other subset is archived if fetched. The seed writes zero `polling_units` rows from that subset and waits for a full official register. The November 2026 mock list is a format example only: Lagos Agege `24-01-01-001` is printed there as `ST. JOSEPH COMM. HIGH SCHOOL ILORO` in `ILORO / ONIPETESI`, while older public Agege lists print the same DELIM as `ST. JOSEPH SECONDARY SCHOOL, MANGORO` in `ISALE/IDIMANGORO`. Seeding from the mock subset would write the wrong register for a real code.
+
+If no current official bulk covers a pilot geography, that geography stays empty and the job fails closed for it. A complete official fixture for `LA`, `AN`, `FC`, and `KN` upserts every parsed row. There is no product `MAX_ROWS` cap.
 
 The January 2015 PU Directory PDFs are historical. Use them only when no newer official INEC bulk exists, and record `documents.meta.directory_revision`.
 
-Live seed waits until:
-
-1. The `sources` row is `approved`.
-2. A signed `docs/licences/` record exists for that INEC publication. INEC pages currently state “All Rights Reserved”, so a signed reuse record is required before live seed.
-
-CI uses a fixture excerpt, never a live INEC fetch.
+Until a founder-signed `docs/licences/` record exists, CI fixtures are synthetic rows that follow the official column shape (`STATE`, `LGA`, `WARD`, `POLLING UNIT`, `DELIM`) and must not copy INEC publication bytes. After a signed record, a real excerpt may be used only with the source and licence named on the fixture. CI never performs a live INEC fetch.
 
 Map INEC `STATE` text to `state_code` with an explicit table: `LAGOS`→`LA`, `ANAMBRA`→`AN`, `FCT` / `FEDERAL CAPITAL TERRITORY`→`FC`, `KANO`→`KN`. Unknown state text is skipped and counted, never guessed.
 
@@ -98,9 +104,11 @@ Map INEC `STATE` text to `state_code` with an explicit table: `LAGOS`→`LA`, `A
 
 Re-running the seed is idempotent on `inec_code`. A changed name or ward on the same code updates the row and writes a new provenance edge. A code missing from a newer official file is left in place with `meta.absent_from_latest_seed=true`; retraction of a vanished PU is a later human decision.
 
+Each `elections` upsert requires an archived official INEC publication that names that contest (year, office, and jurisdiction). Write `fetch_records`, `documents`, and `extractions` first, then a `provenance_edges` row with `subject_type='election'`, `document_id`, and `extraction_id`. Codes such as `2027-pres-federal` and `2023-pres-federal` are format examples. Do not insert those rows from the examples alone. If INEC has not published the contest identity, do not invent the row.
+
 ### 3.6 2023 results
 
-If INEC still publishes 2023 PU results (IReV or an official bulk), a later loader writes `elections` + `polling_unit_result_sheets` with `source='irev'` or `source='collation'` and `capture_path='official_inec'`. This story creates the schema those rows need, and may insert the `elections` identity rows. IReV sheet-by-sheet scrape stays with that later loader.
+If INEC still publishes 2023 PU results (IReV or an official bulk), a later loader writes `elections` + `polling_unit_result_sheets` with `source='irev'` or `source='collation'` and `capture_path='official_inec'`. This story creates the schema those rows need, and may insert the `elections` identity rows only when an official INEC publication names the contest, with the same archive, extraction, and `subject_type='election'` provenance as §3.5. IReV sheet-by-sheet scrape stays with that later loader.
 
 ### 3.7 Later writers (reuse only)
 
@@ -112,6 +120,8 @@ If INEC still publishes 2023 PU results (IReV or an official bulk), a later load
 | #59 sampling | its own sample tables, keyed by `polling_units.id` | `polling_units` |
 
 Multiple `ec8a_photo` sheets per `(polling_unit_id, election_id)` are allowed so #59 can require three independent captures. Official `irev` and `collation` sheets keep one live row per `(polling_unit_id, election_id, source)`.
+
+`upsert_party_result` copies `polling_unit_id` and `election_id` from the parent sheet. A row whose ids differ from that sheet is rejected.
 
 PII: store a hash in `observer_ref`. Do not store observer names, phone numbers, voter names, VINs, or PVC images in these tables. Spec 0009 already prefers local OCR for election scans.
 
@@ -141,6 +151,8 @@ elections(
 )
 UNIQUE (election_code)
 ```
+
+`election_code` examples above show the store form. An upsert still needs an official INEC publication that names the contest. Provenance is the `subject_type='election'` edge in §3.5, not an extra column on this table.
 
 ### 4.2 `polling_units`
 
@@ -210,6 +222,8 @@ INDEX (polling_unit_id, election_id), (election_id, source)
 
 Party-vote rows on a sheet. Turnout figures live on `polling_unit_result_sheets`.
 
+`polling_unit_id` and `election_id` MUST equal the parent sheet’s `polling_unit_id` and `election_id`. `upsert_party_result` copies those ids from the sheet and rejects a row whose ids differ.
+
 ```
 polling_unit_results(
   id uuid pk,
@@ -258,13 +272,15 @@ INDEX (election_id, status), (status)
 
 `polling_unit`, `election`, `polling_unit_result_sheet`, `polling_unit_result`, `result_crosscheck`.
 
+When the archived seed document is a PDF or other paged file, the `polling_unit` edge stores `page`. When the extractor has a bbox, that edge also stores `region`.
+
 ### 4.7 Helpers (functional, connection passed in)
 
 - `upsert_election(...)`, `get_election_by_code(election_code)`
 - `upsert_polling_unit(...)`, `get_polling_unit_by_inec_code(inec_code)`
 - `canonicalize_inec_code(raw) -> str | None`
 - `map_inec_state_to_state_code(inec_state_label) -> str | None`  # pilot map only in v1
-- `insert_result_sheet(...)`, `upsert_party_result(...)`  # used by later stories; schema tests may insert fixtures
+- `insert_result_sheet(...)`, `upsert_party_result(...)`  # used by later stories; schema tests may insert fixtures. `upsert_party_result` copies `polling_unit_id` and `election_id` from the sheet and rejects a mismatch.
 
 ### 4.8 Reuse list (normative)
 
@@ -289,25 +305,35 @@ Pilot `state_code` values: `LA`, `AN`, `FC`, `KN`.
 - [ ] Duplicate `elections.election_code` fails unique.
 - [ ] Duplicate `polling_units.inec_code` fails unique.
 - [ ] `canonicalize_inec_code('24/01/01/001')` and `canonicalize_inec_code('24-01-01-001')` both return `24-01-01-001`. Unparseable input returns `None`.
+- [ ] Seed of slash input `24/01/01/001` stores `inec_code='24-01-01-001'`. Unparseable DELIM writes no `polling_units` row.
+- [ ] A seed row whose official `POLLING UNIT`, `WARD`, `LGA`, `STATE`, or `DELIM` is missing or unparseable is skipped and counted. The seed writes no placeholder label such as `UNKNOWN`.
 - [ ] Inserting a sheet with unknown `polling_unit_id` fails FK.
 - [ ] Duplicate `(sheet_id, party_code)` on `polling_unit_results` fails unique.
-- [ ] Two live `irev` sheets for the same `(polling_unit_id, election_id)` fail the partial unique index. Two `ec8a_photo` sheets for that pair succeed when `document_id` differs.
+- [ ] `upsert_party_result` copies `polling_unit_id` and `election_id` from the parent sheet. A row whose `polling_unit_id` or `election_id` differs from that sheet is rejected.
+- [ ] Two live `irev` sheets for the same `(polling_unit_id, election_id)` fail the partial unique index. Two live `collation` sheets for the same pair also fail that index. Two `ec8a_photo` sheets for that pair succeed when `document_id` differs.
 - [ ] `votes < 0` fails CHECK. `observer_ref` stores a hash in tests; fixtures contain no observer name, phone, VIN, or voter name.
+- [ ] Live seed refuses when `sources.status` is not `approved`. Live seed refuses when no signed `docs/licences/` record exists for that INEC publication. Neither path writes `polling_units` or calls the live downloader. Agents must not sign the licence record.
+- [ ] Until a founder-signed `docs/licences/` record exists, CI fixtures are synthetic rows with columns `STATE`, `LGA`, `WARD`, `POLLING UNIT`, and `DELIM`, and they contain no copied INEC publication bytes. After a signed record, a real excerpt is allowed only when the fixture names the source and the licence.
+- [ ] A fixture labelled as a mock-exercise or other subset writes zero `polling_units` rows.
+- [ ] A missing official bulk for one of `LA`, `AN`, `FC`, or `KN` leaves that geography empty and fails closed for it.
+- [ ] A complete official fixture for `LA`, `AN`, `FC`, and `KN` upserts every parsed row. The seed applies no product `MAX_ROWS` cap.
 - [ ] Fixture seed upserts only `state_code IN ('LA','AN','FC','KN')`. A fixture row for another state is skipped. Re-running the seed does not duplicate `inec_code`.
-- [ ] Seed writes `fetch_records` + `documents` + `extractions` before any `polling_units` upsert, and a `provenance_edges` row with `subject_type='polling_unit'`, `document_id`, and `extraction_id`.
+- [ ] Seed writes `fetch_records` + `documents` + `extractions` before any `polling_units` upsert, and a `provenance_edges` row with `subject_type='polling_unit'`, `document_id`, and `extraction_id`. When the archived document is a PDF or other paged file, that edge also stores `page`. When the extractor has a bbox, that edge also stores `region`.
+- [ ] Each `elections` upsert requires an official INEC publication that names the contest, plus archive, extraction, and a `provenance_edges` row with `subject_type='election'`, `document_id`, and `extraction_id`. If INEC has not published the contest identity, the seed writes no `elections` row.
 - [ ] Missing official `registered_voters` / coordinates stay NULL.
 - [ ] Tests write an isolated database only. `naijaledger_demo` and Memgraph stay untouched.
 - [ ] `data-model.md` election section names the five tables and points at this spec.
 
 ## 6. Risks & mitigations
 
-- **INEC file shape drifts** (merged columns, mock subset, missing FCT block). Parser maps headers; a labelled subset waits for a full official register; fail closed per geography.
+- **INEC file shape drifts** (merged columns, mock subset, missing FCT block). Parser maps headers; a labelled subset writes zero `polling_units` and waits for a full official register; fail closed per geography.
 - **Stale 2015 directories**. Prefer a current official bulk; record the revision when an older directory is the only official file.
-- **All Rights Reserved**. Live seed waits for source approval and a signed licence record. CI uses fixtures.
+- **All Rights Reserved**. Live seed waits for source approval and a signed licence record. Until that record exists, CI uses synthetic fixtures with the official column shape. Agents do not sign.
 - **Hashed `observer_ref` collisions / PII in EXIF**. Hash at the capture edge (#56). This schema stores the hash and GPS numbers only.
 - **Delimitation reuse after PU splits**. `inec_code` stays unique; a retired unit is retracted only after a human decision.
 - **`registered_voters` on both PU and sheet**. PU value is the register seed; sheet value is what that form printed. #58 may compare them.
+- **Denormalised party-vote ids**. `upsert_party_result` copies `polling_unit_id` and `election_id` from the sheet and rejects a mismatch.
 
 ## 7. Open questions
 
-None blocking. Follow-ups: #56 capture, #57 OCR, #58 cross-checks, #59 sampling. Live INEC URL is discovered at seed time. Signed licence text is a human act before enabling the source. National seed after the four-geography pilot is a later ticket.
+None blocking. Follow-ups: #56 capture, #57 OCR, #58 cross-checks, #59 sampling. Live INEC URL is discovered at seed time. Signed licence text is a human act before enabling the source. Agents must not sign. National seed after the four-geography pilot is a later ticket.
