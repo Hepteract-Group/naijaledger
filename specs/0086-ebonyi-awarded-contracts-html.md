@@ -133,9 +133,13 @@ HTML `<thead>` and the PDF-export header list in the same page:
 `Release Date`, `Status`, `Contractor/Supplier`, `Budget Year`, `Award Date`.
 
 Each DataTables `data[]` row is 10 cells. Each cell is a one-element list. Cells
-0–3 and 6 wrap HTML (`<a href="contract_view.php?id=…">`, `<span>`). Amounts
-arrive as the HTML entity `&#x20a6;` plus digits. Unescape, then strip tags,
-then map. Do not keep markup in canonical fields.
+1–3 wrap `<a href="contract_view.php?id=…">`. Cell 6 wraps `<span>`. Cell 0
+(`SNO`) is a bare serial number with no HTML. Amounts arrive as the HTML entity
+`&#x20a6;` plus digits, or as the `₦` character plus digits. On the 698-row
+payload, 255 amount cells used `&#x20a6;` and 443 already used `₦`. Unescape,
+then strip tags, then map. `parse_naira_amount` on an unescaped `&#x20a6;…`
+string returns null, so unescape is required before parse. Do not keep markup
+in canonical fields.
 
 | Index | Header | Canonical use |
 | --- | --- | --- |
@@ -143,9 +147,9 @@ then map. Do not keep markup in canonical fields.
 | 1 | OCID ID | `ocid`. Skip the row if the text does not match `ocds-…`. |
 | 2 | Procuring Entity | Buyer / procuring entity. |
 | 3 | Project Title | Tender title. Empty title → store the `ocid` as title (same as Osun `title or ocid`). Do not invent a project name. |
-| 4 | Contract Amount | Naira via `parse_naira_amount` after unescape. Unparseable → null. |
+| 4 | Contract Amount | Naira via `parse_naira_amount` after unescape. Cells arrive as `&#x20a6;` or `₦`. Unparseable → null. Do not invent a figure. |
 | 5 | Release Date | Portal publication stamp → `nlPublicationDate` when parseable. Observed shapes: `YYYY-MM-DDTHH:MM:SS` and `YYYY-MM-DDTHH:MM`. |
-| 6 | Status | `nlStatusRaw` as printed. Observed values: `Active` (685), `Planning Stage` (13). |
+| 6 | Status | Store `nlStatusRaw` as the printed Status. Set `nlStatusDisplay` only when `normalize_portal_status` returns a label. Leave display unset for `Active` and `Planning Stage`. Do not invent a display vocabulary. Observed values: `Active` (685), `Planning Stage` (13). |
 | 7 | Contractor/Supplier | Supplier. Empty → write the tender, write no award. Do not invent a contractor. |
 | 8 | Budget Year | Fiscal year via `_year_from_text` (first `19xx`/`20xx` token). Empty or no year token → null. Observed values include `2025`, `2018 Budget`, `2019 Budgetary provision`, `Ebonyi State 2023 Budget`. |
 | 9 | Award Date | `awards.awarded_at` when parseable. Observed shape: `YYYY-MM-DD HH:MM:SS`. Empty → null. |
@@ -174,6 +178,8 @@ Keep the slash. Do not URL-decode a different identifier than the printed text.
   invent a figure.
 - Amounts with commas or kobo (`₦112,000,000.00`, `₦1665117079.93`) parse as
   printed.
+- Fixture amount `&#x20a6;13965398010` stores `13965398010` after unescape.
+  Unparseable amounts stay null. Do not invent a figure.
 - One award date this pass was `0001-02-20 13:00:00`. `parse_portal_date` would
   currently accept year 0001. Treat a parsed award or release date whose year is
   outside 1990–2100 as unparseable → null. Do not substitute another date.
@@ -234,7 +240,7 @@ DataTables success envelope observed 2026-12-30:
       [1],
       ["<a href=\"contract_view.php?id=ocds-zinqhl-129188-EB/IDC/EP001-NG\">ocds-zinqhl-129188-EB/IDC/EP001-NG</a>"],
       ["<a href=\"contract_view.php?id=ocds-zinqhl-129188-EB/IDC/EP001-NG\">MINISTRY OF INFRASTRUCTURAL DEVELOPMENT FOR CONCESSION</a>"],
-      ["<a href=\"contract_view.php?id=ocds-zinqhl-129188-EB/IDC/EP001-NG\">…</a>"],
+      ["<a href=\"contract_view.php?id=ocds-zinqhl-129188-EB/IDC/EP001-NG\">CONSTRUCTION OF  NWEZENYI FLYOVER AND ANCILLARY ROAD, IN IZZI LOCAL GOVERNMENT AREA, EBONYI STATE</a>"],
       ["&#x20a6;13965398010"],
       ["2025-09-01T14:19:55"],
       ["<span class=\"text-success\">Active</span>"],
@@ -256,7 +262,10 @@ OCDS release (one per kept `ocid`):
 - `tender.title`, `tender.procuringEntity`, `tender.value` when amount parses
 - `tender.nlStateCode` = `EB`
 - `tender.nlFiscalYear` when a year token exists
-- `tender.nlStatusRaw` / `nlStatusDisplay` when Status is present
+- `tender.nlStatusRaw` as the printed Status when Status is present.
+  `tender.nlStatusDisplay` only when `normalize_portal_status` returns a label.
+  Leave display unset for `Active` and `Planning Stage`. Do not invent a
+  display vocabulary.
 - `tender.nlPublicationDate` when Release Date parses and year is in range
 - `awards[0].id` = `{ocid}:award:0` when contractor is non-empty
 - `awards[0].value` when amount parses (including 0)
@@ -281,7 +290,14 @@ These apply to the implementation PR, not this spec PR.
       `{ocid}:award:0` and a different supplier string updates one award; it
       does not insert a second award.
 - [ ] Amount `₦0` stores 0. Bare `₦` stores null. No fabricated naira values.
+- [ ] Fixture amount `&#x20a6;13965398010` stores `13965398010` after unescape.
+      Unparseable amounts stay null. Do not invent a figure.
+- [ ] Empty Project Title stores the printed `ocid` as title and does not invent
+      a project name.
 - [ ] Empty contractor writes a tender and zero awards for that `ocid`.
+- [ ] Printed Status is stored as `nlStatusRaw`. `nlStatusDisplay` is set only
+      when `normalize_portal_status` returns a label, and stays unset for
+      `Active` and `Planning Stage`. No invented display vocabulary.
 - [ ] Award date `0001-02-20 13:00:00` stores null `awarded_at`.
 - [ ] Conflicting duplicate OCID fixture writes neither contractor for that
       `ocid` and increments `duplicate_ocid_conflict`.
@@ -294,6 +310,11 @@ These apply to the implementation PR, not this spec PR.
       place. `approved_by=human:issue-199` is not a signed licence record.
 - [ ] Live fetch archives the admin API JSON before parse. A GET-only HTML
       fixture with an empty `<tbody>` loads zero awards.
+- [ ] Product default loads every published row (`recordsTotal`). A payload that
+      cannot cover `recordsTotal` records a fetch failure and writes no partial
+      table. `max_rows` is allowed only as a test/CLI cap.
+- [ ] Each loaded tender and award has a `provenance_edge` whose region
+      identifies the `ocid` (and the leaf URL or fetch id).
 - [ ] Unit tests do not call the live portal.
 - [ ] CLI / make target documented. Column map versioned in code.
 - [ ] `award_publication.php` is not fetched by this loader.
@@ -311,6 +332,10 @@ These apply to the implementation PR, not this spec PR.
 | Bare `₦` or year-0001 date stored as a real value | Null; never invent |
 | Portal later requires an access code | Fail closed; no credential stuffing |
 | Layout / JSON cell-shape drift | Versioned fixture from 2026-12-30; `method_version` |
+| Product load stops at DataTables `pageLength` 10 | Product default covers `recordsTotal`; partial table is a fetch failure |
+| Entity-encoded amount stored as null | Unescape `&#x20a6;` before `parse_naira_amount`; fixture `&#x20a6;13965398010` stores `13965398010` |
+| Invented `nlStatusDisplay` for `Active` / `Planning Stage` | Store raw Status; display only when `normalize_portal_status` returns a label |
+| Loaded tender or award missing provenance | Each loaded tender and award needs a `provenance_edge` |
 | Live leaf seeded or enabled with no signed licence note | Later implementation must not seed or enable until a founder-signed `docs/licences` record for the live leaf is on `main` |
 | Agent invents a PDDL phrase or reuses the OCP archive record for the live leaf | Page printed no licence phrase; OCP record covers publication 86 only; only the founder signs licence records |
 
