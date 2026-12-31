@@ -111,7 +111,7 @@ an auto-merge, or a published fact.
 | T1 | Tampered figures on a real portal, or a portal that was already wrong at first capture. | We archive a false file and, after load + P3, could later treat it as the record. Hashing proves we stored *those* bytes. It does not prove the portal told the truth. |
 | T2 | Spoofed or look-alike source (wrong host, hijacked DNS, TLS failure ignored). | Fetch stores attacker bytes under a trusted `sources` row. |
 | T3 | Mutated content between fetches of the same `source_id` + URL. | `last_success_hash` is overwritten. Earlier bytes remain in WORM, but no change event exists, and loaders may upsert canonical fields from the new document without a recorded before/after. |
-| T4 | Archive or database altered after capture. | “You faked the data” (§9) becomes true of *us*. WORM retention and a later Merkle log (#60) are the answer; this spec adds a re-hash check that archive bytes still match `documents.sha256`. |
+| T4 | Archive or database altered after capture. | “You faked the data” (§9) becomes true of *us*. WORM retention and a later Merkle log (#60) are the answer; this spec adds a re-hash check that document archive bytes still match `documents.sha256`, and that fetch archive bytes still match `fetch_records.sha256`. |
 | T5 | Content-type / parser confusion (HTML error page labelled JSON, and similar). | Wrong parser emits garbage facts. Magika quarantine (spec 0009) already covers classification; this spec treats quarantine as a poisoning control, not only a parser control. |
 | T6 | Prompt injection via retrieved text: titles, extracted prose, captions, party names, flag summaries. | A live or future LLM agent follows source-controlled instructions (merge, publish, ignore citations, call a write tool). |
 | T7 | Graph / retrieval poisoning. Free-text-derived edges, or entity merges driven by attacker-chosen names, create relationships Postgres never asserted. | Public graph and neighbour retrieval show links that have no typed provenance. |
@@ -141,11 +141,34 @@ These stay as specified. Implementation of #92 must not weaken them.
 On implementation:
 
 1. Keep archive-before-parse.
-2. Add `verify_archive_integrity`: read WORM bytes for `documents.archive_key`, SHA-256 them,
-   and compare to `documents.sha256` and to the linked successful `fetch_records.sha256`.
-   Mismatch is an integrity failure (T4). Do not “repair” by rewriting the WORM object.
-3. When #60 lands, document hashes and integrity failures are eligible transparency-log
-   leaves. Until then, the WORM object plus `fetch_records` remain the evidence.
+2. Add `verify_archive_integrity`: read WORM bytes for `documents.archive_key`, SHA-256
+   them, and compare that digest to `documents.sha256` only. The document hash is the
+   integrity hash of the archived document bytes.
+3. Separately, the successful fetch object’s WORM bytes must hash to `fetch_records.sha256`.
+   That check uses the fetch hash. It does not use `documents.sha256`.
+4. When #60 lands, document hashes, fetch hashes, and integrity failures are eligible
+   transparency-log leaves. Until then, the WORM objects plus `fetch_records` remain the
+   evidence.
+
+Which hash applies when the two hashes differ:
+
+- Document integrity uses `documents.sha256` against the bytes at `documents.archive_key`.
+- Fetch custody, `last_success_hash`, and mutation detection use `fetch_records.sha256`
+  against the bytes archived for that fetch.
+- `documents.sha256 != fetch_records.sha256` is **not**, by itself, an integrity failure.
+
+On the common path (`persist_fetch_capture`, GovSpend, site-evidence upload) the document
+is the fetch body, so the two hashes are equal. Current Anambra awarded-contracts capture
+(`engine/src/naijaledger/finance/anambra_awarded_fetch.py`, spec 0043) is different. It
+archives the unmodified upstream body on the fetch record, then stores a derived
+`awarded_contracts`-shaped HTML document for `anambra-html-table`. `documents.sha256` and
+`documents.archive_key` are the derived HTML. The linked `fetch_records.sha256` is the
+upstream body. Document meta keeps `raw_sha256` / `raw_archive_key` for that upstream
+object. An intact Anambra document whose derived bytes still hash to `documents.sha256`
+must return `ok=true`, even though that hash differs from the linked fetch hash.
+
+Mismatch of the bytes being checked against the hash that belongs to those bytes is an
+integrity failure (T4). Do not “repair” by rewriting the WORM object.
 
 WORM does **not** defend T1. A false official file that we captured intact is still a false
 file. Cross-source checks (#89), source reliability (#93), and the human gate (P3) are the
@@ -153,16 +176,21 @@ controls for truth. This spec only requires that we can show which bytes we stor
 
 ### 3.4 Defence D2 — Record mutation; keep both versions (T3, T9)
 
-After a successful fetch, compare the new `sha256` with the previous successful fetch for
-the same `(source_id, url)`. Do **not** key this only on `sources.last_success_hash`: that
-column is per source, and one source can have many URLs (catalog children).
+After a successful fetch, compare the new fetch `sha256` with the previous successful fetch
+for the same `(source_id, url)`. That comparison uses `fetch_records.sha256`, the hash of
+the bytes the URL returned. Do **not** compare `documents.sha256` for mutation when the
+document is derived. Do **not** key this only on `sources.last_success_hash`: that column
+is per source, and one source can have many URLs (catalog children). For Anambra,
+`last_success_hash` already tracks the upstream payload hash, not the derived table hash.
 
 ```text
-successful fetch (source_id, url, sha256, document_id)
+successful fetch (source_id, url, fetch_records.sha256, document_id)
   → previous = latest earlier ok fetch_records row for (source_id, url)
   → if previous is null: first sighting; no change row
-  → if previous.sha256 == new sha256: unchanged; no change row
-  → if previous.sha256 != new sha256: insert source_content_changes
+  → if previous.sha256 == new fetch sha256: unchanged; no change row
+  → if previous.sha256 != new fetch sha256: insert source_content_changes
+       previous_sha256 / new_sha256 are the fetch hashes
+       previous_document_id / new_document_id are the documents written for those fetches
        keep both WORM objects and both documents
        do not delete or rewrite the earlier document
        still update last_success_hash as today (scheduler bookkeeping)
@@ -183,9 +211,18 @@ Every document can answer:
 
 - `first_seen_at` / `first_fetch_id` — already `documents.first_fetch_id` plus that fetch’s
   `requested_at`.
-- `last_seen_at` — latest successful `fetch_records.requested_at` whose `sha256` equals this
-  document.
-- For a `(source_id, url)`: ordered hash history from `fetch_records`.
+- `last_seen_at` — latest successful fetch that produced this document. When the document
+  is the fetch body, that is the latest successful `fetch_records.requested_at` whose
+  `sha256` equals `documents.sha256`. When the document is derived, as with Anambra
+  awarded-contracts HTML, `fetch_records.sha256` is the upstream body and does not equal
+  `documents.sha256`. Last seen then is the latest successful fetch that produced that
+  derived `documents.sha256`. The first link is `documents.first_fetch_id`. A later fetch
+  that upserts the same derived hash reuses the document row and does not rewrite
+  `first_fetch_id` (`upsert_document_from_fetch` leaves an existing row unchanged). Last
+  seen must still name that later fetch. It must not require `fetch_records.sha256` to
+  equal `documents.sha256`.
+- For a `(source_id, url)`: ordered hash history from `fetch_records`, using
+  `fetch_records.sha256`.
 
 No public DTO change in this spec. Helpers are for operators, later #60 leaves, and later
 #90/#93 consumers.
@@ -241,7 +278,9 @@ must fail the test.
 ### 3.9 Defence D7 — Fail closed on integrity; never auto-publish or auto-retract
 
 - Integrity mismatch (D1): record the failure; do not serve those bytes to extraction as if
-  they were intact.
+  they were intact. A derived document whose archive bytes still match `documents.sha256`
+  is intact. Do not refuse extraction of that document only because the linked
+  `fetch_records.sha256` differs.
 - Change event (D2): record it; do not auto-open a public claim that the source was hacked.
 - P3 remains: no new public fact from this work without `review_decisions.approve_publish`.
 - This spec does not add `approve_publish` automation and does not add auto-retract.
@@ -279,6 +318,11 @@ source_content_changes(
 )
 ```
 
+`previous_sha256` and `new_sha256` are `fetch_records.sha256` values, including when the
+linked document hash differs. `previous_document_id` and `new_document_id` are the
+documents written for those fetches. For Anambra those documents are the derived HTML
+rows, while the hashes on the change row remain the upstream fetch hashes.
+
 Unique `(new_fetch_id)` so a retried recorder is idempotent.
 
 Index: `(source_id, url, detected_at DESC)`.
@@ -298,8 +342,14 @@ archive_integrity_checks(
 )
 ```
 
-`ok=false` means mismatch or unreadable object. Extraction of that document must refuse
-until an operator re-checks. Re-check appends a new row; it does not update the old one.
+`expected_sha256` is `documents.sha256` for a document check. `ok=false` means those
+document bytes mismatch `documents.sha256`, or the object could not be read. It does not
+mean `documents.sha256` differs from the linked `fetch_records.sha256`. Extraction of that
+document must refuse until an operator re-checks. Re-check appends a new row; it does not
+update the old one.
+
+A fetch-body check, if recorded, uses `fetch_records.sha256` as `expected_sha256` for the
+fetch archive object. That row is about the fetch bytes, not the derived document.
 
 ### 4.3 Python (engine)
 
@@ -375,9 +425,17 @@ not source text.
 
 Call `record_content_change_if_mutated` after every successful capture that writes a
 `fetch_records` row and upserts a `documents` row. That includes `persist_fetch_capture`
-in `fetch/capture.py` and independent writers that call `create_fetch_record` themselves
-(`govspend_load.py`, `site_evidence_upload.py`, and any later loader on the same pattern).
-Same `(source_id, url)` rule everywhere.
+in `fetch/capture.py` and independent writers that call `create_fetch_record` themselves:
+`govspend_load.py`, `site_evidence_upload.py`, `anambra_awarded_fetch.py`, and any later
+loader on the same pattern. Same `(source_id, url)` rule everywhere.
+
+`new_sha256` is the successful `fetch_records.sha256` for that capture. `new_document_id`
+is the document upserted for that fetch. When those two hashes differ, as they do for
+Anambra awarded-contracts capture, the recorder still compares fetch hashes. It stores the
+derived document id. It does not treat the derived `documents.sha256` as the mutation
+hash, and it does not skip the recorder because the writer never called
+`persist_fetch_capture`. Anambra’s successful path writes the fetch record and the derived
+document itself. Its failure path may call `persist_fetch_capture` and write no document.
 
 Site-evidence upload URLs include the content hash
 (`{SITE_EVIDENCE_SOURCE_URL}/{sha256}`). A new photo is a new URL, so it is a first
@@ -409,14 +467,23 @@ cleared. Each item maps to at least one automated test.
 - [ ] Change detection uses `(source_id, url)`, not only `sources.last_success_hash`: two
       URLs on one source changing independently produce two independent histories.
 - [ ] A successful capture through `persist_fetch_capture` and a successful capture through
-      an independent writer (`govspend_load` or `site_evidence_upload` fixture) both call
-      the recorder. A site-evidence URL that includes the content hash does not emit a
-      change row when a different photo is uploaded.
+      each independent writer (`govspend_load`, `site_evidence_upload`, and
+      `anambra_awarded_fetch` fixtures) calls the recorder. A site-evidence URL that
+      includes the content hash does not emit a change row when a different photo is
+      uploaded.
+- [ ] An Anambra fixture whose derived HTML hash differs from the linked fetch hash still
+      records mutation from `fetch_records.sha256`, and stores the derived document id.
 - [ ] `document_temporal_provenance` returns `first_seen_at` from the first fetch and
-      `last_seen_at` from the latest fetch of that same `sha256`.
-- [ ] `verify_archive_integrity` returns `ok=true` when WORM bytes hash to `documents.sha256`.
-- [ ] `verify_archive_integrity` returns `ok=false` when stored bytes are replaced in a
-      **test double** (production WORM is not mutated). Extraction of that document refuses.
+      `last_seen_at` from the latest successful fetch that produced that document. For a
+      derived Anambra document, last seen does not require `fetch_records.sha256` to equal
+      `documents.sha256`.
+- [ ] `verify_archive_integrity` returns `ok=true` when WORM bytes at `documents.archive_key`
+      hash to `documents.sha256`. An intact Anambra derived document returns `ok=true` even
+      when that hash differs from the linked `fetch_records.sha256`.
+- [ ] `verify_archive_integrity` returns `ok=false` when stored document bytes are replaced
+      in a **test double** (production WORM is not mutated). Extraction of that document
+      refuses. The same derived-document fixture does not refuse extraction solely because
+      the fetch hash differs.
 - [ ] `wrap_untrusted_retrieval` places a fixture injection title only inside the data
       block; a payload that contains the end delimiter cannot break out.
 - [ ] A test agent that would copy unwrapped tool text into an instruction channel fails;
@@ -436,7 +503,8 @@ cleared. Each item maps to at least one automated test.
 | Hashing proves custody of bytes, not truth of the portal (T1). | Say so in the threat model. Do not market WORM as proof the figures are right. Truth controls stay #89, #93, P3. |
 | HTML chrome changes flood `source_content_changes`. | Record every hash change. Do not auto-label tampering. Classification is review. Public banners are §7. |
 | `last_success_hash` is per source, not per URL. | Detect changes on `(source_id, url)` from `fetch_records`. |
-| Loaders that write their own fetch rows skip `persist_fetch_capture`. | Acceptance criterion: every successful-fetch writer calls the recorder, including GovSpend and site-evidence upload. |
+| Loaders that write their own fetch rows skip `persist_fetch_capture`. | Acceptance criterion: every successful-fetch writer calls the recorder, including GovSpend, site-evidence upload, and Anambra awarded-contracts capture. |
+| A derived document hash differs from its fetch hash. | Document integrity uses `documents.sha256`. Fetch custody and mutation use `fetch_records.sha256`. A hash difference alone is not an integrity failure. |
 | Integrity test tempts someone to overwrite a real WORM object. | Tests use a double or a dedicated test bucket. Production objects stay write-once. |
 | Isolation wrapper is skipped on the first live LLM hookup. | Test fails closed if prompt assembly concatenates unwrapped retrieval text. |
 | `reliability_score=0` default is misread as a trust verdict. | §3.7: do not hide or publish on that default. #93 owns scores. |
