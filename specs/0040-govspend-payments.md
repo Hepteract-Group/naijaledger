@@ -65,7 +65,7 @@ GET https://app.govspend.ng/api/payments/?page=N
 
 The collection URL is a constant in code, not a caller-supplied URL. Follow only `https://app.govspend.ng/api/payments…` next links. Reject foreign hosts, credentials, odd ports, and path escape (`..`, encoded dots).
 
-**Politeness.** The 2026-10-01 probe saw `Cache-Control: max-age=900` and no rate-limit headers. #179 still requires at least 1 second between pages. Stop immediately on HTTP 401 or 403. On 429 or 5xx, retry with backoff; if retries fail, record the failed page. Do not call download paths.
+**Politeness.** The 2026-10-01 probe saw `Cache-Control: max-age=900` and no rate-limit headers. The request-spacing interval is undecided (§8.2 item 5). Do not silently drop the ticket rule. Stop immediately on HTTP 401 or 403. On 429 or 5xx, retry with backoff; if retries fail, record the failed page. Do not call download paths.
 
 **Current loader on `main` (facts, not new work):**
 
@@ -168,7 +168,7 @@ Required fields, in the same markdown shape `parse_licence_record` (`finance/ocp
 - **Signed by**: human:founder-YYYY-MM-DD
 ```
 
-The loader must refuse to run when the file is missing, unreadable, or missing any required field. Error code: `no_licence_record`. No network request. No archive write. No `payments` write.
+The load path used by `run_govspend_load`, `naijaledger-govspend-load`, and startup `govspend-payments` must refuse to run when the file is missing, unreadable, missing any required field, or unparseable. Error code: `no_licence_record`. No network request. No archive write. No `payments` write.
 
 `Signed by` must match `^human:(founder|legal)-\d{4}-\d{2}-\d{2}$`. `agent:*` is not a signature.
 
@@ -184,17 +184,22 @@ run_govspend_load(engine, *, minio_client, bucket, max_pages=None, ...) -> GovSp
 naijaledger-govspend-load [--max-pages N] [--refresh] [--no-resume]
 ```
 
-`GovSpendLoadSummary` reports pages fetched, inserted, updated, skipped, resume point, last page, mode, and failed pages. A later gate adds the licence check before `run_govspend_load` opens HTTP.
+`GovSpendLoadSummary` reports pages fetched, inserted, updated, skipped, resume point, last page, mode, and failed pages. A later gate adds the licence check on the shared load path used by `run_govspend_load`, `naijaledger-govspend-load`, and startup `govspend-payments`, before that path opens HTTP.
 
 ## 5. Acceptance criteria (testable)
 
 These criteria are the contract for the later implementation PR. This spec PR does not implement them.
 
-- [ ] If `docs/licences/govspend.md` is missing, the loader fails with `no_licence_record` before any GovSpend HTTP request.
-- [ ] If the licence file is present but `Signed by` is missing, unsigned, or not `human:(founder|legal)-YYYY-MM-DD`, the loader fails closed the same way.
-- [ ] Fixture page with valid rows loads `payments` with `source_ref=govspend:{payment_no}`, agency parties, and one provenance edge per payment. Amount `22996722.0` naira becomes `2299672200` kobo. `1.005` naira becomes `101` kobo when parsed as `Decimal`.
+- [ ] If `docs/licences/govspend.md` is missing, the load path fails with `no_licence_record` before any GovSpend HTTP request, archive write, or `payments` write.
+- [ ] If the licence file is unreadable, missing any required field other than `Signed by` (`Publication URL`, `Licence phrase as read`, or `Date read`), or unparseable, the load path fails with `no_licence_record` before any GovSpend HTTP request, archive write, or `payments` write.
+- [ ] If the licence file is present but `Signed by` is missing, unsigned, or not `human:(founder|legal)-YYYY-MM-DD`, the load path fails closed the same way.
+- [ ] The licence check sits on the path used by `run_govspend_load`, `naijaledger-govspend-load`, and startup `govspend-payments`. The gate stays fail-closed until a founder-signed `docs/licences/govspend.md` is on `main`. Agents must not sign.
+- [ ] Fixture page bytes are parsed so each `amount` token is a `Decimal` (or an equivalent token-preserving parse) before kobo conversion. The current `response.json()` then `amount_to_kobo` path on `main` does not meet §4.2.
+- [ ] Fixture page with valid rows loads `payments` with `source_ref=govspend:{payment_no}`, agency parties, and one provenance edge per payment. Amount `22996722.0` naira becomes `2299672200` kobo. `1.005` naira becomes `101` kobo.
+- [ ] A successful fixture page writes archive bytes and a `fetch_record` before extraction. Each payment provenance edge points at that archived document.
 - [ ] Each loaded row carries the §3 attribution string and `meta.payer_code`. Provenance has `confidence=1` and `region={"payment_no": "<payment_no>"}`.
-- [ ] Reload of the same fixture does not insert a second payment for the same `source_ref`. A new extraction and new provenance edges are written.
+- [ ] Reload of the same fixture does not insert a second payment for the same `source_ref`. A new extraction and new provenance edges are written. Provenance stays append-only on reload.
+- [ ] A page whose JSON object has no `results` list fails that page with a clear error and writes no payments from it.
 - [ ] A blank `payment_no`, blank `organization_name`, non-numeric `amount`, or invalid `date` is skipped and counted.
 - [ ] Blank `beneficiary_name` leaves `beneficiary_id` null.
 - [ ] CLI default `--max-pages` is unset (uncapped). `--max-pages N` remains an optional smoke cap. Unit tests do not call the network.
