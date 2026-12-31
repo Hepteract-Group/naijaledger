@@ -3,7 +3,7 @@
 - **Epic / Issue**: E4 / E5 / #201
 - **Status**: In review
 - **Author**: agent
-- **Needs human decision?**: no — CSV headers were read from a published file on 2026-12-30. Licence signing is an implementation gate, not an open product question.
+- **Needs human decision?**: yes — licence gate only. Only the founder signs `docs/licences` records. Later implementation must not seed, approve, or enable `https://bpp.on.gov.ng/` until a founder-signed record for that source is on `main`. Mapping, allowlist, and the CSV header facts below stay closed.
 
 ## 1. Problem
 
@@ -16,14 +16,14 @@ This spec answers the ticket question: **do the CSV headers include contractor, 
 ## 2. Scope & non-scope
 
 - **In scope**
-  - Implementation seeds `https://bpp.on.gov.ng/` as an `ingest_role=catalog` source. This spec PR does not seed, approve, or enable that source.
+  - Later implementation may seed `https://bpp.on.gov.ng/` as an `ingest_role=catalog` source only after a founder-signed `docs/licences` record for that source is on `main`. Until that record is on `main`, later implementation must not seed, approve, or enable that URL. This spec PR does not seed, approve, or enable that source.
   - Discover same-origin award CSV and award PDF children. Allowlist by filename and by the explicit PDF URLs in §3. Ignore registration forms, vendor lists, threshold PDFs, and the OCDS-format request PDF.
   - Prefer CSV files. Use the April 2026 health PDF as the current-year PDF fixture. Include the SUBEB April 2026 PDF because the site menu links it and the `Contract-Awards` media search misses it.
   - Map published columns → OCDS release package → `normalize_ocds_document` → `load_normalized_release(identity="legacy")`.
   - Store amounts as integer kobo. Unparseable amounts stay null.
   - Provenance to the archived file, extraction, and PDF page or CSV row region.
   - Idempotent reload. Fixture tests with no live network.
-  - Implementation writes `docs/licences/ondo-bpp-awards.md` before the source is approved.
+  - Quote the published reuse sentence in this spec. Do not treat an agent-written `docs/licences` file as signed.
 - **Out of scope**
   - Fetching `eprocurement.on.gov.ng` until that host answers. No retry loop against the timed-out host.
   - Seeding `https://ondobppaocds.azurewebsites.net/` (already retired).
@@ -32,6 +32,8 @@ This spec answers the ticket question: **do the CSV headers include contractor, 
   - OCR of image-only PDFs in v1 (the request-form PDF has no text layer; it is not an award list).
   - Public claim publication, Explore UI changes, and graph writes in this spec PR.
   - Enabling a source, writing live Memgraph, or touching `naijaledger_demo`.
+  - Agent-written or agent-signed `docs/licences` records. Only the founder signs those files.
+  - Seeding, approving, or enabling `https://bpp.on.gov.ng/` before a founder-signed licence record for that source is on `main`.
   - Inventing OCIDs, ministries, contractors, or amounts the file does not print.
 
 ## 3. Design
@@ -51,6 +53,8 @@ catalog https://bpp.on.gov.ng/
 ```
 
 **Fetch posture.** TLS verify on. Same-origin only (`bpp.on.gov.ng`). `robots.txt` allows `/` and disallows `/wp-admin/`. No login. Pace requests. Do not call `eprocurement.on.gov.ng`.
+
+**Licence gate.** The Bureau E-PPS Open Contracting Data Standard (OCDS) publication policy at `https://bpp.on.gov.ng/e-pps-ocds-publication-policy/` printed, on 2026-12-30, the sentence `data is accessible for wide re-use`. Quoting that sentence here is fine. It is not a signed licence record. No separate terms or privacy page was found (`/privacy-policy/`, `/terms/`, `/disclaimer/` returned 404). Only the founder signs `docs/licences` records. Agents must not write or sign that file. An agent-written file is not signed, even if it quotes the reuse sentence. Later implementation must not seed, approve, or enable `https://bpp.on.gov.ng/` until a founder-signed `docs/licences` record for that source is on `main`. Do not use `approved_by=human:issue-201` or any agent signature to turn the source on. Fixture tests may run without that record. Live fetch, catalog seed, and source approval may not.
 
 **Why `search=Contract-Awards` is not enough.** On 2026-12-30 that query returned `X-WP-Total: 13`. One of the 13 is not an award list (`REQUEST-FOR-CONTRACT-AWARDS-INFORMATION-IN-OPEN-CONTRACTING-DATA-STANDARDS-OCDS-FORMAT.pdf`, image-only). The SUBEB PDF `Gov-April-Contracts-Awards-by-SUBEB.pdf` appears under `search=awards` (`X-WP-Total: 14`) and on the homepage menu. `search=CSV` also returns `2020-ODSG-Contract.csv`, which is an award CSV with a readable header. `search=CSV` also returns vendor-list CSVs; those stay off the allowlist.
 
@@ -155,15 +159,15 @@ Reload upserts on that OCID. A second load of the same fixture must not add tend
 
 Implementation (not this spec PR):
 
-- Seed: `SourceCreate` name `Ondo State Bureau of Public Procurement — award files`, jurisdiction `state`, region `Ondo`, category `procurement`, url `https://bpp.on.gov.ng/`, `fetch_method=http`, `format=html`, `ingest_role=catalog`. Status stays unapproved until the licence record exists. This spec PR does not insert the seed.
+- Seed: `SourceCreate` name `Ondo State Bureau of Public Procurement — award files`, jurisdiction `state`, region `Ondo`, category `procurement`, url `https://bpp.on.gov.ng/`, `fetch_method=http`, `format=html`, `ingest_role=catalog`. Later implementation must not insert this seed, must not set `approved_by` for it, and must not enable it, until a founder-signed `docs/licences` record for that source is on `main`. This spec PR does not insert the seed.
 - Adapter id: `ondo-award-csv-pdf`. Catalog-load source key `ondo`. Formats `csv` and `pdf`.
 - Converter: `ondo_award_rows_to_ocds_package`. Method version `ondo-award-csv-pdf-1`.
 - Required logical fields: `title`, `amount`, `contractor`, `entity`. Missing required header → no releases from that file.
 - Output: OCDS release package consumed by the existing normalizer. `identity="legacy"` (no OCP Ondo bulk in spec 0041).
 - Provenance: every loaded tender/award cites `document_id`, `extraction_id`, and page (PDF) or row index (CSV).
 - CLI: `naijaledger-catalog-load --source ondo` plus a `make catalog-load-ondo` target. Load summary: inserted, updated, skipped.
-- Startup registry: add the source only in the implementation PR, after the licence record. Not in this spec PR.
-- Licence record (implementation): `docs/licences/ondo-bpp-awards.md` quoting the Bureau E-PPS OCDS publication policy sentence `data is accessible for wide re-use` from `https://bpp.on.gov.ng/e-pps-ocds-publication-policy/` (read 2026-12-30), with date and signer. No separate terms or privacy page was found (`/privacy-policy/`, `/terms/`, `/disclaimer/` returned 404).
+- Startup registry: add the source only in a later implementation PR, and only after a founder-signed `docs/licences` record for that source is on `main`. Not in this spec PR.
+- Licence record: only the founder writes and signs it. This spec quotes the reuse sentence in §3. Agents must not create, edit, or sign `docs/licences/ondo-bpp-awards.md` or any other licence file for this source. Presence of an unsigned or agent-written file does not authorise seed, approval, or enable.
 
 CSV column map (version `ondo-award-csv-pdf-1`):
 
@@ -193,7 +197,7 @@ These criteria bind the **implementation** PR. This spec PR only has to make the
 - [ ] Health-PDF fixture (frozen table or saved PDF) yields the Meditrust row with amount kobo `5324093375` and award date `2026-04-15`.
 - [ ] Loader and discovery tests never request `eprocurement.on.gov.ng`.
 - [ ] Unit tests use fixtures. No live network in CI.
-- [ ] Implementation does not enable the source until `docs/licences/ondo-bpp-awards.md` is present.
+- [ ] Until a founder-signed `docs/licences` record for `https://bpp.on.gov.ng/` is on `main`, the implementation PR does not seed that URL, does not set `approved_by` for it, and does not enable it. An agent-written licence file does not satisfy this gate. `approved_by=human:issue-201` is not a signed licence record.
 
 ## 6. Risks & mitigations
 
@@ -208,11 +212,11 @@ These criteria bind the **implementation** PR. This spec PR only has to make the
 | Duplicate SME uploads | Document sha256 dedup; OCID includes filename for non-identical lists |
 | Dead eprocurement host | Catalog is `bpp.on.gov.ng` only; no fetch of the timed-out host |
 | PDF table extract merges wrapped rows | Fail closed / skip row when required cells missing; fixture uses frozen grids in unit tests |
+| Source seeded, approved, or enabled with no founder-signed licence note | Later implementation must not seed, approve, or enable until that signed record is on `main` |
+| Agent writes or signs a licence file, or treats a quoted reuse sentence as a signature | Only the founder signs. Quote the sentence in this spec. Do not treat an agent-written file as signed |
 
 ## 7. Open questions
 
-None blocking.
+- **Licence gate (blocking, founder only).** Only the founder may sign a `docs/licences` record for `https://bpp.on.gov.ng/`. Until that signed note is on `main`, later implementation must not seed, approve, or enable that source. Quoting `data is accessible for wide re-use` in this spec does not sign the record. Mapping, allowlist, and the CSV header facts in this spec stay as written.
 
 The ticket question on CSV headers is closed by §3.4. HTML award pages, OCR, and the live OCDS host remain follow-ups, not v1 blockers.
-
-Implementation still needs a signed licence record before the source is approved. That is a process gate on the loader PR, not a missing decision for this spec.
