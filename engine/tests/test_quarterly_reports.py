@@ -131,8 +131,17 @@ def test_source_stays_proposed_until_a_maintainer_approves_it() -> None:
 
 def test_malformed_link_does_not_stop_the_page() -> None:
     good = f"{QUARTERLY_REPORTS_URL}/a/download"
-    html = f'<a href="http://[bad">x</a><a href="{good}">Report</a>'.encode()
-    links = extract_report_links(html, base_url=QUARTERLY_REPORTS_URL)
+    host = "https://budgetoffice.gov.ng"
+    # urllib accepts all but the first. httpx cannot send them, bar the other port.
+    bad = [
+        "http://[bad",
+        f"{host}:abc/a/download",
+        f"{host}:99999/a/download",
+        f"{host}/a\x01b/download",
+        f"{host}/{'a' * 70_000}/download",
+    ]
+    html = "".join(f'<a href="{url}">Report</a>' for url in [*bad, good])
+    links = extract_report_links(html.encode(), base_url=QUARTERLY_REPORTS_URL)
     assert links == [{"url": good, "title": "Report"}]
 
 

@@ -114,11 +114,15 @@ def _join(base_url: str, href: str) -> str | None:
 
 def _is_fetchable(url: str) -> bool:
     try:
+        # httpx sends the request, and refuses links that urllib accepts.
+        sent = httpx.URL(url)
         # HTTPS only: a downgraded file could be swapped in transit.
-        if urlparse(url).scheme != "https" or not same_origin(QUARTERLY_REPORTS_URL, url):
+        if sent.scheme != "https" or sent.port is not None:
             return False
-        validate_probe_url(url)
-    except ValueError:
+        if not same_origin(QUARTERLY_REPORTS_URL, str(sent)):
+            return False
+        validate_probe_url(str(sent))
+    except (ValueError, httpx.InvalidURL):
         return False
     return True
 
