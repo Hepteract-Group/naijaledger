@@ -67,7 +67,11 @@ Process a row only when all of these hold:
 - `retracted_at IS NULL`
 - `document_id` names a live `documents` row with `format='image'`
 
-Skip `irev` and `collation`. Skip `superseded`. Skip `quarantined` and `extracted` unless an operator passes `--rerun` for one sheet id, and only when the quarantine tokens in `meta.quarantine_reasons` contain none of the capture tokens `hash_mismatch`, `missing_gps`, or `exif_strip_failed` (spec 0091). A `--rerun` of an `extracted` sheet writes a new OCR extraction and upserts figures; it does not insert a second sheet. A `--rerun` of an OCR-quarantined sheet may move that sheet to `extracted` when the new parse succeeds.
+Skip `irev` and `collation`. Skip `superseded`. Skip `quarantined` and `extracted` unless an operator passes `--rerun` for one sheet id.
+
+`--rerun` of an `extracted` sheet writes a new OCR extraction and upserts figures; it does not insert a second sheet.
+
+`--rerun` of a `quarantined` sheet is allowed only when `meta.quarantine_reasons` is a non-empty list and every stored token is an OCR token from §3.7. A quarantined sheet with empty or missing `quarantine_reasons` stays closed. Any capture token (`hash_mismatch`, `missing_gps`, `exif_strip_failed`, or any other non-OCR token) also keeps the sheet closed. A successful OCR `--rerun` may move an OCR-quarantined sheet to `extracted`.
 
 Capture may already have set `status='quarantined'` for a hash mismatch, missing Global Positioning System (GPS) pair, or failed Exchangeable Image File Format (EXIF) strip (spec 0091). OCR does not reopen those rows, including under `--rerun`.
 
@@ -124,19 +128,21 @@ The parser is a pure function of OCR text plus word boxes. It does not open a da
 
 Printed polling-unit code: accept hyphen or slash, then `canonicalize_inec_code` from spec 0073. The canonical value must equal the sheet’s `polling_units.inec_code`. A missing, unparseable, or different code quarantines the sheet. OCR does not retarget the sheet to another polling unit.
 
-Turnout labels, case-insensitive, after collapsing whitespace:
+The 2023 INEC Manual illustration of Form EC8A(I) prints eight numbered turnout items, then a party table with S/N, political party, votes in figures, votes in words, and agent name/signature. Pin cues to those printed labels. Match case-insensitively after collapsing whitespace. Ignore the leading item number.
 
 | Printed cue (any one match) | Column |
 | --- | --- |
-| registered voters / no. of registered voters | `registered_voters` |
-| accredited voters / no. of accredited voters | `accredited_voters` |
-| valid votes | `valid_votes` |
-| rejected ballots / rejected votes | `rejected_votes` |
-| total votes cast / votes cast | `total_votes_cast` |
+| Number of Voters on the Register / Voters on the Register | `registered_voters` |
+| Number of Accredited Voters / Accredited Voters | `accredited_voters` |
+| Number of Total Valid Votes | `valid_votes` |
+| Number of Rejected Ballots / Rejected Ballots | `rejected_votes` |
+| Total Votes Cast, only when that distinct label is printed | `total_votes_cast` |
+
+The 2023 form does not print a distinct votes-cast total. Leave `total_votes_cast` `NULL` in that case. Spec 0093 then uses `valid_votes + rejected_votes` when both are present. Do not map these printed items onto a turnout column: Number of Ballot Papers Issued, Number of Unused Ballot Papers, Number of Spoiled Ballot Papers, Total Number of Used Ballot Papers, the item 7 parenthetical “valid votes cast”, or the certification phrase “votes cast in this Polling Unit”.
 
 A cue with no following integer leaves that column `NULL`. A cue with two different integers quarantines the sheet (`ambiguous_turnout`). Do not pick one.
 
-Party rows: a line that starts with a party abbreviation of 2–10 letters, optional party name, then an integer vote count. Store `party_code` upper-case, as spec 0073 requires. Store `party_name` only when the line printed a name; otherwise `NULL`. Do not invent a party list. Do not fill a missing party with zero.
+Parse party rows only from the printed party block. Ignore turnout lines, header lines, votes-in-words cells, and agent-name or signature cells. A party line may start with a serial number (`1`, `1.`). Store `party_code` only from the printed party abbreviation token (2–10 letters). Do not mint a code from a turnout label such as `NUMBER`, `ACCREDITED`, `REJECTED`, or `VALID`, and do not mint a code from the first word of a party name. If the abbreviation is not printed, leave that row unread. Store `party_code` upper-case, as spec 0073 requires. Store `party_name` only when the party cell printed a name after the abbreviation; otherwise `NULL`. Read `votes` from the figures cell. Do not invent a party list. Do not fill a missing or unread party with zero.
 
 Integers: strip thousands separators. Reject a token that is not a whole number `>= 0`. Words-in-figures (“one hundred”) are ignored in v1; only digit tokens count.
 
@@ -151,11 +157,13 @@ On success, in one transaction:
 1. Insert `extractions`: `method='ocr'`, `method_version` from §3.4, `derivation='inferred'`, `confidence` = sheet confidence, `ok=true`, `status='parsed'`, `content_type` and `content_type_conf` from the Magika sniff, `payload` = the §4.2 object. Leave the capture `extractions` row (`method='image'`) in place.
 2. Update the sheet: set each accepted turnout column; leave unread turnout columns `NULL`; set `status='extracted'`; record `meta.ocr_extraction_id` and `meta.ocr_method_version`.
 3. Upsert each accepted party row with `upsert_party_result` (spec 0073). Copy `polling_unit_id` and `election_id` from the sheet.
-4. Write one `provenance_edges` row for the sheet (`subject_type='polling_unit_result_sheet'`, `subject_id` = sheet id) and one per written party row (`subject_type='polling_unit_result'`, `subject_id` = that `polling_unit_results.id`). Each edge carries `document_id`, the OCR `extraction_id`, `method='ocr'`, `derivation='inferred'`, the field confidence, `page=1` for a photo, and `region` `{x0,y0,x1,y1}` in image pixels when Tesseract returned a box. If no box exists, `region` stays `NULL` and the edge still records page. Capture’s earlier sheet edge (`method='image'`) stays.
+4. Write one `provenance_edges` row for the sheet (`subject_type='polling_unit_result_sheet'`, `subject_id` = sheet id) and one per written party row (`subject_type='polling_unit_result'`, `subject_id` = that `polling_unit_results.id`). Each new OCR edge carries `document_id`, the OCR `extraction_id`, `method='ocr'`, `derivation='inferred'`, `confidence < 1`, `page=1` for a photo, and `region` `{x0,y0,x1,y1}` in image pixels when Tesseract returned a box. If no box exists, `region` stays `NULL` and the edge still records page. The sheet edge stores the sheet confidence. A party-vote edge stores that party field’s confidence. Capture’s earlier sheet edge (`method='image'`) stays.
 
 Arithmetic checks such as votes cast ≤ accredited ≤ registered belong to #58. OCR stores the integers it read, even when they disagree. Spec 0093 then compares `extracted` sheets.
 
 Null-never-erases on `--rerun`: a turnout column that the new parse leaves unread keeps the previously stored integer. A party code present on the sheet and absent from the new parse stays in place; `meta.ocr_absent_party_codes` lists those codes. Do not hard-delete `polling_unit_results` rows.
+
+A kept integer is still backed by the earlier OCR extraction that read it. On `--rerun`, write a new provenance edge only for a figure the new parse accepted. Keep the earlier edge for any stored figure the new parse left unread. Record those kept figures in `meta.ocr_kept_figures`: each entry names the column or `party_code` and the previous `ocr_extraction_id`. Do not point the only remaining edge for a kept integer at a new extraction that did not read it. Update `meta.ocr_extraction_id` to the new extraction. The new sheet edge covers the figures that new extraction accepted.
 
 ### 3.7 Quarantine
 
@@ -207,6 +215,8 @@ Reuse spec 0073. Do not create election tables in this story. Do not rename colu
 
 ### 4.2 Extraction payload
 
+Payload-shape example only. Ids and figures below are placeholders, not official polling-unit results.
+
 ```json
 {
   "sheet_id": "…",
@@ -236,6 +246,7 @@ Unread fields are omitted or stored with `"value": null`. The payload must not c
 | `ocr_method_version` | Pinned Tesseract plus mapper version |
 | `quarantine_reasons` | List of tokens from §3.7; append, do not drop capture tokens |
 | `ocr_absent_party_codes` | Party codes kept from a previous extract and missing on `--rerun` |
+| `ocr_kept_figures` | Turnout columns or party codes whose stored integer still belongs to an earlier `ocr_extraction_id` after `--rerun` |
 
 No key may hold a name, phone, email, VIN, raw device key, or EXIF dump.
 
@@ -268,19 +279,26 @@ def upsert_party_result(...) -> ...  # spec 0073
 
 These bind the later implementation PR. This spec PR only has to make them concrete.
 
-- [ ] A fixture `ec8a_photo` sheet with `status='captured'` and a printed-form image writes turnout columns, at least one `polling_unit_results` row, an `extractions` row with `method='ocr'`, `derivation='inferred'`, and `confidence < 1`, then sets `status='extracted'`.
-- [ ] Each written sheet and party-vote row has a `provenance_edges` row with the matching `subject_type`, `subject_id`, the photo `document_id`, the OCR `extraction_id`, and `page=1`.
+- [ ] A fixture `ec8a_photo` sheet with `status='captured'` and a printed-form image writes each accepted turnout column, at least one `polling_unit_results` row, an `extractions` row with `method='ocr'`, `derivation='inferred'`, and `confidence < 1`, then sets `status='extracted'`. Unprinted `total_votes_cast` stays `NULL`.
+- [ ] Each written sheet and party-vote row has a `provenance_edges` row with the matching `subject_type`, `subject_id`, the photo `document_id`, the OCR `extraction_id`, `method='ocr'`, `derivation='inferred'`, `confidence < 1`, and `page=1`. The sheet edge stores sheet confidence. A party-vote edge stores that party field’s confidence. When the fixture OCR box exists, `region` is `{x0,y0,x1,y1}`. `region` stays `NULL` only when no box exists.
 - [ ] A capture `extractions` row with `method='image'` on the same `document_id` remains after OCR.
 - [ ] Slash form `24/01/01/001` on the image matches stored `polling_units.inec_code='24-01-01-001'`.
 - [ ] A parsed polling-unit code that differs from `polling_units.inec_code` sets `status='quarantined'`, records `inec_code_mismatch`, and writes zero `polling_unit_results` rows.
+- [ ] A fixture that prints “Number of Voters on the Register”, “Number of Accredited Voters”, “Number of Rejected Ballots”, and “Number of Total Valid Votes” fills `registered_voters`, `accredited_voters`, `rejected_votes`, and `valid_votes`. `total_votes_cast` stays `NULL` when no distinct “Total Votes Cast” label is printed. Used-ballot, spoiled, unused, and issued-ballot integers do not fill a turnout column.
 - [ ] An unread turnout field stays `NULL`. The job does not write `0` for a missing field.
+- [ ] Two different integers for the same turnout cue set `status='quarantined'`, record `ambiguous_turnout`, leave turnout `NULL`, and write zero `polling_unit_results` rows.
+- [ ] A fixture with official turnout labels and no party line writes zero `polling_unit_results` rows and quarantines `no_party_votes`. Turnout labels do not become party codes.
+- [ ] A party line with a leading S/N still stores the printed party code and votes.
+- [ ] A fixture party line that is absent or unread writes no `polling_unit_results` row for that party and does not store `votes=0`.
 - [ ] A party line with votes `1,234` stores `votes=1234` and `party_code` in upper case.
+- [ ] Agent names on the party table never enter `payload` or `polling_unit_results`.
 - [ ] A field below confidence `0.70` is treated as unread.
 - [ ] Archive bytes whose SHA-256 differs from `documents.sha256` quarantine with `archive_hash_mismatch`.
 - [ ] A Magika label of `gif`, or Magika confidence below `0.5`, quarantines with `content_type_mismatch`.
 - [ ] `irev` and `collation` sheets are skipped. Sheet and party-vote counts for those sources do not change.
-- [ ] A sheet with `status='quarantined'` from capture (`hash_mismatch`, `missing_gps`, or `exif_strip_failed`) is skipped, including under `--rerun`.
+- [ ] A sheet with `status='quarantined'` from capture (`hash_mismatch`, `missing_gps`, `exif_strip_failed`, or empty/missing `quarantine_reasons`) is skipped, including under `--rerun`.
 - [ ] Re-running OCR on an `extracted` sheet without `--rerun` is a no-op. `--rerun` writes a new OCR extraction and does not insert a second sheet or a duplicate `(sheet_id, party_code)`.
+- [ ] A `--rerun` that leaves one previously stored turnout field unread keeps that integer, keeps the earlier provenance edge for that figure, and records the field plus previous `ocr_extraction_id` in `meta.ocr_kept_figures`. The new sheet edge does not become the only provenance for the kept integer.
 - [ ] Extraction `payload` and logs contain no observer name, phone, VIN, voter name, `observer_ref`, or full-page OCR text.
 - [ ] The OCR path does not call a hosted OCR or vision API. A test double asserts no outbound HTTP from `run_ec8a_ocr_for_sheet`.
 - [ ] Image fixtures do not go through `ocr_pdf_bytes` or `default_pass2`.
@@ -293,11 +311,13 @@ These bind the later implementation PR. This spec PR only has to make them concr
 ## 6. Risks & mitigations
 
 - **Handwritten figures.** Tesseract is weak on handwriting. Unread fields stay `NULL`. Low confidence quarantines when no party vote survives. Hosted vision stays off.
+- **Turnout labels read as party codes.** Party rows come only from the printed party block. Turnout labels stay turnout fields.
+- **Votes-cast cue binding the wrong integer.** `total_votes_cast` stays `NULL` unless a distinct votes-cast total is printed. Spec 0093 can fall back to `valid_votes + rejected_votes`.
 - **Wrong polling unit.** Parsed `inec_code` must match the sheet. Mismatch quarantines. OCR does not move the sheet.
 - **OCR error read as a result incident.** Figures stay internal. #58 writes comparisons. #59 enqueues human review. Publication stays behind `approve_publish`.
 - **PII on the form or in EXIF.** Capture already strips EXIF (spec 0091). OCR persists figure fields only and runs locally.
 - **Hash confusion after EXIF strip.** Check `documents.sha256` against archived bytes. Do not compare `on_device_sha256` to the stripped hash.
-- **Reopening a capture quarantine.** Capture tokens block OCR, including `--rerun`.
+- **Reopening a capture quarantine.** Capture tokens, and empty `quarantine_reasons` on a quarantined sheet, block OCR, including `--rerun`.
 - **Several photos of one polling unit.** Each sheet is OCRed on its own. No majority vote. #59 owns K=3.
 - **Schema lag.** Implementation waits on spec 0073 tables. This spec reuses those names.
 - **Job CHECK churn.** Extend `ck_jobs_kind`; do not drop sibling kinds.
