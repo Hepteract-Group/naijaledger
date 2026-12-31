@@ -14,10 +14,14 @@ IReV vs collation (`data-model.md`, ROADMAP E11.1 / #55, E11.4 / #58). Public fi
 no general primitive for "the same claim, asserted by more than one source: corroborate,
 or flag a contradiction."
 
-Canonical loaders already overwrite. `upsert_budget_line` updates `allocated_amount` on
-the natural key. `_upsert_award` updates `value_amount`. After the second source lands,
-the first source's figure is gone from the canonical row. Provenance edges still point at
-documents, but the competing numbers are not kept as comparable assertions.
+Some canonical loaders already overwrite. `upsert_budget_line` updates `allocated_amount`
+on the natural key. `_upsert_award` updates `value_amount` on the legacy identity path,
+and a later live upsert can replace an earlier figure. On the OCP path,
+`_pick_value(..., protect=True)` keeps the live figure when an archive reload arrives;
+that protect case does not remove the need to keep both publishers' numbers. After an
+overwrite path lands a second source, the first source's figure is gone from the
+canonical row. Provenance edges still point at documents, but the competing numbers
+are not kept as comparable assertions.
 
 This spec defines that primitive for finance and elections, writes evidence into `flags`
 (#40 / spec 0017), and leaves publication behind the human `review_decisions` gate (P3).
@@ -31,9 +35,9 @@ wait for that spec to merge.
 
 - **In scope**
   - Persist per-source **claim assertions** so a later upsert cannot erase a competing figure.
-  - A pure compare function: same `claim_key` + ≥2 independent sources → `corroborate`,
-    `contradict`, or `insufficient`. These three tokens are the `agreement` values #90
-    already named.
+  - A pure compare function: same `claim_key` + ≥2 independent assertions → `corroborate`,
+    `contradict`, or `insufficient`. This spec defines those three `agreement` tokens
+    for #90 to consume. Spec 0071 on open PR #383 already lists the same tokens.
   - Named finance **consistency** predicates across related claims: award vs contract,
     contract vs sum of linked payments, budget line vs agency-year payments.
   - Persist `claim_crosschecks` rows with agreeing/disagreeing sources, magnitude, and
@@ -41,15 +45,16 @@ wait for that spec to merge.
   - Emit `flags` evidence for contradictions and consistency failures. Extend `ck_flags_rule`.
   - Record the budget-vs-payment comparison as a crosscheck row. Keep the existing
     `budget_payment_mismatch` flag rule as the only flag writer for that comparison in v1.
-  - Election adapter: when `result_crosschecks` exists, project the three-channel vote
-    compare into that table. Do not add a second election discrepancy store.
+  - Election adapter: when `result_crosschecks` exists, this adapter is the only writer
+    of channel-compare columns and `discrepancy`. Inequality and `overvote` stay on #58.
+    Do not add a second election discrepancy store.
   - Loader hooks for the v1 finance claim fields listed in §3.4.
   - Idempotent runner. Isolated test database only.
 - **Out of scope**
   - Admiralty A–F / 1–6 scoring (#93).
   - Composite claim-confidence and publish / flag / abstain thresholds (#90).
   - Election schema, INEC seed, OCR, inequality rules `votes ≤ accredited ≤ registered`,
-    and observer sampling (#55, #57, #58, #59). This spec only defines the reuse contract.
+    and observer sampling (#55, #57, #58, #59). Inequality and `overvote` stay on #58.
   - Changing `budget_payment_mismatch` thresholds or deleting that rule.
   - Portal HTML ↔ DB amount integrity (`amount_crosscheck`); that checks ingest fidelity,
     not two independent publishers.
@@ -67,15 +72,23 @@ gate every public fact.
 
 ### 3.2 Why assertions exist
 
-Compare the latest assertion per `source_id` for a `claim_key`. Do not compare only the
-surviving canonical column. History rows stay; comparison uses the latest row per source.
+Do not compare only the surviving canonical column. History rows stay.
 
-Independence matches the #93 draft rule, cited here so the two specs can land in either
-order: two assertions are independent only when they have distinct `source_id` values
-**and** distinct document `sha256` values. Two documents from the same registry source
-are one source. The same bytes mirrored at a second URL are not independent. A re-fetch
-of the same source updates that source's latest assertion; it does not create a second
-independent vote.
+Finance compare uses the latest assertion per `source_id` for a `claim_key`.
+Independence for finance matches the #93 draft rule, cited here so the two specs can
+land in either order: two finance assertions are independent only when they have
+distinct registry `source_id` values **and** distinct document `sha256` values. Two
+documents from the same registry source are one source. The same bytes mirrored at a
+second URL are not independent. A re-fetch of the same source updates that source's
+latest assertion; it does not create a second independent vote.
+
+Official election channels are different. `ec8a_photo`, `irev`, and `collation` are
+channel identities, not registry sources. IReV and collation are both INEC
+publications and may share one `sources` row. For those channels, two assertions are
+independent when they have distinct channel values **and** distinct document `sha256`
+values, even when `documents.source_id` is the same INEC row. Election compare uses
+the latest assertion per channel, not per `source_id`. Two sheets from the same
+channel remain one channel.
 
 ### 3.3 Run flow
 
@@ -107,7 +120,11 @@ or agency match.
 | `election:{election_id}:pu:{polling_unit_id}:party:{party_code}:votes` | integer votes | election tables from #55 |
 
 Budget-line rows with `meta.document_role=comparison` (spec 0066) still emit assertions
-against the same natural key. They do not need to be the surviving canonical row.
+against the same natural key, for history. Same-claim budget compare, and
+`budget_payment_sum` subjects, use only lines with `status=active` (or unmarked) and
+`document_role=authoritative` (or unmarked), matching the live
+`budget_payment_mismatch` loader. A comparison-role figure is not a second publisher
+of the canonical Act claim.
 
 Payments: v1 has no cross-source payment identity (`source_ref` is unique per feed).
 Payments enter consistency predicates only.
@@ -124,9 +141,9 @@ votes). No relative band in v1. Ingest is responsible for unit conversion (porta
 
 | Condition | crosscheck `status` |
 | --- | --- |
-| Fewer than 2 independent sources with a non-null value | `insufficient` |
-| ≥2 independent sources and every pair agrees | `corroborate` |
-| ≥2 independent sources and any pair disagrees | `contradict` |
+| Fewer than 2 independent assertions with a non-null value | `insufficient` |
+| ≥2 independent assertions and every pair agrees | `corroborate` |
+| ≥2 independent assertions and any pair disagrees | `contradict` |
 | Mixed `currency` on money claims | `insufficient` (do not convert FX) |
 | Election: EC8A and/or collation present, IReV absent | still compare present channels; election projection may set `missing_irev` (§3.8) |
 
@@ -143,7 +160,7 @@ These are not the same field. They write `claim_crosschecks.kind=consistency`.
 | --- | --- | --- | --- |
 | `award_contract_value` | award + linked contract, same currency | both values set and not equal | `cross_source_inconsistency` on the `contract` |
 | `contract_payments_sum` | contract + payments with that `contract_id` | sum(payments.amount) > contract.value_amount | `cross_source_inconsistency` on the `contract` |
-| `budget_payment_sum` | `budget_line` + NGN payments for same `agency_id` and `paid_at` year | same test as spec 0018 `budget_payment_mismatch` (10% over utilised, else allocated) | **no new flag**; keep `budget_payment_mismatch` |
+| `budget_payment_sum` | authoritative active `budget_line` + NGN payments for same `agency_id` and `paid_at` year | same test as spec 0018 `budget_payment_mismatch` (10% over utilised, else allocated) | **no new flag**; keep `budget_payment_mismatch` |
 
 Under-spend is not a v1 consistency failure. Missing contract value or missing award link
 skips the predicate.
@@ -168,15 +185,26 @@ A `corroborate` result writes a `claim_crosschecks` row and **does not** open a 
 
 `result_crosschecks` is not on `main` yet. #55 owns that table. This spec does not create it.
 
-When the table exists, the election adapter, for each `(polling_unit_id, election_id)`:
+Channel-compare writer: this adapter is the only writer of channel-compare columns
+and `discrepancy` on `result_crosschecks`. #58 is the only writer of inequality
+results and `overvote`. If a row already exists, the adapter updates compare fields
+and leaves `overvote` unchanged. The adapter does not invent inequality rules.
 
-1. Build vote assertions from `polling_unit_results` (one latest row per `source` +
-   `party_code`).
-2. Run `compare_assertions` per party.
-3. Upsert **one** `result_crosschecks` row using the sketched columns:
-   `ec8a_value`, `irev_value`, `collation_value`, `overvote`, `discrepancy`, `status`.
-4. Channel columns store the vote total across parties for that channel when every
-   party row for that channel is present; otherwise null.
+When the table exists, the election adapter:
+
+1. Build vote assertions from election result rows (one latest row per channel +
+   `party_code`). Channel identity is `polling_unit_results.source` on the
+   `data-model.md` sketch. If spec 0073 has landed, read channel identity from
+   `polling_unit_result_sheets.source` instead.
+2. Run `compare_assertions` per party, using the election-channel independence rule
+   in §3.2.
+3. If `result_crosschecks` has `check_kind` / `party_code` (unmerged spec 0073),
+   upsert those 0073 keys: `ec8a_vs_irev`, `ec8a_vs_collation`, `irev_vs_collation`,
+   per `party_code`. Otherwise upsert **one** rollup row per
+   `(polling_unit_id, election_id)` using the sketched columns: `ec8a_value`,
+   `irev_value`, `collation_value`, `overvote`, `discrepancy`, `status`.
+4. On the rollup path, channel columns store the vote total across parties for that
+   channel when every party row for that channel is present; otherwise null.
 5. `discrepancy` holds per-party crosscheck ids, magnitudes, and provenance.
 6. Map status:
    - any party `contradict` → `mismatch`
@@ -185,8 +213,8 @@ When the table exists, the election adapter, for each `(polling_unit_id, electio
    - else `under_review` only if a human set it; the runner does not auto-clear
      `under_review`
 
-`overvote` stays an election inequality (#58). This adapter copies a precomputed
-`overvote` boolean if #58 has written one; it does not invent that rule.
+This spec does not wait for 0073 to merge. The 0073 branch is an adapter rule, not a
+schema this PR creates.
 
 If `result_crosschecks` is absent, the runner skips the election adapter and still
 runs finance compares. Implementation tests for the mapper use an in-memory fixture
@@ -198,7 +226,8 @@ Do not duplicate that rollup into a second election table.
 
 ### 3.9 Downstream consumers (names only)
 
-#90 reads, per claim (names it already listed; this spec owns the storage):
+#90 reads, per claim. This spec defines the tokens; spec 0071 on PR #383 already
+named the same `agreement` values:
 
 - `agreement`: `corroborate` \| `contradict` \| `insufficient`
 - which sources agreed or disagreed, `magnitude_abs` / `magnitude_rel`, provenance
@@ -213,9 +242,10 @@ Do not duplicate that rollup into a second election table.
 
 ### 3.10 Loader hooks (implementation)
 
-Call `record_claim_assertion` from:
+Call `record_claim_assertion` in the same transaction as the canonical write, from:
 
-- OCDS / OCP / HTML award and contract load paths that already upsert amounts
+- `_upsert_award` on the OCDS / OCP / HTML award load paths
+- the contract upsert on those same load paths
 - `budget_load.upsert_budget_line` for each non-null amount field
 - election result load, once #55 exists
 
@@ -240,6 +270,7 @@ claim_assertions(
   provenance_edge_id uuid null REFERENCES provenance_edges(id),
   subject_type text null,             -- award|contract|budget_line|polling_unit_result
   subject_id uuid null,
+  channel text null,                  -- election: ec8a_photo|irev|collation
   asserted_at timestamptz not null,
   meta jsonb null,
   created_at, updated_at
@@ -247,7 +278,8 @@ claim_assertions(
 CREATE INDEX ix_claim_assertions_key ON claim_assertions (claim_key, source_id, asserted_at DESC);
 ```
 
-No hard delete. Latest per `(claim_key, source_id)` wins for compare.
+No hard delete. Finance compare uses the latest row per `(claim_key, source_id)`.
+Election channel compare uses the latest row per `(claim_key, channel)`.
 
 ### 4.2 `claim_crosschecks`
 
@@ -322,6 +354,7 @@ class ClaimAssertion(BaseModel):
     provenance_edge_id: UUID | None = None
     subject_type: str | None = None
     subject_id: UUID | None = None
+    channel: str | None = None
     asserted_at: datetime
     derivation: str | None = None
     confidence: float | None = None
@@ -369,6 +402,13 @@ Extend `ck_flags_rule` to include `cross_source_contradiction` and
 - [ ] Migration creates `claim_assertions` and `claim_crosschecks` with the CHECKs and
       unique index in §4. Isolated test DB only.
 - [ ] `record_claim_assertion` rejects a row with null `document_id`.
+- [ ] `_upsert_award` persists a `claim_assertions` row in the same transaction as the
+      award write.
+- [ ] The contract upsert on the OCDS / OCP / HTML load paths persists a
+      `claim_assertions` row in the same transaction as the contract write.
+- [ ] `upsert_budget_line` persists a `claim_assertions` row for each non-null amount
+      field in the same transaction as the budget-line write.
+- [ ] A rolled-back finance load leaves no `claim_assertions` row.
 - [ ] Two loads of the same award key from two `source_id`s keep two latest assertions
       after the canonical `awards.value_amount` has been overwritten.
 - [ ] `compare_assertions` returns `corroborate` when two independent sources assert the
@@ -378,6 +418,10 @@ Extend `ck_flags_rule` to include `cross_source_contradiction` and
       (latest value); status `insufficient` if no other source exists.
 - [ ] Two `source_id`s that share the same document `sha256` are not independent;
       status stays `insufficient`.
+- [ ] IReV and collation from one INEC `source_id`, different document `sha256`, party
+      votes 100 vs 99 → same-claim `contradict` and mapper `mismatch`.
+- [ ] A comparison-role budget row with a different `allocated_amount` does not by
+      itself make the authoritative active claim `contradict`.
 - [ ] Mixed currency → `insufficient`, no flag.
 - [ ] Same-claim `contradict` upserts one open `flags` row with rule
       `cross_source_contradiction` and evidence containing `summary`, `agreement`,
@@ -393,6 +437,11 @@ Extend `ck_flags_rule` to include `cross_source_contradiction` and
 - [ ] Election mapper: agreeing EC8A and collation with IReV absent maps to
       `missing_irev`; any party vote `contradict` maps to `mismatch`; full agreement maps
       to `match`. Per-party detail is in `discrepancy`. No second election discrepancy table.
+- [ ] When `result_crosschecks` has `check_kind` / `party_code`, the adapter upserts
+      `ec8a_vs_irev`, `ec8a_vs_collation`, and `irev_vs_collation` per `party_code`
+      and reads channel identity from `polling_unit_result_sheets.source`.
+- [ ] The adapter writes channel-compare columns and `discrepancy` only; it does not
+      write inequality results or change an existing `overvote` value.
 - [ ] When `result_crosschecks` is absent, `project_result_crosschecks` is a no-op and
       finance compares still run.
 - [ ] Inserting the new rule ids succeeds; an unknown rule id still fails `ck_flags_rule`.
@@ -404,8 +453,13 @@ Extend `ck_flags_rule` to include `cross_source_contradiction` and
 - **False joins** — skip when OCID / `ocds_award_id` / budget natural key is missing.
 - **Duplicate budget flags** — budget-vs-payment stays on `budget_payment_mismatch`.
 - **Election schema lag** — adapter no-ops until #55 lands; mapper tests use fixtures.
-- **#93 / #90 field drift** — this spec publishes agreement counts and status only;
-  those issues own scores and thresholds.
+- **Shared INEC source_id** — official channels stay independent by channel + `sha256`.
+- **Two writers of `result_crosschecks`** — this adapter writes channel compare only;
+  #58 writes inequality / `overvote`.
+- **#93 / #90 field drift** — this spec defines `agreement` tokens and publishes
+  agreement counts; #93 and #90 own scores and thresholds.
+- **Bill vs Act budget rows** — comparison-role assertions are kept for history and
+  excluded from same-claim compare.
 - **Flag CHECK churn** — one migration adds two rule ids.
 - **PII in election observer refs** — assertions store `source_id` and document ids, not
   raw observer identity (`observer_ref` stays hashed per `data-model.md`).
