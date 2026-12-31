@@ -21,8 +21,9 @@ still means a new converter, a new `method_version` constant, and a new `PORTAL_
 
 Specs 0043 and 0044 deferred the full portable kit to **#239 Shared HTML/OpenAPI state
 awards adapter kit**. Ebonyi live HTML (**#199 spec: Ebonyi awarded-contracts HTML loader**)
-is specified separately as `specs/0086-ebonyi-awarded-contracts-html.md` (open PR, In
-review). That spec records a 2026-12-30 probe: the live leaf is
+is specified separately as `specs/0086-ebonyi-awarded-contracts-html.md`, which is on
+`main` after [PR 386 spec: Ebonyi awarded-contracts HTML loader (#199)](https://github.com/Hepteract-Group/naijaledger/pull/386)
+merged. That spec records a 2026-12-30 probe: the live leaf is
 `https://ebonyieprocure.eb.gov.ng/award_contract_.php`, the HTML table body is empty, and
 rows come from a DataTables JSON POST. Ebonyi is therefore **not** the same static
 awarded-contracts table as Osun. OpenAPI list + `PackagesApi/{id}` child fetch is
