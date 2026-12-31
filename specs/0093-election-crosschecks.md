@@ -40,7 +40,7 @@ This spec PR adds only this file. It does not implement the runner.
 
 ### 3.1 Invariant
 
-A `result_crosschecks` row is a recorded comparison. A flag is a hypothesis with evidence. Neither is a published claim. `status='match'` does not enqueue or approve `review_decisions`. Humans still gate every public fact (P3). The 7 Jul 2026 comment on #59 already requires human review for election discrepancies.
+A `result_crosschecks` row is a recorded comparison. A flag is a hypothesis with evidence. Neither is a published claim. `status='match'` does not enqueue or approve `review_decisions`. Humans still gate every public fact (P3). The 7 Jul 2026 comment on [#59 E11.5 Statistical sampling + N-way corroboration backbone](https://github.com/Hepteract-Group/naijaledger/issues/59) already requires human review for election discrepancies. Spec 0094 on [PR #393](https://github.com/Hepteract-Group/naijaledger/pull/393) reads these rows and enqueues pending review for `mismatch`, `missing_irev`, `under_review`, and `overvote=true`. This story writes those statuses. It does not enqueue review rows.
 
 `status='under_review'` is set only by a human. The runner does not auto-clear it (same rule as spec 0077 §3.8).
 
