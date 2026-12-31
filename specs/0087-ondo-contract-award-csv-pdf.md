@@ -146,7 +146,7 @@ v1 PDF path uses table extract. If required headers cannot be read, skip the doc
 - Fail closed (amount null, row still loads) for published malformed price `469,296,632.93k` (2021 CSV). The current parser already returns null for that string. Do not repair it.
 - Current `parse_portal_date` does not accept ordinal, month-only, or dotted Ondo date forms. Slash dates `15/04/2026`, `23/4/2026`, `13/5/2020`, and `7/1/2019` already parse. The Ondo mapper must still parse the published forms below, without guessing a missing day or month:
   - ordinal dates, case-insensitively, including `7TH JANUARY, 2019`, `1ST JULY 2019`, `28TH JANUARY 2019`, and `25th March 2021`
-  - dotted dates `19.01.2021`, `01.06.2022`
+  - dotted dates `19.01.2021` stores `2021-01-19`, and `01.06.2022` stores `2022-06-01`
   - slash dates `15/04/2026`, `23/4/2026`, `13/5/2020`
   - slash and dotted dates are day/month/year (publisher also prints `13/5/2020` and `23RD MARCH, 2020`)
 - Both SME CSVs print `25th March 2021` on all 25 data rows. That form must store `2021-03-25`.
@@ -198,6 +198,7 @@ These criteria bind the **implementation** PR. This spec PR only has to make the
 - [ ] Fixtures of published prices `15,757,878,54.80` and `25,327,70.79` each store a null amount and keep that raw string. The later mapper rejects those cells even though current `parse_naira_amount` returns `1575787854.8` and `2532770.79`. Price `469,296,632.93k` also stores a null amount.
 - [ ] Loaded Ondo tenders store `state_code` `ON`. A release stamped `nlStateCode=OD` would store a null `state_code` and is not allowed.
 - [ ] Date `MARCH, 2019` stores a null award date. Date `7TH JANUARY, 2019` stores `2019-01-07`. Date `25th March 2021` stores `2021-03-25`. Ordinal dates parse case-insensitively.
+- [ ] Published dotted date `19.01.2021` stores `2021-01-19`. Published dotted date `01.06.2022` stores `2022-06-01`.
 - [ ] Health-PDF fixture (frozen table or redacted extract) yields the Meditrust row with amount kobo `5324093375` and award date `2026-04-15`.
 - [ ] Each loaded tender and award has a `provenance_edge` with `document_id`, `extraction_id`, and PDF page or CSV row index.
 - [ ] CI fixtures keep published headers and the named malformed-price and date cells, replace contact-person names, phone numbers, and street addresses with synthetic values, and state source and licence. The unredacted 2019 CSV and the award PDFs are not committed.
@@ -215,6 +216,7 @@ These criteria bind the **implementation** PR. This spec PR only has to make the
 | Malformed naira strings | Reject any grouping other than thousands of three, including `15,757,878,54.80` and `25,327,70.79`, even though current `parse_naira_amount` accepts those strings. Null amount for `469,296,632.93k`. Keep the raw string. Never repair |
 | Unredacted publisher fixtures committed | CI fixtures redact contact names, phones, and street addresses. Do not commit the unredacted 2019 CSV or the award PDFs |
 | SME ordinal date `25th March 2021` left null | Parse ordinal dates case-insensitively, including that SME form |
+| Dotted dates such as `19.01.2021` left null | Parse dotted day/month/year dates. `19.01.2021` stores `2021-01-19`. `01.06.2022` stores `2022-06-01` |
 | Combined contractor+address or entity+phone cells | Store published cell; do not invent a split |
 | Contact phones in published cells | Store with the source row; public display stays behind #232 |
 | Duplicate SME uploads | Document sha256 dedup; OCID includes filename for non-identical lists |
