@@ -22,10 +22,10 @@ Derives from `docs/architecture/SYSTEM_DESIGN.md` P1 (archive before parse), P2 
 - **In scope** (the later implementation PR that satisfies this spec)
   - Fetch `GET https://api.eprocurements.ogunstate.gov.ng/api/awards/data` only.
   - Archive the JSON bytes and write a `fetch_record` before parse.
-  - Map only fields present on that payload. Unknown or id-only party fields stay unresolved. Do not invent contractor names, ministry names, OCIDs, or amounts.
+  - Map only fields present on that payload. Unknown or id-only party fields stay unresolved. Do not invent contractor names, ministry names, OCIDs, or amounts. When the ministry name cannot be resolved, store the buyer label `Unknown buyer`. Do not skip that row.
   - Convert mapped rows to an OCDS release package and load with `identity="legacy"`.
   - Upsert on the publisher award `id`. Printed `ocid` is not unique and is sometimes malformed.
-  - When `procuring_entity` is a numeric id, use `mdas.name` when that object is present. Do not store `mdas` contact person, email, or phone.
+  - When `procuring_entity` is a numeric id, use `mdas.name` when that object is present. When the ministry name cannot be resolved, store the buyer label `Unknown buyer`. Do not store `mdas` contact person, email, or phone. Do not skip the row.
   - When `company_name` is a numeric id or a JSON array of ids, write the tender and write no award. Do not store the id as a company name.
   - Convert naira amount strings with `Decimal` / `amount_to_kobo`. Never use binary float.
   - Fixture tests, no live network. Idempotent reload on publisher `id`.
@@ -39,7 +39,7 @@ Derives from `docs/architecture/SYSTEM_DESIGN.md` P1 (archive before parse), P2 
   - Authenticated bidding endpoints, vendor registration, and login.
   - Resolving company ids through an unpublished lookup. `GET /api/companies` returned HTTP 404 on 31 December 2026. `companies` on every `/api/awards/data` row was null.
   - Inventing a contractor name from an id, from `/api/get_awards`, or from the HTML table.
-  - Inventing a ministry name when `mdas` is missing.
+  - Inventing a real ministry name when `mdas` is missing. The unresolved-buyer row is kept and stored with the label `Unknown buyer`.
   - Agent-written or agent-signed `docs/licences` records. Only the founder signs those files.
   - Seeding, approving, or enabling the Ogun host before a founder-signed licence record is on `main`.
   - Emailing Ogun State. Freedom of Information requests.
@@ -62,7 +62,7 @@ GET https://api.eprocurements.ogunstate.gov.ng/api/awards/data
   → load_normalized_release(identity="legacy")
 ```
 
-**Fetch posture.** TLS verify on. Host allowlist: `api.eprocurements.ogunstate.gov.ng` only. After each redirect, re-check the host. Callers do not pass a fetch URL. The collection URL is a constant in code. Send `User-Agent: NaijaLedger/ogun-awards`. One GET is enough for the published set observed so far. Pace later retries with the shared loader delay. On HTTP 429 or 5xx, wait and retry that request once. On HTTP 401 or 403, fail closed. DNS failure is a failed fetch. Do not disable TLS verify. Do not call `/api/awards`.
+**Fetch posture.** TLS verify on. Host allowlist: `api.eprocurements.ogunstate.gov.ng` only. After each redirect, re-check the host. Callers do not pass a fetch URL. The collection URL is a constant in code. Send `User-Agent: NaijaLedger/ogun-awards`. One GET is enough for the published set observed so far. Use shared `loader_pacing` defaults, including `LOADER_MAX_RETRIES` (4 attempts per request, including the first) and the shared backoff on HTTP 429 or 5xx. This host does not override that retry count. On HTTP 401 or 403, fail closed. DNS failure is a failed fetch. Do not disable TLS verify. Do not call `/api/awards`.
 
 `make fetch-sources` walks `http`, `scrapling`, and `playwright` only. Seed this source with `fetch_method=api` and `expected_cadence=None` so `enqueue_due_fetch_jobs` does not queue a `fetch_source` job the worker would reject (`unsupported fetch_method: api`). Loading is a dedicated command, same pattern as GovSpend (`specs/0040-govspend-payments.md`).
 
@@ -119,14 +119,14 @@ The public `/open_data` table showed the same id-only contractor cells. The ids 
 | --- | --- |
 | Publisher id | Integer `id` on the award object. Required. Missing or non-integer `id` skips the row and increments `skipped`. |
 | `tenders.ocid` | Always `ocds-nl-og-{id}`. Prefix uses Ogun’s repo code `OG`. Set `meta.ocid_synthetic=true`. |
-| Printed `ocid` | Store unchanged as `meta.publisher_ocid` when the field is a non-empty string. Do not rewrite a malformed value into a fake OCDS id. Do not use the printed value as `tenders.ocid`. |
+| Printed `ocid` | Store unchanged as `meta.publisher_ocid` when the field is a non-empty string. Do not rewrite a malformed value into a fake OCDS id. Do not invent a replacement OCID. Do not use the printed value as `tenders.ocid`. Later implementation extends the normalizer meta allowlist so `publisher_ocid` survives on `tenders.meta`. |
 | `meta.publisher_award_id` | Decimal string of `id` (sample: `63`). This is the reload lookup. |
 | `ocds_award_id` | `{ocid}:award:0` only when a supplier name is written. |
-| Award lookup | `(tender_id, ocds_award_id)`. A drifted supplier string updates the existing award. |
-| Reload | Same publisher `id` → same synthetic OCID. Tender count does not rise. |
+| Award lookup | `identity="legacy"` keys an award by `(tender_id, ocds_award_id, supplier_id)`. A drifted supplier string inserts a second award. This loader does not use `identity="ocp"`, which is the mode that updates the existing award when the supplier string drifts. |
+| Reload | Same publisher `id` and the same supplier string → same synthetic OCID and the same award. Tender count does not rise. |
 | Duplicate printed `ocid` | Both rows load. They have different publisher ids, so they get different synthetic OCIDs. |
 
-Always using the synthetic OCID keeps malformed and duplicate printed OCIDs from colliding. Do not switch a later load onto the printed OCID.
+Always using the synthetic OCID keeps malformed and duplicate printed OCIDs from colliding. Do not switch a later load onto the printed OCID. Do not invent a replacement OCID for a malformed printed value.
 
 Load with `identity="legacy"`. There is no OCP Ogun archive to converge with.
 
@@ -140,9 +140,10 @@ Rules:
 
 - If `procuring_entity` is a non-empty string that is not all digits, use that printed string as the buyer name. Keep the printed case.
 - If `procuring_entity` is all digits, use `mdas.name` only when `mdas` is an object and `name` is a non-empty string.
-- If `procuring_entity` is all digits and `mdas.name` is missing, write the tender with a null buyer. Store the numeric id on `meta.procuring_entity_id`. Do not invent a ministry name. Sample: id 62, `procuring_entity` `40`, `mdas` null.
+- If the ministry name cannot be resolved, store the tender and set the buyer name to the exact label `Unknown buyer`. Do not skip the row. Do not invent a real ministry name. Do not store a blank buyer and do not leave `tender.procuringEntity` omitted: `tenders.agency_id` is `NOT NULL`, and the current normalizer skips a tender with no resolvable buyer. Write `tender.procuringEntity.name` and the buyer party `canonical_name` as `Unknown buyer` so the later load can persist the tender. If the row also has a printed supplier name, write the award. Store the numeric `procuring_entity` on `meta.procuring_entity_id` when that field is all digits. Sample: id 62, `procuring_entity` `40`, `mdas` null. The same rule applies to any later row whose ministry name cannot be resolved. `Unknown buyer` is a loader label. It is not a published ministry name.
 - Never copy `mdas.contact_person`, `mdas.email`, or `mdas.phone` into parties, meta, logs, or fixtures.
-- `mda_id` is a publisher id. Store it on meta when present. It is not a name.
+- Buyer naming uses `mdas.name` or a printed non-numeric `procuring_entity`. When the ministry name cannot be resolved, buyer naming uses the label `Unknown buyer`. Never use `mda_id` as a buyer name or as a substitute for `mdas.name`. Sample id 9: `procuring_entity` `31`, `mdas.id` 31, `mda_id` 30.
+- `mda_id` is a publisher id. Store it on `meta.mda_id` when present. It is not a name. Later implementation extends the normalizer meta allowlist so `mda_id` survives on `tenders.meta`.
 
 ### 3.5 Supplier name
 
@@ -161,7 +162,7 @@ When the string is a printed name, store it as the supplier, including a comma-s
 
 - `contract_amount` is a naira decimal string. Parse with `Decimal(str(value))` then `amount_to_kobo`. Sample: `558000.00` naira → `55800000` kobo. Keep naira on the OCDS `value.amount`. Let the existing normalizer convert to kobo.
 - Unparseable or empty amount → store null. Do not invent a figure. Zero is a published zero; store 0.
-- `budgeted_amount` is not the award value. Store it on meta when it parses. Do not write it as `awards.value_amount`.
+- `budgeted_amount` is not the award value. Store it on `meta.budgeted_amount` when it parses. Do not write it as `awards.value_amount`. Later implementation extends the normalizer meta allowlist so `budgeted_amount` survives on `tenders.meta`.
 - `date_awarded` maps to `awards.awarded_at` when it parses as `YYYY-MM-DD`. Unparseable → null. Do not copy `tender_date`, `date_approved`, or `created_at` into award date.
 - Title is `description_of_contract` after trim. Empty title stores the synthetic OCID, because `NormalizedTender.title` cannot be stored null. Do not invent a project name.
 - `tender_id` is not unique (sample duplicates include `0000006`). Do not upsert on `tender_id`.
@@ -200,20 +201,23 @@ OCDS release (one per kept publisher `id`):
 
 - `ocid`: `ocds-nl-og-{id}`
 - `tender.title` from `description_of_contract`, or the synthetic OCID when that field is empty
-- `tender.procuringEntity` from §3.4, or omitted when the buyer name is unresolved
+- `tender.procuringEntity` from §3.4. When the ministry name cannot be resolved, `tender.procuringEntity.name` is exactly `Unknown buyer`. Do not omit `tender.procuringEntity` on that row.
 - `tender.nlStateCode` = `OG`
 - `tender.value` only when `contract_amount` parses; `tender.value.amount` in naira
 - `awards[0].id` = `{ocid}:award:0` when a supplier name is written
 - `awards[0].date` when `date_awarded` parses
 - `awards[0].value` only when `contract_amount` parses; `awards[0].value.amount` in naira
-- parties: buyer from §3.4 when a name exists; supplier from §3.5 when a name exists
+- parties: buyer from §3.4, including the `Unknown buyer` party when the ministry name cannot be resolved; supplier from §3.5 when a name exists
 - `meta.ocid_synthetic` = true
 - `meta.publisher_award_id` = string of `id`
 - `meta.publisher_ocid` = printed `ocid` when present
 - `meta.portal` = `ogun-awards-json`
 - `meta.method_version` = `ogun-awards-json-1`
 - `meta.procuring_entity_id` when the printed procuring entity is numeric
+- `meta.mda_id` when `mda_id` is present
 - `meta.budgeted_amount` when that field parses
+
+Current `normalize_ocds_release` copies only an allowlist of release meta keys onto `tenders.meta`. That allowlist already includes `ocid_synthetic`, `publisher_award_id`, `portal`, and `method_version`. It does not include `publisher_ocid`, `procuring_entity_id`, `mda_id`, or `budgeted_amount`. Later implementation extends the allowlist so every meta key this spec requires actually survives on `tenders.meta`. Do not invent a replacement OCID to work around a dropped `publisher_ocid`.
 
 Provenance: `method=json`, `derivation=extracted`, `confidence=1`. Region:
 
@@ -221,7 +225,7 @@ Provenance: `method=json`, `derivation=extracted`, `confidence=1`. Region:
 {"publisher_award_id": "63", "url": "https://api.eprocurements.ogunstate.gov.ng/api/awards/data"}
 ```
 
-Fixture files must contain at least two real public rows from `/api/awards/data`, including one named-supplier row and one id-only supplier row. Strip `mdas.contact_person`, `mdas.email`, and `mdas.phone` before check-in. Do not invent cells.
+Fixture files must contain at least two real public rows from `/api/awards/data`, including one named-supplier row and one id-only supplier row. Include award id 62, or another real row whose ministry name cannot be resolved, so the `Unknown buyer` path is tested. Strip `mdas.contact_person`, `mdas.email`, and `mdas.phone` before check-in. Do not invent cells.
 
 ## 5. Acceptance criteria (testable)
 
@@ -231,6 +235,7 @@ Spec PR (this change):
 - [ ] Spec records the 31 December 2026 founder decision: ingest and republish the public `/api/awards/data` rows. It does not wait for an explicit licence or FOI to write this spec. It does not invent a signed `docs/licences` record.
 - [ ] Spec chooses `/api/awards/data`, states the upsert key (publisher `id` / synthetic `ocds-nl-og-{id}`), and states the malformed-`ocid` and numeric-`procuring_entity` rules.
 - [ ] Spec says `mdas.name` is the ministry name when `procuring_entity` is numeric and `mdas` is present, and that contact person, email, and phone are not stored.
+- [ ] Spec records the 31 December 2026 founder decision for award id 62 and any later unresolved ministry: store the exact buyer label `Unknown buyer`, do not invent a real ministry name, and do not skip the row.
 - [ ] Spec forbids calling `/api/awards`.
 - [ ] Spec forbids seeding, approving, or enabling the Ogun host until a founder-signed `docs/licences` record is on `main`.
 - [ ] No engine, catalog, licence, or loader code in the spec PR. `catalog.py` is unchanged.
@@ -239,10 +244,13 @@ Implementation PR (later; not this spec PR):
 
 - [ ] Fixture JSON from `/api/awards/data` loads at least two rows. No live network. Sample named row `id` 63 stores amount `55800000` kobo when that fixture amount is `558000.00`. Amount parse uses `Decimal`, not binary float.
 - [ ] Re-load of the same fixture does not duplicate tenders. Lookup is publisher `id` / synthetic OCID `ocds-nl-og-{id}`.
-- [ ] A fixture row with malformed `ocid` `ocds_a37654ocdsa37654 0000005` still loads, with `tenders.ocid` = `ocds-nl-og-{id}` and `meta.publisher_ocid` equal to the printed malformed string.
+- [ ] A fixture row with malformed `ocid` `ocds_a37654ocdsa37654 0000005` still loads, with `tenders.ocid` = `ocds-nl-og-{id}` and `tenders.meta.publisher_ocid` equal to the printed malformed string. The loader does not invent a replacement OCID.
+- [ ] After `normalize_ocds_document` / `load_normalized_release`, `tenders.meta` still contains every meta key this spec requires: `ocid_synthetic`, `publisher_award_id`, `publisher_ocid`, `portal`, `method_version`, and, when present on the source row, `procuring_entity_id`, `mda_id`, and `budgeted_amount`. The test fails if any of those keys is dropped.
 - [ ] Two fixture rows that share printed `ocid` `ocds-a37654-MOW-6588` write two tenders.
+- [ ] Load uses `identity="legacy"`. Award lookup includes `supplier_id`. A second payload with the same publisher `id` and a drifted supplier string inserts a second award under that identity.
 - [ ] A fixture row with `procuring_entity` `37` and `mdas.name` `MINISTRY OF HOUSING` stores that ministry name as the buyer. The stored party and meta do not contain the nested contact person, email, or phone.
-- [ ] A fixture row with numeric `procuring_entity` and no `mdas.name` writes a tender with a null buyer and does not invent a ministry name.
+- [ ] Buyer naming does not use `mda_id`. Fixture id 9 stores buyer from `mdas.name` for `procuring_entity` `31`, and stores `mda_id` `30` only on meta.
+- [ ] A fixture row with numeric `procuring_entity` and no `mdas.name` writes a tender whose buyer party `canonical_name` is exactly `Unknown buyer`. The tender is stored. The row is not skipped. The stored buyer is not a real ministry name. Sample: id 62. If that fixture row has a printed supplier name, the award is stored.
 - [ ] A fixture row whose `company_name` is `39` or `["595"]` writes a tender and zero awards. The loader does not create a party with that id string.
 - [ ] Loader does not request `/api/awards`, `/api/get_awards`, `/api/open-document`, or `/api/companies`. A unit test fails if the fetch hook calls any of those paths.
 - [ ] Load archives the JSON bytes and writes a `fetch_record` before parse.
@@ -262,8 +270,12 @@ Implementation PR (later; not this spec PR):
 | --- | --- |
 | Loader calls `/api/awards` and stops on 401 | Fixed URL is `/api/awards/data`. Tests forbid the 401 path. |
 | Paginated `/api/get_awards` used because it looks more official | Spec chooses `/api/awards/data`. Paginated `company_name` is an id. |
-| Malformed or duplicate printed `ocid` collapses rows | Upsert on publisher `id`. Synthetic `ocds-nl-og-{id}`. Store printed `ocid` in meta. |
-| Numeric `procuring_entity` stored as a ministry name | Use `mdas.name` when present. Otherwise buyer stays null. |
+| Malformed or duplicate printed `ocid` collapses rows | Upsert on publisher `id`. Synthetic `ocds-nl-og-{id}`. Store printed `ocid` in meta. Extend the normalizer allowlist so `publisher_ocid` survives. Do not invent a replacement OCID. |
+| Required meta keys dropped by the current allowlist | Later implementation extends the allowlist for every meta key this spec requires. Acceptance fails if a required key is missing after load. |
+| `mda_id` used as a ministry name | Buyer naming uses `mdas.name` or a printed non-numeric `procuring_entity`. Store `mda_id` only as a publisher id. |
+| Drifted supplier treated as an in-place award update | `identity="legacy"` keys awards by supplier. A drifted supplier string inserts a second award. |
+| Numeric `procuring_entity` stored as a ministry name | Use `mdas.name` when present. Otherwise store the label `Unknown buyer`. Do not invent a real ministry name. Do not skip the row. |
+| Unresolved buyer omitted, so the current normalizer skips the tender | Write `tender.procuringEntity.name` `Unknown buyer`. `tenders.agency_id` stays `NOT NULL`. No schema change in this spec. |
 | Nested MDA email, phone, or contact person stored | Persist `mdas.name` only. Fixtures strip the personal fields. |
 | Id-only `company_name` stored as a contractor | Unresolved supplier writes no award and no party named with the id. |
 | Binary float rounds a naira string | `Decimal` then `amount_to_kobo`. |
@@ -282,6 +294,8 @@ Implementation PR (later; not this spec PR):
 Ingest and republish the public `/api/awards/data` rows. Do not wait for an explicit licence or FOI for this spec. Do not invent a signed `docs/licences` record. Do not email Ogun State.
 
 Later implementation must not seed, approve, or enable the Ogun API until a founder-signed record for that host is on `main`. Fixture and archive fetches of the public JSON may run before that record exists.
+
+Founder decision, 31 December 2026, unresolved buyer: for award id 62 and any later row whose ministry name cannot be resolved, store the exact buyer label `Unknown buyer`. Do not invent a real ministry name. Do not skip the row.
 
 ### 7.2 Closed by the 31 December 2026 probe
 
