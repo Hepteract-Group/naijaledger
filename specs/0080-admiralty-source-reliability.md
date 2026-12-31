@@ -197,9 +197,18 @@ This ordering does not approve, reject, or publish anything.
 ### 3.7 Contract for #90
 
 #90 reads `trust_inputs_for_subject`. It must keep the letter, the number, both
-assessment ids, and both rationales in any stored confidence audit payload. It may
+assessment ids, both rationales, `reliability_is_default`, and
+`credibility_is_default` in any stored confidence audit payload. It may
 map grades to weights only with the §4.4 tables, and only as a derived input. It
 must not persist a weight as a replacement for the Admiralty grades.
+
+Default **F** and default **6** are unjudged. When `reliability_is_default` is
+true, #90 must treat reliability as a missing Admiralty code: omit that
+component, forbid the high band, and do not force the low band solely because
+the stored letter is **F**. When `credibility_is_default` is true, #90 must
+treat credibility the same way: omit, forbid high, and do not force low solely
+because the stored number is **6**. Only a judged **F** or a judged **6**
+(`*_is_default` false) is an explicit Admiralty force-low signal.
 
 #90 still cannot auto-publish. P3 stays on `review_decisions`.
 
@@ -485,10 +494,12 @@ Same prefix convention as spec 0022:
 - [ ] `record_datum_credibility` grade **1** fails unless evidence has at least two
       `source_ids` and two `document_ids` whose documents have distinct `sha256`
       values.
-- [ ] `trust_inputs_for_subject` returns letter, number, assessment ids, and
-      rationales. For a multi-source subject it returns the weakest reliability
-      grade. A freshly created source reports `reliability_is_default = true`.
-      After a human reliability write, that flag is false.
+- [ ] `trust_inputs_for_subject` returns letter, number, assessment ids,
+      rationales, `reliability_is_default`, and `credibility_is_default`. For a
+      multi-source subject it returns the weakest reliability grade. A freshly
+      created source reports `reliability_is_default = true`. After a human
+      reliability write, that flag is false. A new credibility subject reports
+      `credibility_is_default = true` until a non-default assessment is current.
 - [ ] `list_pending_reviews` still returns pending rows in `created_at` order.
 - [ ] `list_pending_reviews_for_triage` orders weaker reliability, then weaker
       credibility, then `created_at`. A pending item with no source link sorts as F.
@@ -519,8 +530,11 @@ Same prefix convention as spec 0022:
   are immutable after insert.
 - **Credibility 1 from duplicate mirrors** — independence requires distinct
   `source_id` and distinct document `sha256`.
-- **#90 stores only a blended weight** — `TrustInputs` requires grades, ids, and
-  rationales; #90 must keep them in its audit payload.
+- **#90 stores only a blended weight** — `TrustInputs` requires grades, ids,
+  rationales, and the default flags; #90 must keep them in its audit payload.
+- **Default F/6 treated as a judged fail** — #90 reads `*_is_default` and treats
+  those rows as unjudged (cannot high, not force-low). Judged F or 6 still
+  forces low.
 - **Public rating of named agencies** — public DTOs omit grades until a later
   publication decision.
 - **Queue sort mistaken for publication** — triage helper is read-only; P3 unchanged.
