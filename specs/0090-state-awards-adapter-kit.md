@@ -41,8 +41,9 @@ milestone on #239.
     HTML table family (header aliases or a documented index map), field map, award-id rule,
     `identity`, status vocabulary, optional OpenAPI path templates, optional child-fetch hook
     name.
-  - Shared HTML-table mapper that both Ekiti (reference) and Osun (second-state proof) call.
-    Existing public functions may remain as thin wrappers so current tests keep their names.
+  - Shared HTML-table mapper that Ekiti (reference), Osun (second-state proof), and
+    Anambra call. Existing public functions may remain as thin wrappers so current tests
+    keep their names.
   - Shared amount, date, Open Contracting Data Standard identifier (OCID), header-map,
     and status helpers. Method is stored only when
     the source prints a method; HTML tables that have no method column leave `tender.method`
@@ -60,7 +61,9 @@ milestone on #239.
     spec 0086). The kit must later be able to express Ebonyi as a config row
     (`identity="ocp"` for Open Contracting Partnership (OCP) identity, award id
     `{ocid}:award:0`). Because 0086 recorded a DataTables JSON fetch, that later row may
-    need its own fetch hook. This kit does not add that source.
+    need its own fetch hook. This kit does not add that source. An Ebonyi
+    fallback still waits for spec 0086’s founder-signed `docs/licences` gate.
+    This kit still does not seed Ebonyi.
   - Trap hosts and unread leaves: **#200 spec: Ogun awards JSON API loader** (licence
     `needs-human`), **#201 spec: Ondo contract-award CSV and PDF loader**, **#202 spike:
     find a live Edo award page**, **#204 spec: Delta project-detail HTML loader**. Do not
@@ -94,7 +97,8 @@ On `main` at this spec:
 - Ebonyi is the fallback second state. Use Ebonyi only if a later implementation finds
   Osun’s HTML leaf unusable. That fallback is a spec update. Spec 0086 already records
   that Ebonyi’s live rows are DataTables JSON, not a static Osun-style table. The
-  implementer does not swap states silently.
+  implementer does not swap states silently. An Ebonyi fallback still waits for spec
+  0086’s founder-signed `docs/licences` record. This kit still does not seed Ebonyi.
 
 Anambra stays a required existing config. The kit must not regress Anambra fixtures or
 `identity="ocp"` on the Anambra adapter. Anambra’s custom fetch stays a named fetch hook,
@@ -150,7 +154,13 @@ GET {base}{openapi_list_path}                    # host allowlisted
   → same normalize/load path
 ```
 
-Callers never pass a fetch URL. Hosts come from the config allowlist. Server-Side
+Callers never pass a fetch URL. Every URL the fetch hook uses comes from the config
+(leaf, DataTables API, publication fallback, OpenAPI path). Hosts come from the
+config allowlist. After each redirect, re-check the host against that allowlist.
+Anambra extra URLs stay on `eprocure.bpp.an.gov.ng`:
+`https://eprocure.bpp.an.gov.ng/api/api-request.php` and
+`https://eprocure.bpp.an.gov.ng/award_publication.php`. Osun
+`award_publication.php` is not a fetch URL for this kit (spec 0044). Server-Side
 Request Forgery (SSRF) rule: `.cursor/rules/security-and-privacy.mdc`.
 
 ### 3.5 Field rules
@@ -166,11 +176,19 @@ Request Forgery (SSRF) rule: `.cursor/rules/security-and-privacy.mdc`.
 - Optional columns (Class, Asset Range, Employee, Status, Publication Date, Remark): map when
   the header exists; blank when absent. Portal descriptors are not Corporate Affairs
   Commission (CAC) facts.
-- Award id:
-  - `identity="legacy"`: `{ocid}-award` (Ekiti today).
-  - `identity="ocp"`: `{ocid}:award:0` for a single HTML award row (Osun today; Ebonyi later).
+- `award_id_rule` is independent of `identity`. Copy each source’s current award-id
+  shape. Do not derive the award id from the load identity.
+  - `legacy_suffix` → `{ocid}-award`. Ekiti uses this today. Anambra’s mapper also
+    uses this today.
+  - `ocp_award0` → `{ocid}:award:0` for a single HTML award row. Osun uses this
+    today. Ebonyi later uses this shape, after spec 0086’s licence gate.
+- Current `main` does **not** pair identity with award-id shape. Kogi, Sokoto, and
+  Benue load with `identity="legacy"` and emit `{ocid}:award:0`. Lagos and Jigawa
+  load with `identity="legacy"` and emit `{ocid}-award`. A later kit row copies
+  that source’s current pair. It does not rewrite award ids to match identity.
 - Anambra on `main`: adapter `identity="ocp"` (live beats OCP pub 127) while the mapper still
-  emits `{ocid}-award`. The kit **copies those current values**. It does not “fix” Anambra
+  emits `{ocid}-award`. The kit stores that as the Anambra row’s own values
+  (`identity="ocp"`, `award_id_rule="legacy_suffix"`). It does not “fix” Anambra
   identity or award-id shape in the kit PR.
 
 ### 3.6 How to add a state (implementation docs)
@@ -181,6 +199,7 @@ The implementation PR adds a short section to the repo `README.md` (and may add
 1. Ekiti demo (**#223 chore: demo load Ekiti (± OCP) + graph rebuild so local
    Explore/Map/Graph are non-empty**) is not national coverage.
 2. Add a kit config row (URL, hosts, family, field map, identity, award-id rule).
+   Copy the source’s current award-id shape. Do not infer it from `identity`.
 3. Add a fixture with ≥2 real public rows from that portal. Do not invent cells.
 4. Register the adapter from the config. For a new HTML portal leaf, add the portal key
    so startup auto-includes it — only after that loader’s own issue/spec allows the seed.
@@ -227,7 +246,12 @@ Required configs for the first implementation:
 | --- | --- | --- | --- | --- |
 | `ekiti` | `https://ocdsportal.azurewebsites.net/Home/Procurements` | `legacy` | `legacy_suffix` | `html_table` |
 | `osun` | `https://egp.osunstate.gov.ng/awarded_contracts.php` | `ocp` | `ocp_award0` | `html_table` |
-| `anambra` | `https://eprocure.bpp.an.gov.ng/awarded_contracts.php` | `ocp` | `legacy_suffix` (current mapper) | `html_table` |
+| `anambra` | `https://eprocure.bpp.an.gov.ng/awarded_contracts.php` | `ocp` | `legacy_suffix` | `html_table` |
+
+`award_id_rule` is a per-source field. It is not computed from `identity`.
+
+Anambra `allowed_hosts` is `eprocure.bpp.an.gov.ng`. The DataTables API and
+`award_publication.php` fallback stay on that host.
 
 Ekiti OpenAPI hooks (config only; fetch is #235):
 
@@ -255,7 +279,8 @@ Spec PR (this change):
       cannot serve. Anambra is recorded as unblocked on current `main`.
 - [ ] Spec forbids seeding trap hosts (**#200 spec: Ogun awards JSON API loader** /
       **#201 spec: Ondo contract-award CSV and PDF loader** / **#202 spike: find a live
-      Edo award page**) and forbids enabling sources.
+      Edo award page** / **#204 spec: Delta project-detail HTML loader**) and forbids
+      enabling sources. The checkbox covers every trap path listed in §2.
 - [ ] No engine, catalog, or loader code in the spec PR.
 
 Implementation PR (later; not this spec PR):
@@ -266,18 +291,23 @@ Implementation PR (later; not this spec PR):
 - [ ] Osun fixture `engine/tests/fixtures/osun_awarded_contracts.html` yields ≥2 OCIDs
       through the **same** mapper with the Osun config. Award ids are `{ocid}:award:0`.
       Load uses `identity="ocp"`. Supplier-drift does not double-count (existing Osun test).
-- [ ] Anambra fixture still yields the same three OCIDs; unparseable amount stays absent;
-      adapter `identity` stays `ocp`.
+- [ ] Anambra fixture `engine/tests/fixtures/anambra_awarded_contracts.html` yields the
+      same three OCIDs through the **same** shared html_table mapper. Award ids stay
+      `{ocid}-award` (the lands row is `ocds-j74acu-109857-AN/MOL/05-NG-award`).
+      Unparseable amount stays absent. Adapter `identity` stays `ocp`.
 - [ ] Two configs (Ekiti + Osun) exercise field map + `normalize_portal_status`. Unknown
       status stays raw; known fold matches #236.
 - [ ] Unparseable or empty amount cells do not write a fabricated naira value.
 - [ ] Idempotent re-load on `ocid` for Ekiti and Osun fixtures (existing DB tests still pass).
 - [ ] `adapter_for_source` still resolves the current Ekiti, Osun, and Anambra URLs.
-- [ ] Existing Kogi / Sokoto / Benue / Adamawa fixture tests still pass.
+- [ ] Existing Kogi / Sokoto / Benue / Adamawa / Lagos / Jigawa fixture tests still pass.
 - [ ] Kit config for Ekiti records OpenAPI path templates; unit tests do not call the live
       OpenAPI host.
-- [ ] Fetch uses only allowlisted hosts from config. A test rejects a config whose
-      `leaf_url` host is not in `allowed_hosts`.
+- [ ] Fetch uses only the config allowlist. A test rejects a config whose `leaf_url`
+      host is not in `allowed_hosts`. A test rejects a caller-supplied fetch URL. A test
+      rejects a fetch URL, including Anambra DataTables and `award_publication.php`, whose
+      host is outside `allowed_hosts`. A test re-checks the host after a redirect and
+      rejects an off-allowlist redirect target. Unit tests do not call the live portal.
 - [ ] README (or equivalent operator doc) states Ekiti demo ≠ national scope and lists the
       steps to add a state config. No new catalog seed in the kit refactor PR.
 - [ ] Product load stays uncapped by default (`max_rows=None`). Caps remain smoke-test only.
@@ -289,7 +319,7 @@ Implementation PR (later; not this spec PR):
 | Risk | Mitigation |
 | --- | --- |
 | Ekiti-shaped kit that Osun cannot use | Second-state proof is Osun fixtures + `identity="ocp"` |
-| Silent identity / award-id change | Kit copies current per-source values; Anambra award-id mismatch stays documented, not “fixed” here |
+| Silent identity / award-id change | `award_id_rule` is independent of `identity`. Kit copies current per-source values. Anambra keeps `{ocid}-award` with `identity="ocp"`. Kogi / Sokoto / Benue keep `{ocid}:award:0` with `identity="legacy"`. |
 | Regressing later families (Kogi width, Sokoto synthetic OCID, Benue JSON) | First PR migrates html_table for Ekiti/Osun/Anambra only; other fixture tests stay green |
 | Premature national-coverage claims | Docs: Ekiti demo ≠ national scope; kit adds no new state by itself |
 | OpenAPI fetch scope creep into #235 | Config hooks only; live list/package fetch stays #235 |
@@ -307,7 +337,8 @@ None blocking.
 - Ebonyi HTML loader: **#199 spec: Ebonyi awarded-contracts HTML loader** / spec 0086,
   after this kit contract. Identity is the same OCP pattern as Osun
   (`identity="ocp"`, `{ocid}:award:0`). Fetch is not the same as Osun: 0086 records
-  DataTables JSON.
+  DataTables JSON. An Ebonyi fallback still waits for spec 0086’s founder-signed
+  `docs/licences` record. This kit still does not seed Ebonyi.
 - Anambra `{ocid}-award` vs adapter `identity="ocp"`: pre-existing on `main`. Not opened
   here. A later identity-cleanup ticket may reconcile it; the kit must not change it
   silently.
