@@ -79,6 +79,13 @@ Public GET + partner export GET + graph Postgres lookup
 
 `GET /health` still opens no database.
 
+Today every `/v1` route uses `get_connection()`, which opens
+`Settings.database_url`. Graph is the exception: `GET /v1/graph/subgraph`
+opens Postgres only when `state` or `q` needs it, through
+`_open_archive_connection`, which today calls `get_engine().connect()`
+on the same writer URL. That helper must switch to the read engine.
+Leaving it on `get_engine()` is a spec miss.
+
 Read connections run `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`
 after connect. That is extra belt; the grants are the real control.
 
@@ -87,8 +94,10 @@ They do **not** open `DATABASE_URL`. Local and CI defaults may point at the
 local read login the same way `DATABASE_URL` already has a local default.
 The two URLs must not be the same role.
 
-Graph stays on Memgraph for Cypher. Any Postgres the graph handler opens
-uses the read engine. This spec does not write Memgraph.
+Graph stays on Memgraph for Cypher. When the graph handler opens Postgres
+for state inheritance or archive search, that connection uses the read
+engine and never falls back to `DATABASE_URL`. This spec does not write
+Memgraph.
 
 ### 3.2 Role attributes
 
@@ -335,6 +344,8 @@ as the read role returns only `published_sighting` ids.
       rows (RLS not forced).
 - [ ] Public GET handlers and partner export GETs use
       `API_READ_DATABASE_URL`. Site-evidence POSTs use `DATABASE_URL`.
+      Graph archive/search Postgres (`_open_archive_connection`) uses the
+      read URL, not `get_engine()` on `DATABASE_URL`.
 - [ ] Public GET does not fall back to `DATABASE_URL` when the read URL is
       missing or the read login cannot connect.
 - [ ] With a broken `DATABASE_URL` and a valid read URL, `GET /v1/sources`
@@ -355,6 +366,10 @@ as the read role returns only `published_sighting` ids.
 - **Public getters still `SELECT` denied columns** — switch
   `get_public_party` / `get_public_source` to public column lists in the
   same implementation PR; privilege tests catch leftovers.
+- **Graph Postgres left on the writer engine** — `_open_archive_connection`
+  currently calls `get_engine().connect()`. Implementation must point that
+  helper at the read engine; tests cover a graph `state` or `q` request
+  with a broken `DATABASE_URL` and a valid read URL.
 - **Read role can still read `parties.meta` and published
   `device_hash`** — required for current queries; DTOs still omit them.
   Column-level leak inside a compromised API process is residual; grants
