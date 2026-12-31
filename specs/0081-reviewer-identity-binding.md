@@ -22,8 +22,8 @@ This spec names the auth options, requires fail-closed behaviour for every optio
   - Name candidate auth mechanisms for binding `review_decisions.reviewer` (§3.2).
   - Fail-closed rules that apply after a mechanism is chosen, and until then (§3.3).
   - Service contract: human `decide_review` writes `reviewer` only from the authenticated identity (§4).
-  - Keep spec 0022 prefix bans, pending uniqueness, and the publish-gate rule.
-  - Keep `system:verification` on the existing enqueue path for failed verification only.
+  - Keep spec 0022 prefix bans for `approve_publish`, pending uniqueness, and the publish-gate rule.
+  - Supersede spec 0022 §3.4’s allowance of `system:` on `decide_review` for `reject` and `needs_more_evidence`. Human `decide_review` takes only an authenticated `human:` identity. Keep the failed-verification enqueue insert of `needs_more_evidence` with `reviewer='system:verification'`. The later implementation PR updates spec 0022 §3.4 and `engine/tests/test_e8_agents_review.py` `test_system_needs_more_evidence_via_decide`. Do not pick an auth mechanism to close this.
   - Testable acceptance criteria for the later implementation PR.
   - Point #102 (admin portal) and spec 0062 at this identity contract; do not build those UIs here.
 
@@ -45,8 +45,11 @@ This spec names the auth options, requires fail-closed behaviour for every optio
 enqueue (pending)              ← agents/services; reviewer stays null
 decide_review(reviewer=string) ← caller supplies the string
 approve_publish                ← string must be non-empty and not start with agent: or system:
+reject / needs_more_evidence   ← spec 0022 §3.4 still allows system: (including system:verification)
 is_approved_for_publish        ← latest decided row is approve_publish
 ```
+
+On `main`, `decide_review` updates a `pending` row in place. Failed verification inserts a decided `needs_more_evidence` row with `reviewer='system:verification'`. Enhancer enqueue updates `meta` on a pending row. Spec 0022 already noted that the DB does not block a raw SQL INSERT of `approve_publish`. `engine/tests/test_e8_agents_review.py` `test_system_needs_more_evidence_via_decide` covers the current `system:` decide path.
 
 There is no review session, no reviewer login, and no reviewer DB role. Engine and public API share `DATABASE_URL` for user `naijaledger`. Partner export already fails closed: missing or unknown bearer → 401 (`engine/src/naijaledger/api/auth_partner.py`). Review decide has no equivalent.
 
@@ -60,12 +63,12 @@ Every option below can satisfy #126 only if §3.3 holds. This spec does **not** 
 | --- | --- | --- | --- | --- |
 | **A** | One shared operator bearer token in env, mapped to one configured identity (for example `human:founder`) | that configured identity | Yes | Token theft; one person; no per-operator revoke without rotation |
 | **B** | Per-reviewer bearer tokens in env, mapped to identities | mapped `human:<id>` | Yes, if the founder issues tokens | Token theft; still no interactive session unless added |
-| **C** | Dedicated Postgres role (for example `naijaledger_reviewer`) that is the only role allowed to UPDATE a decided `review_decisions` row | still needs an app identity for the column; the role proves credential class | Complementary | Role alone does not name which human decided |
+| **C** | Dedicated Postgres role (for example `naijaledger_reviewer`). Human decide is an UPDATE of a `pending` row, not of an already decided row. If C ships, the grant split must still let the engine writer INSERT pending rows, UPDATE pending `meta`, and INSERT `system:verification` decided rows. Closing the SQL hole must also cover INSERT or UPDATE that writes `approve_publish`. | still needs an app identity for the column; the role proves credential class | Complementary | Role alone does not name which human decided. A grant that only covers UPDATE of a decided row would miss the pending-row decide path and INSERT forgery of `approve_publish`. |
 | **D** | Operator session login (cookie or OIDC) on an internal surface | session subject as `human:<id>` | Yes, heavier | Needs a login surface; overlaps #102 |
 | **E** | Reverse-proxy identity (SSO in front of an internal route) | proxy-asserted subject, trusted only from the configured proxy | Yes, ops-dependent | Spoofed identity headers if the app trusts the wrong hop |
 | **F** | Public citizen login | — | No | Out of scope. Do not invent a public login for this ticket |
 
-Ticket #126 named “authenticated session / DB role”. Options **C**, **D**, and **E** match that wording. Options **A** and **B** match founder-only MVP with less surface. A later implementation may combine an identity option (**A**, **B**, **D**, or **E**) with **C**, so the stored reviewer names the person and the public-API credential cannot write decisions.
+Spec 0022 named the follow-up “authenticated session / DB role”. Options **C**, **D**, and **E** match that wording. Issue #126 asks to bind `reviewer` to an authenticated identity and leaves the mechanism open. Options **A** and **B** match founder-only MVP with less surface. A later implementation may combine an identity option (**A**, **B**, **D**, or **E**) with **C**, so the stored reviewer names the person and the public-API credential cannot write decisions. Whether **C** ships with the identity mechanism stays a founder question (§7).
 
 Partner-export tokens (`API_PARTNER_EXPORT_TOKENS`) stay a partner read credential. They must not become reviewer identity unless the founder explicitly reuses that pattern under **A** or **B** with a separate secret and a separate map.
 
@@ -77,11 +80,11 @@ Until the founder picks a mechanism, and after that pick whenever verification c
 2. **No fallback to a caller string.** `decide_review` must not accept a free-text `reviewer` as proof of a human. The stored `reviewer` comes only from the authenticated identity.
 3. **Unset configuration denies.** If the chosen mechanism’s secrets, identity map, session key, or trusted-proxy settings are empty, human decide refuses. Local development does not get an implicit `human:` bypass in the production code path.
 4. **HTTP, if added, returns 401** for unauthenticated or invalid credentials. Empty token lists behave like partner export: every request is unauthorized. No 200 with a guessed reviewer.
-5. **Prefix bans stay.** Even with a valid identity, `agent:` and `system:` identities cannot `approve_publish`. `system:verification` remains allowed only on the existing failed-verification enqueue path, not as a human decide.
+5. **Prefix bans stay, and spec 0022 §3.4’s `system:` decide allowance is superseded.** Even with a valid identity, `agent:` and `system:` identities cannot `approve_publish`. After this spec, `decide_review` also rejects `system:` (including `system:verification`) for `reject` and `needs_more_evidence`. `system:verification` remains allowed only on the existing failed-verification enqueue insert, not as a `decide_review` caller. The later implementation PR updates spec 0022 §3.4 and `test_system_needs_more_evidence_via_decide`.
 6. **Agents still enqueue only.** Agents and services may create `pending` rows. They may not mint a human identity.
 7. **Proxy headers are ignored unless option E is chosen and the immediate peer is the configured proxy.** Untrusted `X-Forwarded-*` or identity headers never authenticate a reviewer (same posture as spec 0024’s default `api_trust_forwarded_for=false`).
 8. **Public `/v1` stays unauthenticated and write-free** for review decisions. A decide route, if added, is not part of the public catalog.
-9. **Raw SQL residual.** Identity binding closes service-call spoofing. The shared writer `naijaledger` can still UPDATE `review_decisions` until option **C** (or equivalent GRANT/REVOKE) is also in place. Implementation must not claim the DB hole is closed unless **C** shipped.
+9. **Raw SQL residual.** Identity binding closes service-call spoofing. The shared writer `naijaledger` can still INSERT or UPDATE `review_decisions` until option **C** (or equivalent GRANT/REVOKE) is also in place. Closing that hole has to cover INSERT or UPDATE that writes `approve_publish`, not only UPDATE of an already decided row. Implementation must not claim the DB hole is closed unless **C** (or that equivalent split) shipped. Whether **C** ships with identity binding stays open (§7).
 
 ### 3.4 Intended flow after the pick
 
@@ -100,8 +103,10 @@ CLI and tests use the same authenticator. Tests inject a fixture identity. They 
 ### 3.5 What stays from spec 0022
 
 - Pending uniqueness; update-in-place decide; latest decided row by `decided_at` wins.
-- `approve_publish` / `reject` / `needs_more_evidence` only from `pending`.
-- Failed verification still inserts `needs_more_evidence` with `reviewer='system:verification'`.
+- `approve_publish` / `reject` / `needs_more_evidence` only from `pending` (decide remains an UPDATE of that pending row).
+- Spec 0022 §3.4 currently allows `system:` on `decide_review` for `reject` and `needs_more_evidence`. This spec supersedes that allowance. The later implementation PR updates spec 0022 §3.4 and `test_system_needs_more_evidence_via_decide`.
+- Failed verification still inserts `needs_more_evidence` with `reviewer='system:verification'`. That insert is not a `decide_review` call.
+- Enhancer enqueue may still UPDATE `meta` on a pending row.
 - Historical decided rows keep their existing `reviewer` strings. This work does not rewrite audit history.
 
 ## 4. Data contracts / schemas
@@ -138,7 +143,7 @@ Exact credential type depends on the founder pick (bearer string, session, or pr
 
 Env names are chosen in the implementation PR after the pick. Secrets stay in `.env` / a secret manager. `.env.example` gets placeholder names only.
 
-If option **C** ships: migration grants decide-UPDATE to the reviewer role and revokes it from the public-API role once #129 exists. Local default user `naijaledger` is documented as a residual until that split is real.
+If option **C** ships: human decide is an UPDATE of a `pending` row. The reviewer role may be granted that decide-UPDATE. The engine writer must keep INSERT of pending rows, UPDATE of pending `meta`, and INSERT of `system:verification` decided rows. Closing the SQL hole also has to cover INSERT or UPDATE that writes `approve_publish`. Revoke those decide writes from the public-API role once #129 exists. Local default user `naijaledger` is documented as a residual until that split is real. Whether **C** ships with the identity mechanism stays a founder question.
 
 Identity strings: stable operator id, prefix `human:`. Do not store email or other contact PII in `reviewer` unless the founder later requires a display name.
 
@@ -152,6 +157,7 @@ These apply to the later implementation PR, after the founder closes §7. This s
 - [ ] With the mechanism’s configuration unset or empty, human decide fails closed.
 - [ ] Stored `reviewer` for a successful human decide starts with `human:` and equals the authenticated identity, even if the caller asked for a different string.
 - [ ] `approve_publish` still rejects identities starting with `agent:` or `system:`.
+- [ ] Spec 0022 §3.4’s `system:` allowance on `decide_review` is superseded. `decide_review` rejects `system:` (including `system:verification`) for `reject` and `needs_more_evidence`. The later implementation PR updates spec 0022 §3.4 and `engine/tests/test_e8_agents_review.py` `test_system_needs_more_evidence_via_decide`.
 - [ ] Failed-verification enqueue still records `system:verification` + `needs_more_evidence` and still cannot produce `approve_publish`.
 - [ ] Agents can still `enqueue_review` pending rows without a reviewer identity.
 - [ ] If a decide HTTP route exists: unauthenticated request is 401; public `/v1` catalog still has no review write.
@@ -160,11 +166,12 @@ These apply to the later implementation PR, after the founder closes §7. This s
 - [ ] Logs of failed auth include a reason code and omit secrets, tokens, and cookies.
 - [ ] Tests use an isolated test database. They do not write `naijaledger_demo` or live Memgraph.
 - [ ] Spec 0022 gate rule still holds: latest decided `approve_publish` is required to publish.
+- [ ] Implementation does not claim the shared-writer SQL hole is closed unless option **C** (or equivalent GRANT/REVOKE) shipped. If that split ships, it treats decide as an UPDATE of a `pending` row, keeps engine INSERT of pending rows, UPDATE of pending `meta`, and INSERT of `system:verification` decided rows, and covers INSERT or UPDATE that writes `approve_publish`.
 
 ## 6. Risks & mitigations
 
 - **Caller-string spoofing** — current hole. Close it by taking `reviewer` only from authenticated identity; fail closed.
-- **Shared DB writer can still forge SQL** — remains until option C (or equivalent grants). Spec 0022 already noted the DB does not enforce the human gate. Do not claim otherwise.
+- **Shared DB writer can still forge SQL** — remains until option C (or equivalent grants). Decide updates a `pending` row. A raw INSERT or UPDATE can still write `approve_publish`. Spec 0022 already noted the DB does not enforce the human gate. Do not claim otherwise. Whether C ships with identity binding stays open.
 - **Founder-only MVP vs multi-reviewer later** — options A and D/E can start with one identity. Do not build a public user table for citizens.
 - **Token in logs or git** — same rule as other secrets. Fingerprint like partner export if a token id must be logged.
 - **#102 / spec 0062 drift** — those tickets must reuse this identity contract. They must not add a second reviewer string convention.
