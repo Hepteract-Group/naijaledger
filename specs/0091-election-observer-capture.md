@@ -65,7 +65,7 @@ The photographer selects the path. MVP does not add an INEC accreditation check 
 
 ```text
 online first load
-  → cache capture shell, election list, and pilot polling-unit lookup
+  → cache capture shell, election list, and the live pilot polling-unit list
 offline or online capture
   → choose elections.election_code
   → enter or pick polling_units.inec_code (hyphen or slash; canonical NN-NN-NN-NNN)
@@ -82,9 +82,9 @@ sync when connectivity returns
   → client drops the queue item only after HTTP 2xx
 ```
 
-The client must capture, hash, and queue with no network. Sync is retryable. A failed sync leaves the queue item in place.
+The client must capture, hash, and queue with no network. Sync is retryable. A failed sync, including HTTP 4xx, leaves the queue item in place. The client must not require a live lookup to capture.
 
-Election list and polling-unit lookup may be empty until #55 has seeded rows. The client then shows an empty state. It does not invent an election or a polling unit.
+Election list and the cached polling-unit list may be empty until #55 has seeded rows. The client then shows an empty state. It does not invent an election or a polling unit. An empty polling-unit cache is that empty state. Capture does not need the network once that cache exists.
 
 ### 3.3 Identity and privacy
 
@@ -94,7 +94,7 @@ The client generates a random device key once, stores it locally, and sends it o
 observer_ref = SHA-256 hex of the submitted device key (UTF-8, stripped)
 ```
 
-The raw device key is not stored, logged, or returned. `observer_ref` is the hashed identifier spec 0073 already named. Do not add a second identity column.
+The raw device key is not stored, logged, or returned. Application logs must not contain the raw key. Blank `device_key` (missing or empty after strip) is rejected with HTTP 4xx and writes no sheet. `observer_ref` is the hashed identifier spec 0073 already named. Do not add a second identity column.
 
 Do not collect or store observer name, phone, email, organisation membership number, VIN, voter name, or PVC image.
 
@@ -123,7 +123,7 @@ Two different devices that upload byte-identical photos collapse to one `documen
 
 ### 3.5 Sheet row written by capture
 
-Capture looks up `polling_units` by canonical `inec_code` and `elections` by `election_code`. Unknown code, unparseable delimitation code, retracted polling unit, or `state_code` outside `LA|AN|FC|KN` → reject. Do not create a polling unit. Do not guess a state.
+Capture looks up `polling_units` by canonical `inec_code` and `elections` by `election_code`. Unknown code, unparseable delimitation code, a polling unit whose `retracted_at` is not null, or `state_code` outside `LA|AN|FC|KN` → HTTP 4xx and write no sheet. Do not create a polling unit. Do not guess a state. A 4xx on sync leaves the queue item in place.
 
 Insert:
 
@@ -172,9 +172,9 @@ This spec PR does not insert the source row.
 
 No consent checkbox gates capture. The client may show a short notice that the photo is archived as evidence. It does not ask for school or organisation consent.
 
-User-facing confirmation after a local queue write: the photo is saved on this device and will sync later.
+User-facing confirmation after a local queue write: the photo is saved on this device and will sync later. That sentence is not required to contain “sighting”.
 
-User-facing confirmation after sync: the photo was received as a sighting. It is not an official result.
+User-facing confirmation after sync: the photo was received as a sighting. It is not an official result. That sync sentence must contain “sighting”. Confirmation copy may include the disclaimer “It is not an official result.” Copy must not claim that the photo is an official result, a verified result, a confirmed winner, or an official figure.
 
 Path labels use the founder words: “Accredited organisation” and “Open crowd”. Stored values remain `accredited_org` and `open_crowd`.
 
@@ -184,7 +184,7 @@ Founder design review of the capture screens happens before frontend implementat
 
 ### 3.8 Upload API
 
-Write route, not part of the public read catalog’s claim surface. Same photo limits as the existing site-evidence upload (spec 0054): allowed types `image/jpeg`, `image/png`, `image/webp`; max 8_000_000 bytes.
+Write route, not part of the public read catalog’s claim surface. Same photo limits as the live site-evidence upload in `engine/src/naijaledger/finance/site_evidence_upload.py`: allowed types `image/jpeg`, `image/png`, `image/webp`; `MAX_PHOTO_BYTES = 8_000_000`.
 
 ```text
 POST /v1/election/captures
@@ -206,10 +206,15 @@ Lookup routes the offline client may cache:
 
 ```text
 GET /v1/election/elections
+GET /v1/election/polling-units
 GET /v1/election/polling-units?inec_code=
 ```
 
-Those reads return spec 0073 identity fields only: `elections.id`, `election_code`, `year`, `office`, `jurisdiction`, `state_code`, `election_date`, `status`; `polling_units.id`, `inec_code`, `name`, `ward`, `lga`, `state`, `state_code`. They omit `observer_ref`. They do not invent missing names or coordinates.
+`GET /v1/election/polling-units` with no `inec_code` is the cacheable list the offline picker uses. It returns only live pilot rows: `polling_units.retracted_at` is null and `state_code` is one of `LA`, `AN`, `FC`, `KN`. Retracted units and units outside those four geographies are omitted. A missing `inec_code` does not return every polling unit.
+
+`GET /v1/election/polling-units?inec_code=` returns the one live matching pilot unit. Unknown code, unparseable delimitation code, retracted unit, or `state_code` outside `LA|AN|FC|KN` returns HTTP 4xx.
+
+Those reads return spec 0073 identity fields only: `elections.id`, `election_code`, `year`, `office`, `jurisdiction`, `state_code`, `election_date`, `status`; `polling_units.id`, `inec_code`, `name`, `ward`, `lga`, `state`, `state_code`. They omit `observer_ref` and `retracted_at`. They do not invent missing names or coordinates. If the cached list is empty, the client shows the empty state in §3.2.
 
 Exact response envelopes are filled in the implementation PR. Field names above stay fixed.
 
@@ -294,10 +299,11 @@ These criteria bind the later implementation PR. This spec PR only has to make t
 
 - [ ] Capture client can queue a fixture photo with no network: local item holds `election_code`, canonical `inec_code`, `capture_path`, `captured_at`, `on_device_sha256`, and photo bytes.
 - [ ] Reload of the client restores the queued item. Sync is not required for the queue write.
-- [ ] `POST /v1/election/captures` with a matching `on_device_sha256` archives bytes, writes `fetch_records` and `documents`, and inserts `polling_unit_result_sheets` with `source='ec8a_photo'`, hashed `observer_ref`, and the submitted `capture_path`.
-- [ ] Stored `observer_ref` equals SHA-256 of the submitted device key. The raw key is absent from the sheet row, `meta`, and response JSON.
+- [ ] `POST /v1/election/captures` with a matching `on_device_sha256` archives bytes, writes `fetch_records` and `documents`, and inserts `polling_unit_result_sheets` with `source='ec8a_photo'`, hashed `observer_ref`, and the submitted `capture_path`. Stored `captured_at` equals the submitted UTC time. When the hash matches, GPS is present, and EXIF strip succeeded, stored `status` is `captured`.
+- [ ] Stored `observer_ref` equals SHA-256 of the submitted device key. The raw key is absent from the sheet row, `meta`, response JSON, and application logs.
+- [ ] Blank `device_key` returns 4xx and writes no sheet.
 - [ ] `capture_path='accredited_org'` and `capture_path='open_crowd'` both succeed. `capture_path='official_inec'` is rejected.
-- [ ] Unknown `election_code`, unknown `inec_code`, unparseable delimitation code, or `state_code` outside `LA|AN|FC|KN` returns 4xx and writes no sheet.
+- [ ] Unknown `election_code`, unknown `inec_code`, unparseable delimitation code, a polling unit with `retracted_at` set, or `state_code` outside `LA|AN|FC|KN` returns 4xx and writes no sheet. That 4xx leaves the client queue item in place.
 - [ ] Slash form `24/01/01/001` resolves the same polling unit as `24-01-01-001`.
 - [ ] Hash mismatch still strips EXIF, archives the stripped bytes, inserts the sheet with `status='quarantined'`, and records `hash_mismatch` in `meta.quarantine_reasons`.
 - [ ] Missing GPS on both device fields and EXIF stores `gps_lat`/`gps_lng` null and `status='quarantined'` with `missing_gps`. Coordinates are not copied from `polling_units`.
@@ -307,10 +313,11 @@ These criteria bind the later implementation PR. This spec PR only has to make t
 - [ ] Turnout and vote columns on the new sheet stay null. `polling_unit_results` row count does not rise.
 - [ ] Video content type and a file over 8_000_000 bytes are rejected. No document row.
 - [ ] Upload route does not fetch a URL supplied by the caller.
-- [ ] Capture confirmation copy contains “sighting” and does not contain “official result”, “verified result”, or “confirmed winner”.
+- [ ] Sync confirmation copy contains “sighting”. The local-queue confirmation is not required to contain “sighting”. Confirmation copy may say “It is not an official result.” It does not claim that the photo is an official result, a verified result, a confirmed winner, or an official figure.
 - [ ] Capture UI has no school-consent or organisation-consent required field.
 - [ ] Fixtures contain no observer name, phone, email, VIN, voter name, or PVC image.
 - [ ] Lookup JSON omits `observer_ref`.
+- [ ] `GET /v1/election/polling-units` with no `inec_code` returns only live rows whose `state_code` is `LA`, `AN`, `FC`, or `KN`. Retracted units and non-pilot units are absent. An empty cached list shows the empty state. The picker does not invent a polling unit.
 - [ ] Implementation migration adds `image` to `ck_extractions_method`. A clean capture writes an `extractions` row with `method='image'`, `derivation='extracted'`, `confidence=1`, and a `provenance_edges` row with `subject_type='polling_unit_result_sheet'`, the photo `document_id`, and that `extraction_id`.
 - [ ] Tests use fixture photos and an isolated database. They do not live-fetch INEC, write Memgraph, or touch `naijaledger_demo`.
 - [ ] This spec PR contains only `specs/0091-election-observer-capture.md`.
