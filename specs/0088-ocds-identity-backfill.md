@@ -3,7 +3,7 @@
 - **Epic / Issue**: E5 / #208
 - **Status**: In review
 - **Author**: agent
-- **Needs human decision?**: no — abort-on-conflict and the audit table are required by #208. The later implementation is a destructive migration and must not self-merge.
+- **Needs human decision?**: yes — when two duplicate awards or contracts have disagreeing decided `review_decisions`, which publication state survives the merge? See §7. The later implementation is a destructive migration and must not self-merge.
 
 ## 1. Problem
 
@@ -44,12 +44,12 @@ This spec PR writes the contract only. It does not run the migration, write Memg
   - Create the two partial unique indexes after the merge.
   - In the same implementation PR, make every OCDS loader write the shared keys: namespaced contract ids, one award per `ocds_award_id`, lookup without `supplier_id`. Remove the `normalize_ocp_release()` identity gate. Default `load_normalized_release` to the shared rules.
   - Fixture tests of the full Alembic cycle on a disposable test database.
-  - An operator runbook: duplicate report, backup, dry-run on a restored copy, upgrade, verify, rollback. The runbook is documentation. Running it on a live database is a later operator step.
+  - An operator runbook: duplicate report, leftover award-id pairs, backup, dry-run on a restored copy, upgrade, verify, rollback. The runbook is documentation. Running it on a live database is a later operator step.
 - **Out of scope**
   - Running the migration in this spec PR, or against any live database as part of writing the spec.
   - Writing live Memgraph. Graph rebuild after a successful upgrade is an operator follow-up that reads Postgres. It is not part of the spec PR.
   - Loading, migrating, or pointing tests at `naijaledger_demo`.
-  - Rewriting award ids across loaders (`{ocid}-award` versus `{ocid}:award:0` versus a publisher award id). Those strings stay as stored. Unique index uses the stored `ocds_award_id`.
+  - Rewriting award ids across loaders. Those strings stay as stored. Unique index uses the stored `ocds_award_id`. #208 success is limited to identical stored `ocds_award_id` strings. Leftover pairs are named in §3.1 and the runbook.
   - Party merge, `party_match_proposals`, or changing `parties`.
   - Public URL redirects for deleted award or contract UUIDs.
   - Changing public API payloads, publication gates, or `review_decisions` policy.
@@ -66,6 +66,7 @@ preflight conflict queries          → abort, no row writes
 snapshot + backfill contract ids
 merge duplicate awards              → abort on conflict
 repoint contracts.award_id
+compare contract award_id           → abort if still different
 repoint site_evidence.award_id
 merge duplicate contracts           → abort on conflict
 repoint payments.contract_id
@@ -86,15 +87,19 @@ These rules match spec 0041 §3.1. After the implementation PR they apply to eve
 | Award | `(tender_id, meta->>'ocds_award_id')` | One row. `supplier_id` is the primary supplier and may be updated later. |
 | Contract | `(agency_id, meta->>'ocds_contract_id')` | `ocds_contract_id` is `{ocid}:{publisher_id}` when the contract is linked to an award whose tender has an `ocid`. |
 
-Contract namespace, same as 0041:
+Prefix checks use `starts_with`, not `LIKE`. An `ocid` that contains `_` or `%` must not match another prefix.
 
-- If the stored id already starts with `{ocid}:`, leave it.
+Contract namespace for a **linked** contract (`award_id IS NOT NULL`):
+
+- If `starts_with(meta.ocds_contract_id, ocid || ':')`, leave it.
 - Otherwise set `meta.ocds_contract_id` to `{ocid}:{raw}` and `meta.ocds_contract_id_raw` to the previous publisher id.
 - Do not double-prefix.
 
-Unlinked contract (`award_id IS NULL`):
+Unlinked contract rewrite rule. Upgrade, preflight simulation, and acceptance criteria all use this one rule:
 
-- Set `meta.ocds_contract_id` to `unlinked:{contract.id}`.
+- When `award_id IS NULL`, set `meta.ocds_contract_id` to `unlinked:{contract.id}`.
+- Do this even if the stored id already starts with `{ocid}:` or with some other `unlinked:` value.
+- Skip the rewrite only when the stored id is already exactly `unlinked:{contract.id}`.
 - Keep any previous id in `meta.ocds_contract_id_raw`.
 - The row uuid makes this key unique. Unlinked rows are not merged with each other.
 
@@ -102,9 +107,22 @@ Linked contract whose tender has a null or empty `ocid`: abort. Do not invent an
 
 Linked contract with a null or empty `meta.ocds_contract_id`: treat the publisher id as `missing:{contract.id}`, then namespace it. Record the rewrite in the audit table.
 
-If the stored contract id already contains a colon prefix that is not `{this tender ocid}:` and is not `unlinked:`, abort.
+If a **linked** stored contract id already has a colon prefix that is not `{this tender ocid}:` and is not `unlinked:`, abort. In SQL that is: the stored id contains `:`, `starts_with(stored_id, ocid || ':')` is false, and `starts_with(stored_id, 'unlinked:')` is false. Preflight and the upgrade both abort on that case. A failed upgrade leaves the seed rows unchanged.
 
 Awards with a null `meta.ocds_award_id` stay outside the unique index (`WHERE meta->>'ocds_award_id' IS NOT NULL`). Do not invent award ids in the migration. The loader switch must keep writing a non-null id for new rows, as 0041 already requires on the OCP path.
+
+Award-id strings are not rewritten. #208’s duplicate-award check holds only when the stored `ocds_award_id` strings are identical. On `main` at `bd873af`, these leftover pairs can remain as two award rows for one OCID after this migration:
+
+| Leftover pair | Stored `ocds_award_id` forms |
+| --- | --- |
+| Ekiti HTML vs Osun / Kogi / Sokoto / Benue HTML | `{ocid}-award` vs `{ocid}:award:0` |
+| Anambra HTML vs those same `:award:0` loaders | `{ocid}-award` vs `{ocid}:award:0` |
+| Lagos award register vs those same `:award:0` loaders | `{ocid}-award` vs `{ocid}:award:0` |
+| Jigawa contracts HTML vs those same `:award:0` loaders | `{ocid}-award` vs `{ocid}:award:0` |
+| OCP Edo publisher award id vs a `:award:0` live HTML row for the same OCID | `{ocid}-award` vs `{ocid}:award:0` |
+| Either synthetic form vs a publisher OCDS award id that is not that synthetic string | `{ocid}-award` or `{ocid}:award:0` vs the publisher id |
+
+The runbook duplicate report must list these leftover pairs. Cross-loader award-id alignment is a later ticket if those sources must converge on one award key.
 
 ### 3.2 Abort-on-conflict
 
@@ -118,17 +136,19 @@ Award compared fields:
 - `place_lat`
 - `place_lng`
 - `place_address`
+- `place_confidence`
 
-Contract compared fields:
+Contract compared fields, except `award_id`:
 
 - `value_amount`
 - `currency`
 - `signed_at`
 - `status`
 - `period` (JSONB equality)
-- `award_id`
 
-Place fields are included because spec 0054 stores site pins on the award. Dropping a pin during a merge would destroy evidence.
+`award_id` is compared only after award merge and after `contracts.award_id` is repointed to the keeper award. Two contracts that share a namespaced key and were each linked to one of two duplicate awards must not abort at preflight, because those `award_id` values differ only until the award merge. After the repoint, if the post-repoint `award_id` values in a contract merge group still differ, abort.
+
+Place fields are included because spec 0054 stores site pins on the award. Dropping a pin during a merge would destroy evidence. `place_confidence` is a compared field, so two pins with the same lat, lng, and address still abort when the confidence values differ.
 
 If the keeper award has a null `place_lat` and a duplicate has a pin, copy `place_lat`, `place_lng`, `place_address`, and `place_confidence` onto the keeper and audit that rewrite.
 
@@ -138,11 +158,17 @@ Null versus non-null is not a conflict. The keeper keeps its non-null value. If 
 
 Differing `supplier_id` is the merge case for awards that share `(tender_id, ocds_award_id)`, and for contracts that share `(agency_id, namespaced ocds_contract_id)`. The keeper keeps its `supplier_id`. For awards, other suppliers’ canonical names are appended to `meta.additional_supplier_names`.
 
-`source_kind` is not a conflict field. After a successful merge, if any row in the group has `meta.source_kind = live_portal`, the keeper’s `source_kind` becomes `live_portal`. That keeps spec 0041’s live-beats-archive rule after the rows become one.
+`meta` merge, same for awards and contracts:
+
+- Shallow-merge every duplicate `meta` key onto the keeper.
+- Abort when the same key has two different non-null values, except `source_kind` and `additional_supplier_names`. Those two keys already have merge rules below.
+- `additional_supplier_names` follows §3.3.
+- `source_kind` is not a conflict field. After a successful merge, if any row in the group has `meta.source_kind = live_portal`, the keeper’s `source_kind` becomes `live_portal`. That keeps spec 0041’s live-beats-archive rule after the rows become one.
+- Archive-only keys are `ocp_publication_id`, `ocp_retrieved_on`, and `attribution`, the same set as current OCP load. If the keeper’s `source_kind` becomes `live_portal`, keep archive-only keys that were already on the keeper and do not copy those keys from a duplicate. A keeper whose `source_kind` becomes `live_portal` must not gain archive-only keys from the merge.
 
 #208 required abort-on-conflict. A conflict raises, the transaction rolls back, and the upgrade fails. The keeper stays the oldest row only when the compared fields agree.
 
-Preflight runs the conflict queries before any rewrite. The merge steps check again immediately before writing, so a race cannot skip the rule.
+Preflight runs the conflict queries before any rewrite, except the contract `award_id` check, which runs after award merge and `contracts.award_id` repoint. The merge steps check again immediately before writing, so a race cannot skip the rule.
 
 ### 3.3 Keeper and supplier flatten
 
@@ -166,23 +192,24 @@ Delete is last. `ON DELETE RESTRICT` will refuse a delete that still has childre
 Required repoints, in this order:
 
 1. `contracts.award_id` from a duplicate award to the keeper award.
-2. `site_evidence.award_id` from a duplicate award to the keeper award.
-3. `payments.contract_id` from a duplicate contract to the keeper contract.
-4. `provenance_edges.subject_id` where `subject_type` is `award` or `contract`.
-5. `flags.subject_id` where `subject_type` is `award` or `contract`.
-6. `review_decisions.subject_id` where `subject_type` is `award` or `contract`. That column has no foreign key. Handle it in SQL anyway.
+2. After that repoint, compare contract `award_id` in each contract merge group. Abort if the post-repoint values still differ.
+3. `site_evidence.award_id` from a duplicate award to the keeper award.
+4. `payments.contract_id` from a duplicate contract to the keeper contract.
+5. `provenance_edges.subject_id` where `subject_type` is `award` or `contract`.
+6. `flags.subject_id` where `subject_type` is `award` or `contract`.
+7. `review_decisions.subject_id` where `subject_type` is `award` or `contract`. That column has no foreign key. Handle it in SQL anyway.
 
-Flag uniqueness on `main` is `uq_flags_open_rule_subject`: unique `(rule, subject_type, subject_id)` **where `status = 'open'`**. Dismissed and confirmed rows may share that triple. After repoint:
+Flag uniqueness on `main` is `uq_flags_open_rule_subject`: unique `(rule, subject_type, subject_id)` **where `status = 'open'`**. Dismissed and confirmed rows may share that triple. Spec 0017 sticky dismissal also blocks a new open flag when a row already has `dismissed` or `confirmed` for that `(rule, subject_type, subject_id)`. After repoint:
 
 - If the keeper already has an open flag for that rule, audit-delete the duplicate’s open flag.
-- Keep dismissed and confirmed rows. Sticky suppression in spec 0017 still works.
-- Do not change flag status or evidence.
+- If the keeper already has a `dismissed` or `confirmed` flag for that rule, audit-delete the duplicate’s open flag. Do not change the keeper’s dismissed or confirmed row.
+- Keep dismissed and confirmed rows from the duplicate. Do not change flag status or evidence on those rows.
 
 Review uniqueness on `main` is `uq_review_decisions_pending_subject`: unique `(subject_type, subject_id)` **where `decision = 'pending'`**. After repoint:
 
 - If both keeper and duplicate have a pending row, audit-delete the duplicate pending row. Keep the keeper pending row.
 - Repoint decided rows. Do not change `decision`, `reviewer`, `rationale`, or `decided_at`.
-- `is_approved_for_publish` still reads the latest decided row for the keeper id.
+- Disagreeing decided reviews on keeper and duplicate are an open human question in §7. This spec does not pick a publication state for that case.
 
 Provenance edges have no unique subject key. `find_provenance_edge` treats `(extraction_id, subject_type, subject_id)` as the lookup. After repoint, if two edges share that triple, keep the oldest edge and audit-delete the other. Document id and extraction id stay.
 
@@ -226,7 +253,7 @@ The implementation PR must:
 - Update tests that currently pin legacy overwrite-with-null and wholesale `meta` replace. Those tests encode the split this migration retires.
 - Update spec 0041 §3.1 in the implementation PR so the dual `identity` switch is marked retired. This spec PR does not edit 0041.
 
-Do not rewrite existing `{ocid}-award` strings to `{ocid}:award:0` in the migration. A later loader that still emits `{ocid}-award` keeps matching its own rows. Cross-loader award-id alignment is a separate ticket if a pair of sources must converge on one award key.
+Do not rewrite existing `{ocid}-award` strings to `{ocid}:award:0` in the migration. A later loader that still emits `{ocid}-award` keeps matching its own rows. Cross-loader award-id alignment is a separate ticket if a pair of sources must converge on one award key. See the leftover pairs in §3.1.
 
 ### 3.7 Downgrade and rollback
 
@@ -248,7 +275,7 @@ Migration tests use the engine pytest database (`DATABASE_URL`). They must not u
 The ticket’s sketch (`downgrade` to `0013`, upgrade to `0014`) is replaced by:
 
 1. Upgrade the test database to the current head before this revision.
-2. Seed legacy-shaped rows: un-namespaced contract ids; two awards with the same `(tender_id, ocds_award_id)` and different suppliers; two contracts that become the same namespaced key; provenance edges, flags, review decisions, a payment, and a site-evidence row pointing at the duplicates.
+2. Seed legacy-shaped rows: un-namespaced contract ids; two awards with the same `(tender_id, ocds_award_id)` and different suppliers; two contracts that each point at one of those awards and that become the same namespaced key; provenance edges, flags, review decisions, a payment, and a site-evidence row pointing at the duplicates.
 3. Upgrade to this revision.
 4. Assert namespaced ids, one award, one contract, flat `additional_supplier_names`, repointed children, unique indexes, audit rows.
 5. Reload the same fixture through the shared loader. Assert award and contract counts do not rise.
@@ -257,15 +284,19 @@ The ticket’s sketch (`downgrade` to `0013`, upgrade to `0014`) is replaced by:
 
 A second test seeds a conflict (`value_amount` differs). Upgrade must fail. Award and contract counts stay at the seed values. The audit table is empty or absent after rollback.
 
+A third test seeds two duplicate awards plus two contracts that become one namespaced key. Upgrade must succeed. One award and one contract remain. Both former contract `award_id` values now point at the keeper award.
+
+A fourth test seeds a linked contract whose stored id has a colon prefix that is not this tender `ocid` and is not `unlinked:`. Upgrade must fail. Seed award and contract rows stay unchanged.
+
 ### 3.9 Operator runbook (documentation only)
 
 The implementation PR adds a runbook. This spec PR does not run it.
 
-1. Run the duplicate-report queries in §4.4. Stop if a conflict query returns any row.
+1. Run the duplicate-report queries in §4.4. Stop if a conflict query returns any row. Also list leftover award-id pairs from §3.1. Those pairs are not merged by this migration.
 2. Back up `awards`, `contracts`, `payments`, `site_evidence`, `provenance_edges`, `flags`, `review_decisions`.
 3. Restore that backup onto a staging database. Run the upgrade there first.
 4. Run the upgrade on the target database only after staging succeeds.
-5. Re-run the duplicate-report queries. Expect zero groups with `count(*) > 1`. Spot-check a repointed provenance edge and a namespaced contract id.
+5. Re-run the duplicate-report queries. Expect zero groups with `count(*) > 1` among identical stored `ocds_award_id` strings and among namespaced contract keys. Leftover award-id pairs from §3.1 may still appear as separate rows. Spot-check a repointed provenance edge and a namespaced contract id.
 6. Rebuild the finance graph from Postgres as a separate operator step. Do not do that from the spec PR. Do not point the rebuild at a test graph by accident; live rebuild rules stay in spec 0068.
 7. Rollback: restore the backup.
 
@@ -306,15 +337,21 @@ Write the audit row **before** the update or delete it describes.
 | `ocds_contract_id` | `{ocid}:{raw}` | `unlinked:{contract.id}` |
 | `ocds_contract_id_raw` | publisher id as previously stored | previous id, or omitted if there was none |
 
-Idempotent guard: skip namespacing when `ocds_contract_id` already starts with `{ocid}:` or `unlinked:`.
+Linked idempotent guard: skip namespacing when `starts_with(ocds_contract_id, ocid || ':')`.
 
-### 4.3 Award `meta` after merge
+Unlinked rule, matching §3.1: always write `unlinked:{contract.id}` when `award_id IS NULL`, unless that exact value is already stored. Do not skip an unlinked row because the stored id starts with `{ocid}:` or with `unlinked:`.
+
+### 4.3 Award and contract `meta` after merge
+
+Shallow-merge duplicate `meta` onto the keeper, as §3.2. Other keys, including `ocp_retrieved_on` and live-only keys, stay unless two different non-null values abort the merge.
 
 | Key | Rule |
 | --- | --- |
 | `ocds_award_id` | Unchanged. |
 | `additional_supplier_names` | Flat JSON array of strings, or omitted when there are no extra suppliers. |
 | `source_kind` | `live_portal` if any row in the group was `live_portal`. |
+| `ocp_publication_id`, `ocp_retrieved_on`, `attribution` | If the keeper `source_kind` becomes `live_portal`, keep only the archive-only keys that were already on the keeper. Do not copy them from a duplicate. |
+| Other keys | Copy a non-null duplicate value onto a null keeper key. Abort on two different non-null values. |
 
 ### 4.4 Preflight queries
 
@@ -329,6 +366,24 @@ GROUP BY tender_id, meta->>'ocds_award_id'
 HAVING count(*) > 1;
 ```
 
+Linked contracts whose stored id has a foreign colon prefix abort:
+
+```sql
+SELECT c.id, c.meta->>'ocds_contract_id' AS stored_id, t.ocid
+FROM contracts c
+JOIN awards a ON a.id = c.award_id
+JOIN tenders t ON t.id = a.tender_id
+WHERE c.award_id IS NOT NULL
+  AND t.ocid IS NOT NULL
+  AND btrim(t.ocid) <> ''
+  AND c.meta->>'ocds_contract_id' IS NOT NULL
+  AND position(':' IN (c.meta->>'ocds_contract_id')) > 0
+  AND NOT starts_with(c.meta->>'ocds_contract_id', t.ocid || ':')
+  AND NOT starts_with(c.meta->>'ocds_contract_id', 'unlinked:');
+```
+
+Any row from that query aborts the upgrade.
+
 Duplicate contracts after a namespacing simulation (the upgrade must compute the post-backfill id the same way as §3.1):
 
 ```sql
@@ -340,7 +395,7 @@ WITH simulated_contract_keys AS (
     CASE
       WHEN c.award_id IS NULL THEN 'unlinked:' || c.id::text
       WHEN t.ocid IS NULL OR btrim(t.ocid) = '' THEN NULL
-      WHEN c.meta->>'ocds_contract_id' LIKE t.ocid || ':%'
+      WHEN starts_with(c.meta->>'ocds_contract_id', t.ocid || ':')
         THEN c.meta->>'ocds_contract_id'
       WHEN c.meta->>'ocds_contract_id' IS NULL
         OR btrim(c.meta->>'ocds_contract_id') = ''
@@ -359,9 +414,13 @@ GROUP BY agency_id, namespaced_id
 HAVING count(*) > 1;
 ```
 
-Conflict: for each duplicate group, any compared field from §3.2 with two distinct non-null values. Any such group aborts the upgrade.
+The simulation uses the unlinked rewrite rule from §3.1. It does not skip an unlinked stored id that already starts with `{ocid}:`.
+
+Conflict: for each duplicate group, any compared field from §3.2 with two distinct non-null values. Award `place_confidence` is included. Contract `award_id` is not checked in this preflight. Any such group aborts the upgrade.
 
 Linked contracts whose tender `ocid` is null also abort.
+
+After award merge and `contracts.award_id` repoint, compare `award_id` inside each contract merge group. Distinct non-null post-repoint `award_id` values abort.
 
 ### 4.5 Loader contract after the implementation PR
 
@@ -373,19 +432,25 @@ A second load of the same release must not insert a second award or contract for
 
 Each item maps to an automated test on a disposable pytest database, except the runbook item, which is a docs check.
 
-- [ ] After upgrade, every contract with a non-null `award_id` whose tender has an `ocid` has `meta.ocds_contract_id` starting with `{ocid}:`, and `meta.ocds_contract_id_raw` holds the pre-migration publisher id when that id was not already namespaced.
-- [ ] After upgrade, every contract with `award_id IS NULL` has `meta.ocds_contract_id = 'unlinked:' || id::text`.
+- [ ] After upgrade, every contract with a non-null `award_id` whose tender has an `ocid` has `meta.ocds_contract_id` starting with `{ocid}:` via `starts_with`, and `meta.ocds_contract_id_raw` holds the pre-migration publisher id when that id was not already namespaced.
+- [ ] After upgrade, every contract with `award_id IS NULL` has `meta.ocds_contract_id = 'unlinked:' || id::text`, including a seed row whose stored id previously started with `{ocid}:` or `unlinked:`.
 - [ ] Applying the contract-id backfill twice on the same rows leaves `meta.ocds_contract_id` unchanged (idempotent guard). Alembic itself will not re-run a committed revision.
 - [ ] Two awards that share `(tender_id, ocds_award_id)` and differ only by `supplier_id` become one row. The keeper is the oldest. `additional_supplier_names` is a flat string array that includes the other supplier’s canonical name.
 - [ ] Nested `additional_supplier_names` on a seed row come out flat after upgrade.
+- [ ] Two duplicate awards plus two contracts that each point at one of those awards and that become the same namespaced key merge successfully. One award and one contract remain. Both former contract `award_id` values now point at the keeper award.
 - [ ] Two contracts that share `(agency_id, namespaced ocds_contract_id)` become one row. The keeper is the oldest.
 - [ ] `contracts.award_id`, `site_evidence.award_id`, and `payments.contract_id` that pointed at a deleted duplicate now point at the keeper.
 - [ ] `provenance_edges`, `flags`, and `review_decisions` with `subject_type` `award` or `contract` that pointed at a deleted duplicate now point at the keeper, except rows removed by the open-flag, pending-review, or provenance de-dupe rules in §3.4. Those removals have audit rows.
 - [ ] Two open flags with the same `(rule, subject_type)` on keeper and duplicate leave one open flag on the keeper.
-- [ ] Two pending review rows on keeper and duplicate leave one pending row on the keeper. Decided rows from both sides remain, now on the keeper id. No `decision` value changes.
+- [ ] If the keeper already has a `dismissed` or `confirmed` flag for that rule, the duplicate open flag is audit-deleted. The keeper dismissed or confirmed row is unchanged.
+- [ ] Two pending review rows on keeper and duplicate leave one pending row on the keeper. Decided rows from both sides remain, now on the keeper id. No `decision` value changes. This criterion does not settle disagreeing decided reviews; that question stays open in §7.
 - [ ] Seed two awards in one group with different non-null `value_amount`. Upgrade fails. Both seed awards still exist. No unique index from this spec exists.
 - [ ] Seed two awards in one group with different non-null `place_lat`. Upgrade fails the same way.
+- [ ] Seed two awards in one group with the same pin coordinates and address and different non-null `place_confidence`. Upgrade fails the same way.
 - [ ] Seed two contracts in one group with different non-null `signed_at`. Upgrade fails. Both seed contracts still exist.
+- [ ] Seed a linked contract whose stored id has a colon prefix that is not this tender `ocid` and is not `unlinked:`. Upgrade fails. Seed award and contract rows stay unchanged.
+- [ ] Seed two duplicate rows whose `meta` shares a key other than `source_kind` or `additional_supplier_names` with two different non-null values. Upgrade fails and seed rows stay unchanged.
+- [ ] Seed an archive duplicate that has `ocp_retrieved_on` and a live duplicate with `source_kind = live_portal`. After merge, the keeper `source_kind` is `live_portal` and the keeper does not gain `ocp_retrieved_on` from the archive row.
 - [ ] After a successful upgrade, `ix_awards_tender_ocds_id` and `ix_contracts_agency_ocds_id` exist. Inserting a second award with the same `(tender_id, ocds_award_id)` fails.
 - [ ] Every deleted award and contract has an `ocds_identity_migration_audit` row whose `row_data` contains the deleted primary key.
 - [ ] Downgrade restores the seeded duplicate rows from the audit table, or fails without dropping the audit table.
@@ -393,14 +458,20 @@ Each item maps to an automated test on a disposable pytest database, except the 
 - [ ] `normalize_ocp_release` is gone as an identity gate. A multi-supplier OCDS fixture loads one award row. `ocp_load` still flattens the Edo wrapper.
 - [ ] Existing OCP live-beats-archive behaviour still holds: a stored `live_portal` amount is not replaced by a later archive amount for the same shared key.
 - [ ] Migration tests do not connect to `naijaledger_demo` and do not open Memgraph.
-- [ ] The implementation PR contains a runbook with the §3.9 steps, the §4.4 queries, backup tables, staging dry-run, UUID 404 note, graph rebuild as a separate operator step, and production rollback by backup restore.
+- [ ] The implementation PR contains a runbook with the §3.9 steps, the §4.4 queries, the §3.1 leftover award-id pairs, backup tables, staging dry-run, UUID 404 note, graph rebuild as a separate operator step, and production rollback by backup restore.
 - [ ] This spec PR contains only spec text. It does not add an Alembic revision and does not run `alembic upgrade`.
 
 ## 6. Risks & mitigations
 
 | Risk | Mitigation |
 | --- | --- |
-| Merge drops a real amount or pin difference | Abort-on-conflict on the §3.2 fields. Preflight before writes. Transaction rollback. |
+| Merge drops a real amount or pin difference | Abort-on-conflict on the §3.2 fields, including `place_confidence`. Preflight before writes. Transaction rollback. |
+| Preflight aborts two contracts that should merge after award merge | Compare contract `award_id` only after award merge and `contracts.award_id` repoint. |
+| `LIKE` treats `_` or `%` in an `ocid` as a wildcard | Use `starts_with` for the `{ocid}:` prefix. |
+| A stored contract id with a foreign colon prefix is silently re-namespaced | Preflight and upgrade abort. Failed upgrade leaves seed rows unchanged. |
+| A duplicate open flag reopens a dismissed or confirmed keeper flag | Audit-delete the duplicate open flag. Leave the keeper decision unchanged. |
+| Merge drops archive `meta` keys | Shallow-merge duplicate `meta`. Abort on two different non-null values, except `source_kind` and `additional_supplier_names`. |
+| Archive-only keys land on a live keeper | Keep archive-only keys off a keeper whose `source_kind` becomes `live_portal`. |
 | Delete fails or orphans children | Repoint `payments`, `site_evidence`, provenance, flags, and reviews first. Both money and site-evidence FKs are `RESTRICT`. |
 | Unique index added while legacy loaders still insert by supplier | Loader switch in the same implementation PR. Reload test after upgrade. |
 | Contract ids `"1"` from two tenders collide under one agency | Namespace with `{ocid}:` before the unique index. |
@@ -409,11 +480,14 @@ Each item maps to an automated test on a disposable pytest database, except the 
 | Graph still shows deleted award nodes | Operator graph rebuild after upgrade. Spec PR does not write Memgraph. |
 | Tests wipe a demo or live database | Pytest database only. No `naijaledger_demo`. |
 | Downgrade cannot reconstruct a merge | Audit snapshots before every change. Production rollback is backup restore. |
-| Award ids still differ across loaders (`{ocid}-award` vs `{ocid}:award:0`) | Out of scope. Migration does not rewrite award ids. Convergence of those strings is a later ticket if needed. |
+| Award ids still differ across loaders | #208 success is limited to identical stored `ocds_award_id` strings. Leftover pairs are named in §3.1 and listed in the runbook. |
+| Disagreeing decided `review_decisions` change publication | Open question in §7. Do not pick a winner in this spec. |
 
 ## 7. Open questions
 
-None blocking.
+Blocking:
+
+- When two duplicate awards or contracts have disagreeing decided `review_decisions`, which publication state survives the merge?
 
 Settled for this spec:
 
@@ -421,4 +495,5 @@ Settled for this spec:
 - Deleted and rewritten rows go to `ocds_identity_migration_audit`.
 - Extra suppliers stay in `additional_supplier_names`, matching spec 0041.
 - Current Alembic head is `0016_budget_line_canonical`, not the ticket’s `0013`.
+- Unlinked contracts always rewrite to `unlinked:{contract.id}`.
 - Implementation of this spec is a later PR. That PR is a destructive migration and must not self-merge.
