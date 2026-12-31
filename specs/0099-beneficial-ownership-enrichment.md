@@ -157,7 +157,11 @@ A later ingest must:
 3. Enqueue `review_decisions` before any ownership fact is shown as public truth (P3).
 4. Keep public party DTOs unchanged until #232 records which enrichment fields may appear.
 
-v1 public party JSON stays as the live DTO: `id`, `party_type`, `canonical_name`, `aliases`, `roles`, `merged_into_id`, `portal_class`, `portal_asset_range`, `portal_employee_count`, timestamps. Spec 0032 puts those portal fields on the public party DTO and forbids treating them as CAC beneficial ownership. The DTO still omits `identifiers`, `address`, raw `meta`, and ownership arrays.
+`GET /v1/parties` and `GET /v1/parties/{id}` stay as the live `PublicParty` shape: `id`, `party_type`, `canonical_name`, `aliases`, `roles`, `merged_into_id`, `portal_class`, `portal_asset_range`, `portal_employee_count`, timestamps. Spec 0032 puts those portal fields on `PublicParty` and forbids treating them as CAC beneficial ownership.
+
+Journey embeds stay as the live `PublicPartySummary` shape: `id`, `canonical_name`, `party_type`, and `roles`. v1 does not add portal fields to journey embeds.
+
+Both shapes still omit `identifiers`, `address`, raw `meta`, and ownership arrays.
 
 ### 3.5 Graph
 
@@ -210,14 +214,21 @@ ingest_role = "search_ui"
 # seed apply leaves status proposed; search_ui is not in SEED_AUTO_APPROVE_ROLES
 ```
 
-Public party contract that later tests must keep (live DTO; spec 0023 plus spec 0032 portal fields):
+Public party contracts that later tests must keep:
 
 ```text
-GET /v1/parties and party journey embeds
+GET /v1/parties and GET /v1/parties/{id}  (live PublicParty; spec 0023 plus spec 0032 portal fields)
   include: id, party_type, canonical_name, aliases, roles, merged_into_id,
            portal_class, portal_asset_range, portal_employee_count, timestamps
   exclude: identifiers, address, raw meta, owners, directors, psc, beneficial_owners
+
+party journey embeds  (live PublicPartySummary)
+  include: id, canonical_name, party_type, roles
+  exclude: identifiers, address, raw meta, owners, directors, psc, beneficial_owners
+           portal_class, portal_asset_range, portal_employee_count
 ```
+
+Do not add portal fields to journey embeds in v1.
 
 ## 5. Acceptance criteria (testable)
 
@@ -234,7 +245,8 @@ Later implementation PR:
 - [ ] A test fails if v1 archives or parses CAC PSC, NEITI BO, OpenOwnership, or OpenCorporates ownership records, including from a local path, fixture, or unlisted host.
 - [ ] A test fails if v1 writes any `party_relationships` row with `owns`, `director_of`, or `significant_control`, writes any reserved ownership `meta` key from §3.3, or creates `party_type=person` from ownership filings. The ban is not keyed only on `meta.source`. `same_address` and `associated` stay available for non-ownership uses.
 - [ ] Seed apply leaves `CAC Beneficial Ownership Register` `proposed` with `ingest_role=search_ui`. Re-seed demotes it if a previous run approved it.
-- [ ] `GET /v1/parties` and party journey embeds stay as the live DTO, including `portal_class`, `portal_asset_range`, and `portal_employee_count`, and still omit `identifiers`, `address`, raw `meta`, and any ownership array.
+- [ ] `GET /v1/parties` and `GET /v1/parties/{id}` stay as the live `PublicParty` shape, including `portal_class`, `portal_asset_range`, and `portal_employee_count`, and still omit `identifiers`, `address`, raw `meta`, and any ownership array.
+- [ ] Party journey embeds stay as the live `PublicPartySummary` shape: `id`, `canonical_name`, `party_type`, and `roles`. They still omit `identifiers`, `address`, raw `meta`, and any ownership array. The later test does not require `portal_class`, `portal_asset_range`, or `portal_employee_count` on journey embeds. v1 does not add those portal fields to journey embeds.
 - [ ] `plan_finance_projection` emits no `OWNED_BY`, `DIRECTOR_OF`, or `SIGNIFICANT_CONTROL` relationship.
 - [ ] Tests use no live network and store no real PSC or BO personal data.
 - [ ] `docs/architecture/data-model.md` states that v1 writes no beneficial-ownership rows and that ownership graph edges stay after a later cleared ingest.
