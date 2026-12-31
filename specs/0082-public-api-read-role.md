@@ -6,7 +6,9 @@
 - **Needs human decision?**: no — least privilege is already the rule
   (`.cursor/rules/security-and-privacy.mdc`). Spec 0023 deferred this role;
   this spec is the contract that closes that deferral.
-- **Numbering**: `0069` is already used on open PRs. This spec is **0082**.
+- **Numbering**: `0069` is already used. This spec is **0082**.
+  This spec PR adds only `specs/0082-public-api-read-role.md`. It does
+  not edit `specs/README.md`.
 
 ## 1. Problem
 
