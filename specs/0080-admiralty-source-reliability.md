@@ -202,13 +202,14 @@ assessment ids, both rationales, `reliability_is_default`, and
 map grades to weights only with the §4.4 tables, and only as a derived input. It
 must not persist a weight as a replacement for the Admiralty grades.
 
-Default **F** and default **6** are unjudged. When `reliability_is_default` is
-true, #90 must treat reliability as a missing Admiralty code: omit that
-component, forbid the high band, and do not force the low band solely because
-the stored letter is **F**. When `credibility_is_default` is true, #90 must
-treat credibility the same way: omit, forbid high, and do not force low solely
-because the stored number is **6**. Only a judged **F** or a judged **6**
-(`*_is_default` false) is an explicit Admiralty force-low signal.
+**F** means reliability cannot be judged. **6** means truth cannot be judged.
+That is true for create/backfill defaults and for a later recorded **F** or **6**.
+#90 must treat **F** and **6** as unjudged: omit those components, forbid the
+high band, and do not force the low band solely because the stored letter is
+**F** or the stored number is **6**. `reliability_is_default` and
+`credibility_is_default` stay in the audit payload so a reviewer can tell a
+system default from a later recorded assessment. Judged **E** and judged **5**
+remain the weak grades.
 
 #90 still cannot auto-publish. P3 stays on `review_decisions`.
 
@@ -532,9 +533,9 @@ Same prefix convention as spec 0022:
   `source_id` and distinct document `sha256`.
 - **#90 stores only a blended weight** — `TrustInputs` requires grades, ids,
   rationales, and the default flags; #90 must keep them in its audit payload.
-- **Default F/6 treated as a judged fail** — #90 reads `*_is_default` and treats
-  those rows as unjudged (cannot high, not force-low). Judged F or 6 still
-  forces low.
+- **F/6 treated as a judged fail** — F and 6 mean cannot be judged. #90 omits
+  them, forbids high, and does not force low. E and 5 stay the judged weak
+  grades. Default flags stay in the audit payload.
 - **Public rating of named agencies** — public DTOs omit grades until a later
   publication decision.
 - **Queue sort mistaken for publication** — triage helper is read-only; P3 unchanged.
