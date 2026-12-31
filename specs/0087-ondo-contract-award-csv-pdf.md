@@ -22,7 +22,7 @@ This spec answers the ticket question: **do the CSV headers include contractor, 
   - Map published columns → OCDS release package → `normalize_ocds_document` → `load_normalized_release(identity="legacy")`.
   - Store amounts as integer kobo. Unparseable amounts stay null.
   - Provenance to the archived file, extraction, and PDF page or CSV row region.
-  - Idempotent reload. Fixture tests with no live network.
+  - Idempotent reload. Fixture tests with no live network. CI fixtures keep the published headers and the named malformed-price and date cells, and replace contact-person names, phone numbers, and street addresses with synthetic values. Each fixture states its source and licence. Do not commit the unredacted 2019 CSV or the award PDFs.
   - Quote the published reuse sentence in this spec. Do not treat an agent-written `docs/licences` file as signed.
 - **Out of scope**
   - Fetching `eprocurement.on.gov.ng` until that host answers. No retry loop against the timed-out host.
@@ -95,7 +95,7 @@ A later media hit whose filename contains `CONTRACT-AWARD` or `Contract-Awards` 
 ### 3.4 CSV header read (required by #201)
 
 File read: `https://bpp.on.gov.ng/wp-content/uploads/2022/03/7-2019-Contract-Awards-2022-03-04.csv`  
-HTTP 200, `text/csv`, 29,633 bytes, UTF-8 with BOM, comma-separated, 10 columns, 97 data rows.
+HTTP 200, `text/csv`, 29,633 bytes, UTF-8 with or without BOM, comma-separated, 10 columns, 97 data rows. Read with `utf-8-sig`. The 30 Dec 2026 cache of this file starts with `S/NO` and has no BOM.
 
 Published header, exact spelling:
 
@@ -103,7 +103,7 @@ Published header, exact spelling:
 S/NO,JOB TITLE,JOB LOCATION,CONTRACT PRICE,DATE OF AWARD,DURATION,CONTRACTORS' NAMES,ADDRESSES,DESCRIPTION OF JOB,PROCUREMENT ENTITY/CONTACT PERSON/PHONE
 ```
 
-Example published row 1 (contact phone omitted here): job title `CONSTRUCTION OF FLYOVER ACROSS SAGAMU - BENIN EXPRESSWAY`, location `ORE`, contract price `5,047,246,197.78`, date `7/1/2019`, contractor `CRANEBURG NIG LTD`, procurement entity cell begins `MINISTRY OF WORKS & INFRASTRUCTURES`.
+Example published row 1 (contact phone omitted here): job title `CONSTRUCTION OF FLYOVER ACROSS SAGAMU - BENIN EXPRESSWAY`, location `ORE`, contract price `5,047,246,197.78`, date `7/1/2019`, contractor cell `"CRANEBURG NIG LTD "` including the published quotes and trailing space, procurement entity cell begins `MINISTRY OF WORKS & INFRASTRUCTURES`.
 
 That file **does** include contractor, amount, and ministry/procuring-entity columns.
 
@@ -141,16 +141,17 @@ v1 PDF path uses table extract. If required headers cannot be read, skip the doc
 
 ### 3.7 Amounts, dates, identity
 
-- Parse a well-formed naira cell with the existing `parse_naira_amount` after trim. Thousands separators are stripped. Then `amount_to_kobo`. `5,047,246,197.78` naira → `504724619778` kobo.
-- Reject the published malformed price `15,757,878,54.80` (2019 CSV row 5). Store a null amount. Keep the raw string. Do not repair it. The current `parse_naira_amount` accepts that string and returns `1575787854.8`, so the later Ondo mapper must reject it before calling the parser. A fixture of that exact cell is required. The row still loads.
+- A well-formed naira cell is optional `₦` or `N`, then digits with standard thousands groups of three, and at most two decimal places. Parse that cell with the existing `parse_naira_amount` after trim. Thousands separators are stripped. Then `amount_to_kobo`. `5,047,246,197.78` naira → `504724619778` kobo.
+- Reject any other grouping. Store a null amount. Keep the raw string. Do not repair it. The later Ondo mapper must reject an ill-grouped cell before calling `parse_naira_amount`. Named reject fixtures: `15,757,878,54.80` (2019 CSV row 5) and `25,327,70.79` (2019 CSV row 22, `RENOVATION OF 6 CLASSROOMS`). Current `parse_naira_amount` accepts those strings and returns `1575787854.8` and `2532770.79`. The rows still load.
 - Fail closed (amount null, row still loads) for published malformed price `469,296,632.93k` (2021 CSV). The current parser already returns null for that string. Do not repair it.
-- Current `parse_portal_date` does not accept several published Ondo date forms. The Ondo mapper must parse, without guessing a missing day or month:
-  - `7TH JANUARY, 2019`, `1ST JULY 2019`, `28TH JANUARY 2019`
-  - `19.01.2021`, `01.06.2022`
-  - `15/04/2026`, `23/4/2026`, `13/5/2020`
+- Current `parse_portal_date` does not accept ordinal, month-only, or dotted Ondo date forms. Slash dates `15/04/2026`, `23/4/2026`, `13/5/2020`, and `7/1/2019` already parse. The Ondo mapper must still parse the published forms below, without guessing a missing day or month:
+  - ordinal dates, case-insensitively, including `7TH JANUARY, 2019`, `1ST JULY 2019`, `28TH JANUARY 2019`, and `25th March 2021`
+  - dotted dates `19.01.2021`, `01.06.2022`
+  - slash dates `15/04/2026`, `23/4/2026`, `13/5/2020`
   - slash and dotted dates are day/month/year (publisher also prints `13/5/2020` and `23RD MARCH, 2020`)
+- Both SME CSVs print `25th March 2021` on all 25 data rows. That form must store `2021-03-25`.
 - `MARCH, 2019` has no day → `award_date` null. Do not invent `2019-03-01`.
-- No publisher OCID, contract number, or OCDS id appears in these files. Synthetic OCID: `ocds-nl-od-{sha256(title|amount_raw|contractor|award_date|source_filename)[:16]}`. Include `source_filename` so two published lists do not silently merge. Byte-identical SME files still collapse at document hash.
+- No publisher OCID, contract number, or OCDS id appears in these files. Synthetic OCID: `ocds-nl-on-{sha256(title|amount_raw|contractor|award_date|source_filename)[:16]}`. Include `source_filename` so two published lists do not silently merge. Byte-identical SME files still collapse at document hash. The prefix uses Ondo’s repo code `ON`.
 - `nlStateCode=ON`. Ondo in `engine/src/naijaledger/geo/nigeria_states.json` is `ON`. `normalize_state_code("ON")` stores `ON`. `OD` is not a repo state code and `normalize_state_code("OD")` returns null. Fiscal year from a parsed award date when present.
 - Duration, location, description, and the 2019 address cell go to release meta. They are not invented into amount or title.
 
@@ -165,7 +166,8 @@ Implementation (not this spec PR):
 - Converter: `ondo_award_rows_to_ocds_package`. Method version `ondo-award-csv-pdf-1`.
 - Required logical fields: `title`, `amount`, `contractor`, `entity`. Missing required header → no releases from that file.
 - Output: OCDS release package consumed by the existing normalizer. `identity="legacy"` (no OCP Ondo bulk in spec 0041). Each release stamps `tender.nlStateCode` as `ON`. The stored `tenders.state_code` must be `ON`.
-- Provenance: every loaded tender/award cites `document_id`, `extraction_id`, and page (PDF) or row index (CSV).
+- Provenance: every loaded tender/award cites `document_id`, `extraction_id`, and page (PDF) or row index (CSV). Each loaded tender and award has a `provenance_edge` with those fields.
+- CI fixtures: keep published headers and the named malformed-price and date cells. Replace contact-person names, phone numbers, and street addresses with synthetic values. State source and licence on the fixture. Do not commit the unredacted 2019 CSV or the award PDFs.
 - CLI: `naijaledger-catalog-load --source ondo` plus a `make catalog-load-ondo` target. Load summary: inserted, updated, skipped.
 - Startup registry: add the source only in a later implementation PR, and only after a founder-signed `docs/licences` record for that source is on `main`. Not in this spec PR.
 - Licence record: only the founder writes and signs it. This spec quotes the reuse sentence in §3. Agents must not create, edit, or sign `docs/licences/ondo-bpp-awards.md` or any other licence file for this source. Presence of an unsigned or agent-written file does not authorise seed, approval, or enable.
@@ -191,12 +193,14 @@ These criteria bind the **implementation** PR. This spec PR only has to make the
 
 - [ ] Spec records the 2019 CSV header from the live file, including contractor, amount, and procurement-entity columns.
 - [ ] Allowlist unit test accepts the §3.1 / §3.2 award filenames and rejects a registration-form PDF, a vendor-list CSV, and the OCDS request PDF.
-- [ ] Fixture test loads at least two rows from a saved copy of `7-2019-Contract-Awards-2022-03-04.csv`. Stored amounts are kobo (`5,047,246,197.78` → `504724619778`).
+- [ ] Fixture test loads at least two rows from a redacted copy of `7-2019-Contract-Awards-2022-03-04.csv` that keeps the published header. Stored amounts are kobo (`5,047,246,197.78` → `504724619778`).
 - [ ] Re-load of that fixture does not duplicate tenders.
-- [ ] Fixture of published price `15,757,878,54.80` stores a null amount and keeps that raw string. The later mapper rejects that cell even though current `parse_naira_amount` returns `1575787854.8`. Price `469,296,632.93k` also stores a null amount.
+- [ ] Fixtures of published prices `15,757,878,54.80` and `25,327,70.79` each store a null amount and keep that raw string. The later mapper rejects those cells even though current `parse_naira_amount` returns `1575787854.8` and `2532770.79`. Price `469,296,632.93k` also stores a null amount.
 - [ ] Loaded Ondo tenders store `state_code` `ON`. A release stamped `nlStateCode=OD` would store a null `state_code` and is not allowed.
-- [ ] Date `MARCH, 2019` stores a null award date. Date `7TH JANUARY, 2019` stores `2019-01-07`.
-- [ ] Health-PDF fixture (frozen table or saved PDF) yields the Meditrust row with amount kobo `5324093375` and award date `2026-04-15`.
+- [ ] Date `MARCH, 2019` stores a null award date. Date `7TH JANUARY, 2019` stores `2019-01-07`. Date `25th March 2021` stores `2021-03-25`. Ordinal dates parse case-insensitively.
+- [ ] Health-PDF fixture (frozen table or redacted extract) yields the Meditrust row with amount kobo `5324093375` and award date `2026-04-15`.
+- [ ] Each loaded tender and award has a `provenance_edge` with `document_id`, `extraction_id`, and PDF page or CSV row index.
+- [ ] CI fixtures keep published headers and the named malformed-price and date cells, replace contact-person names, phone numbers, and street addresses with synthetic values, and state source and licence. The unredacted 2019 CSV and the award PDFs are not committed.
 - [ ] Loader and discovery tests never request `eprocurement.on.gov.ng`.
 - [ ] Unit tests use fixtures. No live network in CI.
 - [ ] Until a founder-signed `docs/licences` record for `https://bpp.on.gov.ng/` is on `main`, the implementation PR does not seed that URL, does not set `approved_by` for it, and does not enable it. An agent-written licence file does not satisfy this gate. `approved_by=human:issue-201` is not a signed licence record.
@@ -208,7 +212,9 @@ These criteria bind the **implementation** PR. This spec PR only has to make the
 | `Contract-Awards` media search misses 2026 SUBEB PDF and `2020-ODSG-Contract.csv` | Also search `awards` / `CSV`, read homepage menu links, and pin the SUBEB URL |
 | Registration or request PDFs parsed as awards | Filename ignore list; required award headers |
 | Header spelling drift (`AN` vs `AND`, extra spaces, trailing empty columns) | Alias table in §4; skip file if required headers missing |
-| Malformed naira strings | Reject `15,757,878,54.80` with a fixture and store null, even though current `parse_naira_amount` accepts it. Null amount for `469,296,632.93k`. Never repair |
+| Malformed naira strings | Reject any grouping other than thousands of three, including `15,757,878,54.80` and `25,327,70.79`, even though current `parse_naira_amount` accepts those strings. Null amount for `469,296,632.93k`. Keep the raw string. Never repair |
+| Unredacted publisher fixtures committed | CI fixtures redact contact names, phones, and street addresses. Do not commit the unredacted 2019 CSV or the award PDFs |
+| SME ordinal date `25th March 2021` left null | Parse ordinal dates case-insensitively, including that SME form |
 | Combined contractor+address or entity+phone cells | Store published cell; do not invent a split |
 | Contact phones in published cells | Store with the source row; public display stays behind #232 |
 | Duplicate SME uploads | Document sha256 dedup; OCID includes filename for non-identical lists |
