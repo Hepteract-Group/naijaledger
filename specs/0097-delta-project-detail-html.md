@@ -1,4 +1,4 @@
-# Spec 0096 — Delta project-detail HTML loader
+# Spec 0097 — Delta project-detail HTML loader
 
 - **Epic / Issue**: E4 / E5 / [#204 spec: Delta project-detail HTML loader](https://github.com/Hepteract-Group/naijaledger/issues/204). Part of #4 and #5.
 - **Status**: In review
@@ -196,7 +196,7 @@ OCDS release (one per kept CNO):
 
 Spec PR (this change):
 
-- [ ] This file exists at `specs/0096-delta-project-detail-html.md` and follows `specs/TEMPLATE.md` sections.
+- [ ] This file exists at `specs/0097-delta-project-detail-html.md` and follows `specs/TEMPLATE.md` sections.
 - [ ] Spec names the list URL, the Referer rule, visible fields, CNO Reference as the printed id, and the commented contract-sum caveat.
 - [ ] Spec says the later loader leaves contract sum null when the rendered page does not show it, and that HTML comments are not a published amount.
 - [ ] Spec forbids seeding, approving, or enabling the Delta host until a founder-signed `docs/licences` record is on `main`.
