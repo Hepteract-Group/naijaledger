@@ -45,8 +45,12 @@ wait for that spec to merge.
   - Emit `flags` evidence for contradictions and consistency failures. Extend `ck_flags_rule`.
   - Record the budget-vs-payment comparison as a crosscheck row. Keep the existing
     `budget_payment_mismatch` flag rule as the only flag writer for that comparison in v1.
-  - Election adapter: when `result_crosschecks` exists, this adapter is the only writer
-    of channel-compare columns and `discrepancy`. Inequality and `overvote` stay on #58.
+  - Election adapter: writes `claim_assertions` and `claim_crosschecks`. When
+    `result_crosschecks` has the spec 0073 `check_kind` / `party_code` keys, #58 writes
+    channel-compare values and `status`. If a #58 row exists, this adapter attaches
+    claim-crosscheck ids, magnitudes, and provenance on `discrepancy` and does not
+    replace a #58 `mismatch`. The adapter may write the `data-model.md` rollup only
+    while those 0073 keys are absent. Inequality and `overvote` stay on #58.
     Do not add a second election discrepancy store.
   - Loader hooks for the v1 finance claim fields listed in §3.4.
   - Idempotent runner. Isolated test database only.
@@ -121,9 +125,9 @@ or agency match.
 
 Budget-line rows with `meta.document_role=comparison` (spec 0066) still emit assertions
 against the same natural key, for history. Same-claim budget compare, and
-`budget_payment_sum` subjects, use only lines with `status=active` (or unmarked) and
-`document_role=authoritative` (or unmarked), matching the live
-`budget_payment_mismatch` loader. A comparison-role figure is not a second publisher
+`budget_payment_sum` subjects, use only lines with explicit `status=active` and
+`document_role=authoritative`, matching the live `budget_payment_mismatch` loader.
+Unmarked rows are not included. A comparison-role figure is not a second publisher
 of the canonical Act claim.
 
 Payments: v1 has no cross-source payment identity (`source_ref` is unique per feed).
@@ -185,10 +189,16 @@ A `corroborate` result writes a `claim_crosschecks` row and **does not** open a 
 
 `result_crosschecks` is not on `main` yet. #55 owns that table. This spec does not create it.
 
-Channel-compare writer: this adapter is the only writer of channel-compare columns
-and `discrepancy` on `result_crosschecks`. #58 is the only writer of inequality
-results and `overvote`. If a row already exists, the adapter updates compare fields
-and leaves `overvote` unchanged. The adapter does not invent inequality rules.
+When `result_crosschecks` has the spec 0073 `check_kind` / `party_code` keys, #58
+writes channel-compare values and `status`. This adapter writes `claim_assertions`
+and `claim_crosschecks`. If a #58 channel row already exists, the adapter attaches
+claim-crosscheck ids, magnitudes, and provenance on `discrepancy` and does not
+replace a #58 `mismatch`. Inequality results and `overvote` stay on #58. The
+adapter does not invent inequality rules and does not change `overvote`.
+
+The adapter may write the `data-model.md` rollup only while those 0073 keys are
+absent. On that rollup path, the adapter writes channel columns, `discrepancy`,
+and mapped `status`, and leaves any existing `overvote` unchanged.
 
 When the table exists, the election adapter:
 
@@ -199,19 +209,23 @@ When the table exists, the election adapter:
 2. Run `compare_assertions` per party, using the election-channel independence rule
    in §3.2.
 3. If `result_crosschecks` has `check_kind` / `party_code` (unmerged spec 0073),
-   upsert those 0073 keys: `ec8a_vs_irev`, `ec8a_vs_collation`, `irev_vs_collation`,
-   per `party_code`. Otherwise upsert **one** rollup row per
+   do not write channel-compare values or `status`. If #58 already wrote a row for
+   `ec8a_vs_irev`, `ec8a_vs_collation`, or `irev_vs_collation` (per `party_code`),
+   attach claim-crosscheck ids, magnitudes, and provenance on that row's
+   `discrepancy`. Do not insert a duplicate 0073 row. Otherwise, while those 0073
+   keys are absent, upsert **one** rollup row per
    `(polling_unit_id, election_id)` using the sketched columns: `ec8a_value`,
    `irev_value`, `collation_value`, `overvote`, `discrepancy`, `status`.
 4. On the rollup path, channel columns store the vote total across parties for that
    channel when every party row for that channel is present; otherwise null.
 5. `discrepancy` holds per-party crosscheck ids, magnitudes, and provenance.
-6. Map status:
+6. On the rollup path, map status:
    - any party `contradict` → `mismatch`
    - else IReV missing and at least one other channel present → `missing_irev`
    - else every compared party `corroborate` → `match`
    - else `under_review` only if a human set it; the runner does not auto-clear
      `under_review`
+   On the 0073 path, leave #58 `status` unchanged.
 
 This spec does not wait for 0073 to merge. The 0073 branch is an adapter rule, not a
 schema this PR creates.
@@ -437,11 +451,16 @@ Extend `ck_flags_rule` to include `cross_source_contradiction` and
 - [ ] Election mapper: agreeing EC8A and collation with IReV absent maps to
       `missing_irev`; any party vote `contradict` maps to `mismatch`; full agreement maps
       to `match`. Per-party detail is in `discrepancy`. No second election discrepancy table.
-- [ ] When `result_crosschecks` has `check_kind` / `party_code`, the adapter upserts
-      `ec8a_vs_irev`, `ec8a_vs_collation`, and `irev_vs_collation` per `party_code`
-      and reads channel identity from `polling_unit_result_sheets.source`.
-- [ ] The adapter writes channel-compare columns and `discrepancy` only; it does not
-      write inequality results or change an existing `overvote` value.
+- [ ] When `result_crosschecks` has `check_kind` / `party_code`, the adapter writes
+      `claim_assertions` / `claim_crosschecks` and reads channel identity from
+      `polling_unit_result_sheets.source`. It does not write channel-compare values
+      or `status`. If a #58 row exists for `ec8a_vs_irev`, `ec8a_vs_collation`, or
+      `irev_vs_collation` per `party_code`, the adapter attaches claim-crosscheck
+      ids, magnitudes, and provenance on `discrepancy` and does not replace a #58
+      `mismatch`.
+- [ ] While those 0073 keys are absent, the adapter may write the `data-model.md`
+      rollup. It does not write inequality results or change an existing `overvote`
+      value.
 - [ ] When `result_crosschecks` is absent, `project_result_crosschecks` is a no-op and
       finance compares still run.
 - [ ] Inserting the new rule ids succeeds; an unknown rule id still fails `ck_flags_rule`.
@@ -454,7 +473,9 @@ Extend `ck_flags_rule` to include `cross_source_contradiction` and
 - **Duplicate budget flags** — budget-vs-payment stays on `budget_payment_mismatch`.
 - **Election schema lag** — adapter no-ops until #55 lands; mapper tests use fixtures.
 - **Shared INEC source_id** — official channels stay independent by channel + `sha256`.
-- **Two writers of `result_crosschecks`** — this adapter writes channel compare only;
+- **Two writers of `result_crosschecks`** — on the 0073 keys path, #58 writes
+  channel-compare values and `status`; this adapter attaches `discrepancy`. The
+  adapter writes the `data-model.md` rollup only while those keys are absent.
   #58 writes inequality / `overvote`.
 - **#93 / #90 field drift** — this spec defines `agreement` tokens and publishes
   agreement counts; #93 and #90 own scores and thresholds.
