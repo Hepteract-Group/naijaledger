@@ -71,7 +71,7 @@ still approve a mid-band claim after reading the evidence. Low-band claims are n
 offered as facts.
 
 `inferred` and `ambiguous` claims never auto-publish. They also cannot take the high
-band. `inferred` routes to mid at best, unless a force-low rule in §3.5 already
+band. `inferred` routes to mid at best, unless a force-low rule in §3.6 already
 applies. `ambiguous` routes to low.
 
 ### 3.2 What is scored
