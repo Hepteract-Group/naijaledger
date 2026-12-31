@@ -2,8 +2,8 @@
 
 - **Epic / Issue**: E2 / E5 / #197
 - **Status**: In review
-- **Author**: product-manager agent
-- **Needs human decision?**: no — table choice, source hosts, and not-a-payment rule are set below. Public UI stays a later design review.
+- **Author**: product-manager agent; aligned 2026-12-30 to the signed licence note
+- **Needs human decision?**: no — founder signed `docs/licences/faac-monthly-disbursement.md` as `human:founder-2026-12-30`. v1 uses the public OAGF FAAC PDFs only. NBS catalog 156 stays off until written agreement. Table is `faac_allocations`. Public UI stays a later design review.
 
 ## 1. Problem
 
@@ -11,13 +11,15 @@ Federation Account Allocation Committee (FAAC) monthly disbursement files are pu
 
 Derives from `SYSTEM_DESIGN.md` P1–P3 (preserve, provenance, no unverified claims) and `data-model.md` public-finance tables. Evidence: issue #197 bake-off (2026-10-01), re-probe 2026-12-17, and a further catalog check on 2026-12-18 (Europe/London). Column headers below were read from the OAGF `Disbursement-June-2026.pdf` text layer on 2026-12-18.
 
+Signed publisher decision: `docs/licences/faac-monthly-disbursement.md` (signed `human:founder-2026-12-30`). Use the public OAGF FAAC disbursement PDFs. Leave NBS catalog 156 off until NBS gives written agreement. This spec does not invent a reuse licence.
+
 This spec is separate from quarterly Budget Office reports (`specs/0059-quarterly-budget-implementation.md`). The two sources do not share a row shape, a natural key, or a publisher.
 
 ## 2. Scope & non-scope
 
 - **In scope**
-  - Seed two approved `ingest_role=catalog` sources: OAGF FAAC index (primary) and NBS microdata catalog 156 (lawful mirror / structured republish). Both use `fetch_method=http` and a monthly cadence.
-  - Discover every paginated OAGF catalog page and every NBS catalog download. Archive child PDF / ZIP / XLSX bytes with `fetch_records` and content-hash MinIO keys before parse.
+  - Seed one approved `ingest_role=catalog` source: the OAGF FAAC index. Use `fetch_method=http` and a monthly cadence.
+  - Discover every paginated OAGF catalog page. Archive every fetched OAGF FAAC catalog page, including `https://oagf.gov.ng/publications/faac-report/` and `/publications/faac-report/page/N/`, plus same-origin Disbursement PDF bytes, with `fetch_records` and content-hash MinIO keys before parse.
   - Walk WordPress pagination (`/publications/faac-report/page/N/`) until a page has no further FAAC disbursement child. Do not stop at the default `catalog_discovery_max_children` of 50; this catalog listed 86 PDFs on 2026-12-17 and still listed 2019 months on page 8 on 2026-12-18.
   - Normalize **printed** Table I federation-tier rows, Table II Federal Government / FCT-Abuja rows, and Table III state rows from an OAGF PDF into dedicated `faac_allocations`.
   - Store amounts as integer kobo. A printed dash is null. Parentheses are a printed negative. Thousands separators are stripped before kobo conversion.
@@ -27,7 +29,8 @@ This spec is separate from quarterly Budget Office reports (`specs/0059-quarterl
 - **Out of scope**
   - Writing FAAC rows as `payments`, `budget_lines`, tenders, awards, or contracts.
   - Table IV local-government council rows (printed, follow-up). Ecology detail tables after Table IV (follow-up).
-  - NBS XLSX as the v1 canonical mapper (archive the files; map later).
+  - Seeding or fetching NBS microdata catalog 156, including ZIP / PDF / XLSX children, until NBS gives written agreement (`docs/licences/faac-monthly-disbursement.md`).
+  - Using NBS files as a v1 canonical mapper or archive path.
   - Ministry of Finance FAAC download pages until a real disbursement leaf appears.
   - GIFMIS, Open Treasury, `gifmis.gov.ng`, PFM login, or any bypass (#331).
   - Public FAAC pages, nav, or `GET /v1/faac-allocations` (design before frontend).
@@ -38,13 +41,10 @@ This spec is separate from quarterly Budget Office reports (`specs/0059-quarterl
 
 ```text
 OAGF catalog https://oagf.gov.ng/publications/faac-report/
+  → archive catalog HTML (page 1 and /page/N/) with fetch_records + content-hash keys
   → paginate page/2 … last
   → child PDF under https://oagf.gov.ng/wp-content/uploads/…/Disbursement-*.pdf
-  → archive → documents
-
-NBS catalog https://microdata.nigerianstat.gov.ng/index.php/catalog/156
-  → ZIP / PDF / XLSX children
-  → archive only in v1
+  → archive PDF bytes → documents
 
 archived OAGF PDF
   → table extract (Docling or frozen grids in tests)
@@ -54,7 +54,7 @@ archived OAGF PDF
   → upsert faac_allocations + provenance_edges
 ```
 
-**Source roles.** OAGF is the statutory publisher. NBS states that FAAC data is “provided statutorily by OAGF, and reported by NBS.” When both hosts have the same allocation month, canonical rows come from the OAGF PDF. NBS bytes stay archived for a later structured mapper and for a month OAGF no longer lists.
+**Source roles.** OAGF is the statutory publisher and the only v1 host. NBS states that FAAC data is “provided statutorily by OAGF, and reported by NBS.” Redistribution of NBS materials needs NBS written agreement. v1 does not seed or fetch catalog 156. A month OAGF no longer lists stays unloaded until a later signed decision.
 
 **Month identity.** Catalog titles follow the **share** month (`Disbursement June, 2026`). The June 2026 sample PDF prints the **allocation** month as May 2026, shared in June 2026. The natural key uses the allocation year and month printed in the table title. If those months cannot be read, skip the document. Do not infer the allocation month from the filename.
 
@@ -62,9 +62,9 @@ archived OAGF PDF
 
 **Letter-spacing.** A naive text dump can split names. The mapper reassembles glyphs before matching a beneficiary. After reassembly, `beneficiary_name` keeps the printed letters (`ABIA` stays `ABIA`; do not rewrite to title case). A name that still cannot be read is skipped, not guessed.
 
-**Catalog allowlist.** A child is in scope when the URL path ends in `.pdf` and the catalog title or filename contains `Disbursement` (OAGF), or when the NBS catalog lists a FAAC disbursement ZIP/PDF/XLSX. Do not broaden `is_budget_appropriation_candidate`.
+**Catalog allowlist.** A child is in scope when the URL is same-origin on `oagf.gov.ng`, the path ends in `.pdf`, and the catalog title or filename contains `Disbursement`. Do not broaden `is_budget_appropriation_candidate`. Do not request `microdata.nigerianstat.gov.ng` or `nigerianstat.gov.ng`.
 
-**Fetch posture.** TLS verify on. Pace requests. Same-origin only. robots.txt on OAGF allows general crawl and disallows `/wp-admin/`. No login. No expired-TLS exception.
+**Fetch posture.** TLS verify on. Pace requests. Same-origin only on the OAGF host. robots.txt on OAGF allows general crawl and disallows `/wp-admin/`. No login. No expired-TLS exception. Do not seed or fetch NBS catalog 156. Archive every fetched catalog HTML page before parse, matching the signed note `docs/licences/faac-monthly-disbursement.md`.
 
 **Size.** FAAC PDFs observed so far are a few megabytes. Archive is not skipped for byte length. If a later FAAC file exceeds a new `faac_pdf_max_bytes` extract gate, archive still succeeds and extract records a skip.
 
@@ -208,20 +208,20 @@ Load the 36 state rows. Do not load the printed totals row as a state. `deductio
 | name | url | format | ingest_role | fetch_method | expected_cadence | category | jurisdiction |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | OAGF — FAAC monthly disbursement reports | `https://oagf.gov.ng/publications/faac-report/` | html | catalog | http | 30 days | budget | federal |
-| NBS — FAAC disbursement microdata | `https://microdata.nigerianstat.gov.ng/index.php/catalog/156` | html | catalog | http | 30 days | budget | federal |
 
-Implementation adds a `docs/licences/` note: public download, no login, licence phrase as read (or “no reuse-licence phrase found”).
+Do not seed NBS catalog 156. The signed licence note is `docs/licences/faac-monthly-disbursement.md`. Implementation follows that note. Do not invent a reuse licence. Enabling the OAGF source is a later implementation step; this spec refresh does not turn a source on.
 
-**Skip reasons:** `month_unreadable`, `table_missing`, `beneficiary_unreadable`, `amount_unreadable`, `not_oagf_primary`.
+**Skip reasons:** `month_unreadable`, `table_missing`, `beneficiary_unreadable`, `amount_unreadable`.
 
 **Provenance.** Each loaded row has a `provenance_edges` record with `subject_type=faac_allocation`, `subject_id` of the allocation row, `document_id`, `extraction_id`, and `page` when known.
 
 ## 5. Acceptance criteria (testable)
 
 - [ ] Catalog fixture HTML for OAGF page 1 yields at least one `Disbursement-*.pdf` URL; pagination fixture yields the next page URL.
+- [ ] A pagination fixture archives every fetched OAGF FAAC catalog HTML page, including `/publications/faac-report/` and `/publications/faac-report/page/N/`, with `fetch_records` and content-hash keys, as well as the same-origin Disbursement PDFs.
 - [ ] Discovery follows pagination until no further FAAC child; a 50-child default cap does not drop later months.
-- [ ] NBS catalog fixture yields at least one FAAC ZIP or XLSX URL; those children archive and do not write `faac_allocations` in v1.
-- [ ] Seeded OAGF and NBS sources use `fetch_method=http` and `expected_cadence` of 30 days.
+- [ ] Seeded FAAC source is OAGF only. It uses `fetch_method=http` and `expected_cadence` of 30 days. Catalog seed and fetch tests assert that NBS catalog 156 is absent and that no `microdata.nigerianstat.gov.ng` or `nigerianstat.gov.ng` URL is requested.
+- [ ] NBS catalog 156 is not seeded, fetched, or archived in v1.
 - [ ] `is_budget_appropriation_candidate` remains false for a FAAC disbursement title and URL.
 - [ ] Implementation commits either the June 2026 OAGF PDF fixture or a frozen extract that still contains letter-spaced names. Tests do not depend on a live download.
 - [ ] Frozen Table I grid yields the printed `FGN (see Table II)`, `State (see Table III)`, and `LGCs (see Table IV)` rows; Statutory, VAT, and Total map to `statutory_kobo`, `vat_kobo`, and `total_gross_kobo`.
@@ -234,7 +234,7 @@ Implementation adds a `docs/licences/` note: public download, no login, licence 
 - [ ] Each loaded row has a `provenance_edges` row with `subject_type=faac_allocation`, `document_id`, `extraction_id`, and `page` when known.
 - [ ] Loader writes zero `payments` and zero `budget_lines` rows.
 - [ ] Unreadable month or beneficiary skips with a recorded reason. No invented figure.
-- [ ] Fetch tests use fixtures only. TLS verify stays on. No GIFMIS / Open Treasury URL is requested.
+- [ ] Fetch tests use fixtures only. TLS verify stays on. No GIFMIS / Open Treasury / NBS catalog URL is requested.
 - [ ] Lint, typecheck, and tests pass.
 
 ## 6. Risks & mitigations
@@ -243,7 +243,7 @@ Implementation adds a `docs/licences/` note: public download, no login, licence 
 - **Two loaders mapping the same PDF differently** — the printed-column map above is the contract; unmapped columns stay unloaded.
 - **Mixing with payments** — dedicated table; loader tests assert `payments` count unchanged.
 - **Share month vs allocation month** — key on printed allocation month; skip if unread.
-- **NBS and OAGF double-count** — v1 canonical load is OAGF-only; NBS is archive.
+- **NBS redistribution terms** — v1 seeds and fetches OAGF only. NBS catalog 156 stays off until written agreement. Canonical rows never mix NBS bytes into `faac_allocations`.
 - **Catalog HTML weight / pagination** — raise the child cap for this source; pace GETs.
 - **Table layout drift across years** — skip unrecognized headers; bump `method_version` when the mapper widens.
 - **Stale provenance after a revised PDF** — reload rewires the current edge to the new document and extraction.
@@ -253,4 +253,4 @@ Implementation adds a `docs/licences/` note: public download, no login, licence 
 
 None blocking v1.
 
-Follow-ups (not this spec): Table IV LGC rows; NBS XLSX mapper; public FAAC journey after founder design review; LGA ecology tables; Table III deduction sub-columns.
+Follow-ups (not this spec): Table IV LGC rows; NBS catalog 156 after written agreement; public FAAC journey after founder design review; LGA ecology tables; Table III deduction sub-columns.
