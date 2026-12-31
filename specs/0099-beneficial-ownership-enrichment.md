@@ -39,10 +39,11 @@ Derives from `SYSTEM_DESIGN.md` §4.6 and §4.8, `data-model.md` (`party_relatio
   - Document the reserved `party_relationships.meta` keys a later ingest would use. Do not write those keys in v1.
   - Keep CAC BOR in the seed catalog as `search_ui` and `proposed`. Do not approve or enable it.
   - Keep NEITI documents library as the existing catalog source. That source is audit PDFs, not beneficial ownership.
-  - Add tests that fail if a later change fetches, archives, or parses CAC PSC, NEITI BO, OpenOwnership, or OpenCorporates ownership records, or writes ownership rows from those sources.
+  - Add tests that fail if a later change fetches, archives, or parses CAC PSC, NEITI BO, OpenOwnership, or OpenCorporates ownership records, including from a local path.
+  - Add tests that fail if v1 writes any `party_relationships` row with `owns`, `director_of`, or `significant_control`, writes any reserved ownership `meta` key, or creates `party_type=person` from ownership filings. Keep `same_address` and `associated` available for non-ownership uses. Do not key the ban only on `meta.source`.
   - Keep public party DTOs free of identifiers, addresses, and ownership fields until #232 is decided.
   - Keep graph projection free of ownership edges (`OWNED_BY` and similar) in v1.
-  - Align `docs/architecture/data-model.md` with the schema-only note if the later implementation PR touches that file.
+  - Add the schema-only note to `docs/architecture/data-model.md`.
 - **Out of scope**
   - This spec PR: no loader code, no fixture of a real PSC or BO record, no `catalog.py` change, no source enable, no licence file, no live Memgraph write, no `naijaledger_demo`, no public DTO change.
   - Ingest of CAC PSC, NEITI BO, OpenOwnership, or OpenCorporates in v1.
@@ -67,7 +68,7 @@ v1 (this spec)
   no fetch of ownership sources
   no ownership rows written
   graph stays as spec 0016
-  public party DTOs stay as spec 0023
+  public party JSON stays as the live DTO
   #232 still blocks public enrichment display
 
 later ingest (not v1; blocked)
@@ -88,7 +89,7 @@ later ingest (not v1; blocked)
 | OpenOwnership | do not ingest | No Nigeria beneficial-ownership dataset. Keep as a standard only if a later ingest needs BODS. |
 | OpenCorporates | do not ingest | Not a beneficial-ownership register. Nigeria coverage uncounted. ODbL share-alike does not match CC BY 4.0. |
 
-No v1 job, CLI, seed, or scheduler path may call those hosts for ownership enrichment. The seed catalog may keep the existing CAC BOR URL `https://bor.cac.gov.ng/` as a `search_ui` entry that stays `proposed`. That listing is not a fetch. A health probe of an unrelated approved source is out of this spec. Do not add a CAC BOR or NEITI BO health job in v1. Do not schedule `bor.cac.gov.ng` or `bo.neiti.gov.ng`.
+No v1 job, CLI, seed, or scheduler path may call those hosts for ownership enrichment. v1 also must not archive or parse CAC PSC, NEITI BO, OpenOwnership, or OpenCorporates ownership records, including from a local path. The seed catalog may keep the existing CAC BOR URL `https://bor.cac.gov.ng/` as a `search_ui` entry that stays `proposed`. That listing is not a fetch. A health probe of an unrelated approved source is out of this spec. Do not add a CAC BOR or NEITI BO health job in v1. Do not schedule `bor.cac.gov.ng` or `bo.neiti.gov.ng`.
 
 ### 3.2 Existing schema (keep)
 
@@ -120,7 +121,7 @@ Direction, reserved for a later ingest and unused in v1:
 | `same_address` | either party | the other party |
 | `associated` | either party | the other party |
 
-`same_address` already exists for non-ownership uses. The shared-address anomaly rule reads company `parties.address`, not `party_relationships` (`specs/0018-red-flag-rules.md`). v1 does not change that rule.
+`same_address` and `associated` stay available for non-ownership uses. v1 must not write `owns`, `director_of`, or `significant_control`. The shared-address anomaly rule reads company `parties.address`, not `party_relationships` (`specs/0018-red-flag-rules.md`). v1 does not change that rule.
 
 ### 3.3 Reserved `meta` keys (do not write in v1)
 
@@ -152,11 +153,11 @@ v1 writes no ownership datum, so it writes no ownership `provenance_edges`.
 A later ingest must:
 
 1. Archive raw bytes and write a `fetch_records` row before parse (P1).
-2. Attach provenance for every stored party and relationship (P2). Spec 0013 subject types today are `party`, `tender`, `award`, and `contract`. A later ingest spec must add `party_relationship` (or an equivalent subject) before any ownership row is stored.
+2. Attach provenance for every stored party and relationship (P2). Spec 0013 named subject types `party`, `tender`, `award`, and `contract`. Later loaders also use `payment` and `budget_line`. A later ingest spec must add `party_relationship` (or an equivalent subject) before any ownership row is stored.
 3. Enqueue `review_decisions` before any ownership fact is shown as public truth (P3).
 4. Keep public party DTOs unchanged until #232 records which enrichment fields may appear.
 
-v1 public party JSON stays as spec 0023: `id`, `party_type`, `canonical_name`, `aliases`, `roles`, `merged_into_id`, timestamps. No `identifiers`, `address`, raw `meta`, or ownership arrays.
+v1 public party JSON stays as the live DTO: `id`, `party_type`, `canonical_name`, `aliases`, `roles`, `merged_into_id`, `portal_class`, `portal_asset_range`, `portal_employee_count`, timestamps. Spec 0032 puts those portal fields on the public party DTO and forbids treating them as CAC beneficial ownership. The DTO still omits `identifiers`, `address`, raw `meta`, and ownership arrays.
 
 ### 3.5 Graph
 
@@ -164,13 +165,13 @@ Spec 0016 and `data-model.md` say ownership edges (`OWNED_BY` and similar) land 
 
 ### 3.6 Later implementation of this spec
 
-The later implementation PR is guardrails and docs, not ingest. It may:
+The later implementation PR is guardrails and docs, not ingest. It must:
 
 - Add tests listed in §5.
 - Add a short schema-only note to `docs/architecture/data-model.md`.
 - Leave `catalog.py` CAC BOR as `search_ui`.
 
-It must not fetch ownership hosts, write ownership rows, project ownership edges, or change public party DTOs.
+It must not fetch, archive, or parse ownership records, write ownership rows, project ownership edges, or change public party DTOs.
 
 ## 4. Data contracts / schemas
 
@@ -209,11 +210,12 @@ ingest_role = "search_ui"
 # seed apply leaves status proposed; search_ui is not in SEED_AUTO_APPROVE_ROLES
 ```
 
-Public party contract that later tests must keep (spec 0023):
+Public party contract that later tests must keep (live DTO; spec 0023 plus spec 0032 portal fields):
 
 ```text
 GET /v1/parties and party journey embeds
-  include: id, party_type, canonical_name, aliases, roles, merged_into_id, timestamps
+  include: id, party_type, canonical_name, aliases, roles, merged_into_id,
+           portal_class, portal_asset_range, portal_employee_count, timestamps
   exclude: identifiers, address, raw meta, owners, directors, psc, beneficial_owners
 ```
 
@@ -228,10 +230,11 @@ Spec PR (this change):
 Later implementation PR:
 
 - [ ] `party_relationships` still exists with the spec 0011 CHECK set and unique edge. No new ownership table.
-- [ ] A test fails if a fetcher, loader, job, or scheduler path requests `bor.cac.gov.ng`, `bo.neiti.gov.ng`, `bods-data.openownership.org`, `openownership.org`, or `api.opencorporates.com`. The seed catalog may still list `https://bor.cac.gov.ng/` as the proposed CAC BOR URL. That listing alone does not fail the test. `https://neiti.gov.ng/documents/all` is the existing NEITI documents library, not the BO portal, and is out of this check.
-- [ ] A test fails if a loader, normalizer, or seed job inserts `party_relationships` with `meta.source` in (`cac_psc`, `neiti_bo`) or creates `party_type=person` from a PSC/BO fixture.
+- [ ] A test fails if a fetcher, loader, job, or scheduler path requests `bor.cac.gov.ng`, `bo.neiti.gov.ng`, `bods-data.openownership.org`, `openownership.org`, `opencorporates.com`, or `api.opencorporates.com`. The seed catalog may still list `https://bor.cac.gov.ng/` as the proposed CAC BOR URL. That listing alone does not fail the test. `https://neiti.gov.ng/documents/all` is the existing NEITI documents library, not the BO portal, and is out of this check.
+- [ ] A test fails if v1 archives or parses CAC PSC, NEITI BO, OpenOwnership, or OpenCorporates ownership records, including from a local path, fixture, or unlisted host.
+- [ ] A test fails if v1 writes any `party_relationships` row with `owns`, `director_of`, or `significant_control`, writes any reserved ownership `meta` key from §3.3, or creates `party_type=person` from ownership filings. The ban is not keyed only on `meta.source`. `same_address` and `associated` stay available for non-ownership uses.
 - [ ] Seed apply leaves `CAC Beneficial Ownership Register` `proposed` with `ingest_role=search_ui`. Re-seed demotes it if a previous run approved it.
-- [ ] `GET /v1/parties` and party journey embeds still omit `identifiers`, `address`, raw `meta`, and any ownership array.
+- [ ] `GET /v1/parties` and party journey embeds stay as the live DTO, including `portal_class`, `portal_asset_range`, and `portal_employee_count`, and still omit `identifiers`, `address`, raw `meta`, and any ownership array.
 - [ ] `plan_finance_projection` emits no `OWNED_BY`, `DIRECTOR_OF`, or `SIGNIFICANT_CONTROL` relationship.
 - [ ] Tests use no live network and store no real PSC or BO personal data.
 - [ ] `docs/architecture/data-model.md` states that v1 writes no beneficial-ownership rows and that ownership graph edges stay after a later cleared ingest.
@@ -240,7 +243,8 @@ Later implementation PR:
 
 | Risk | Mitigation |
 | --- | --- |
-| An agent treats “schema-only” as permission to scrape a public PSC page | Spec forbids fetch of the four sources. Later tests fail on those hosts. |
+| An agent treats “schema-only” as permission to scrape a public PSC page | Spec forbids fetch of the four sources. Later tests fail on those hosts, and on archive or parse of those records from a local path. |
+| A later change writes ownership edges with empty meta or another `meta.source` | Later tests fail on `owns`, `director_of`, `significant_control`, reserved ownership `meta` keys, and person rows from ownership filings. |
 | CAC BOR is approved because it is already in the seed catalog | `search_ui` stays `proposed`. Later seed test. |
 | Portal Class / Employee copied into ownership fields | Out of scope. Spec 0032 already forbids treating those fields as CAC beneficial ownership. |
 | Personal data from a future lookup lands in fixtures | Later tests must not store real PSC or BO records. |
