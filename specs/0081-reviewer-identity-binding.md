@@ -3,7 +3,7 @@
 - **Epic / Issue**: E8.x / #126 (part of closed epic #8)
 - **Status**: Draft
 - **Author**: agent
-- **Needs human decision?**: yes — the founder has not picked the auth mechanism. Label #126 `needs-human`. Implementation waits on that pick (§7).
+- **Needs human decision?**: yes — the founder picked option **D** (operator session login) as the identity mechanism. Remaining §7 questions stay open: whether option **C** ships with identity binding, whether MVP identity is founder-only, and whether a decide HTTP route lands in #126 or waits for #102. Do not implement login in this spec PR.
 - **Successor to**: the v1 service-layer prefix guard in `specs/0022-review-decisions.md`
 
 ## 1. Problem
@@ -12,24 +12,25 @@ Spec 0022 implemented the P3 publication gate (`SYSTEM_DESIGN.md` §2 P3, §4.10
 
 Issue #126: before treating publication as a real human act, bind `reviewer` to an authenticated identity so a raw service call cannot spoof the gate. Specs 0023, 0027, and 0038 defer that binding here. Spec 0062 already names an authenticated review path for quarantine PII and leaves the mechanism undefined.
 
-Founder record on #63 (7 Jul 2026): pre-publication review is **founder-only for MVP**. That names who may review. It does not name how that person authenticates.
+Founder record on #63 (7 Jul 2026): pre-publication review is **founder-only for MVP**. That names who may review. Whether that MVP identity rule still holds is still open (§7).
 
-This spec names the auth options, requires fail-closed behaviour for every option, and leaves the mechanism pick as an open question.
+This spec names the auth options and requires fail-closed behaviour. The founder picked option **D**, operator session login, to bind `review_decisions.reviewer`. Options **A**, **B**, and **E** are not chosen. Option **C** is not an identity mechanism; whether it ships with **D** stays open.
 
 ## 2. Scope & non-scope
 
 - **In scope**
-  - Name candidate auth mechanisms for binding `review_decisions.reviewer` (§3.2).
-  - Fail-closed rules that apply after a mechanism is chosen, and until then (§3.3).
+  - Name candidate auth mechanisms for binding `review_decisions.reviewer` (§3.2). Record the founder pick of option **D**.
+  - Fail-closed rules that apply to option **D**, including while remaining §7 questions are open (§3.3).
   - Service contract: human `decide_review` writes `reviewer` only from the authenticated identity (§4).
   - Keep spec 0022 prefix bans for `approve_publish`, pending uniqueness, and the publish-gate rule.
-  - Supersede spec 0022 §3.4’s allowance of `system:` on `decide_review` for `reject` and `needs_more_evidence`. Human `decide_review` takes only an authenticated `human:` identity. Keep the failed-verification enqueue insert of `needs_more_evidence` with `reviewer='system:verification'`. The later implementation PR updates spec 0022 §3.4 and `engine/tests/test_e8_agents_review.py` `test_system_needs_more_evidence_via_decide`. Do not pick an auth mechanism to close this.
+  - Supersede spec 0022 §3.4’s allowance of `system:` on `decide_review` for `reject` and `needs_more_evidence`. Human `decide_review` takes only an authenticated `human:` identity from option **D**. Keep the failed-verification enqueue insert of `needs_more_evidence` with `reviewer='system:verification'`. The later implementation PR updates spec 0022 §3.4 and `engine/tests/test_e8_agents_review.py` `test_system_needs_more_evidence_via_decide`.
   - Testable acceptance criteria for the later implementation PR.
   - Point #102 (admin portal) and spec 0062 at this identity contract; do not build those UIs here.
 
 - **Out of scope**
-  - Implementing any mechanism in this spec PR.
-  - Picking the mechanism. That is a founder decision (§7).
+  - Implementing any mechanism in this spec PR, including operator session login.
+  - Re-opening the identity-mechanism pick. The founder chose **D** (§7).
+  - Deciding whether option **C** ships with **D**, whether MVP identity is founder-only, or whether a decide HTTP route lands in #126.
   - Admin portal IA, jobs UI, or a public citizen login (#102).
   - Separate Postgres read role for the public API (#129).
   - Legal/FOI workflow (#63) beyond the founder-only MVP reviewer set.
@@ -55,9 +56,9 @@ There is no review session, no reviewer login, and no reviewer DB role. Engine a
 
 `human:…` prefixes in tests and the 12 Dec 2026 founder publish (`human:founder-2026-12-12`) are naming conventions. They are not authentication.
 
-### 3.2 Auth options (founder pick required)
+### 3.2 Auth options (founder picked D)
 
-Every option below can satisfy #126 only if §3.3 holds. This spec does **not** select one.
+Every option below can satisfy #126 only if §3.3 holds. The founder picked option **D**, operator session login, as the identity mechanism. **A**, **B**, and **E** are not chosen. **F** stays out of scope. **C** is a complementary DB grant, not a person identity; whether it ships with **D** stays open.
 
 | Id | Mechanism | What `reviewer` stores | Fits founder-only MVP | Residual hole if used alone |
 | --- | --- | --- | --- | --- |
@@ -68,21 +69,21 @@ Every option below can satisfy #126 only if §3.3 holds. This spec does **not** 
 | **E** | Reverse-proxy identity (SSO in front of an internal route) | proxy-asserted subject, trusted only from the configured proxy | Yes, ops-dependent | Spoofed identity headers if the app trusts the wrong hop |
 | **F** | Public citizen login | — | No | Out of scope. Do not invent a public login for this ticket |
 
-Spec 0022 named the follow-up “authenticated session / DB role”. Options **C**, **D**, and **E** match that wording. Issue #126 asks to bind `reviewer` to an authenticated identity and leaves the mechanism open. Options **A** and **B** match founder-only MVP with less surface. A later implementation may combine an identity option (**A**, **B**, **D**, or **E**) with **C**, so the stored reviewer names the person and the public-API credential cannot write decisions. Whether **C** ships with the identity mechanism stays a founder question (§7).
+Spec 0022 named the follow-up “authenticated session / DB role”. The founder picked **D** for the session identity. Issue #126 asked to bind `reviewer` to an authenticated identity. A later implementation uses **D** so the stored reviewer names the person from the operator session. It may also ship **C**, so the public-API credential cannot write decisions. Whether **C** ships with **D** stays a founder question (§7). This spec PR does not implement login.
 
-Partner-export tokens (`API_PARTNER_EXPORT_TOKENS`) stay a partner read credential. They must not become reviewer identity unless the founder explicitly reuses that pattern under **A** or **B** with a separate secret and a separate map.
+Partner-export tokens (`API_PARTNER_EXPORT_TOKENS`) stay a partner read credential. They must not become reviewer identity.
 
 ### 3.3 Fail closed
 
-Until the founder picks a mechanism, and after that pick whenever verification cannot complete:
+The identity mechanism is **D**. Until remaining §7 questions close, and after that whenever session verification cannot complete:
 
 1. **No silent success.** Missing, expired, unknown, or unset credentials deny the decide. The row stays `pending`. `is_approved_for_publish` stays false for that attempt.
 2. **No fallback to a caller string.** `decide_review` must not accept a free-text `reviewer` as proof of a human. The stored `reviewer` comes only from the authenticated identity.
-3. **Unset configuration denies.** If the chosen mechanism’s secrets, identity map, session key, or trusted-proxy settings are empty, human decide refuses. Local development does not get an implicit `human:` bypass in the production code path.
-4. **HTTP, if added, returns 401** for unauthenticated or invalid credentials. Empty token lists behave like partner export: every request is unauthorized. No 200 with a guessed reviewer.
+3. **Unset configuration denies.** If option **D** session secrets or session-key settings are empty, human decide refuses. Local development does not get an implicit `human:` bypass in the production code path.
+4. **HTTP, if added, returns 401** for unauthenticated or invalid session credentials. No 200 with a guessed reviewer. Whether a decide HTTP route lands in #126 or waits for #102 stays open (§7).
 5. **Prefix bans stay, and spec 0022 §3.4’s `system:` decide allowance is superseded.** Even with a valid identity, `agent:` and `system:` identities cannot `approve_publish`. After this spec, `decide_review` also rejects `system:` (including `system:verification`) for `reject` and `needs_more_evidence`. `system:verification` remains allowed only on the existing failed-verification enqueue insert, not as a `decide_review` caller. The later implementation PR updates spec 0022 §3.4 and `test_system_needs_more_evidence_via_decide`.
 6. **Agents still enqueue only.** Agents and services may create `pending` rows. They may not mint a human identity.
-7. **Proxy headers are ignored unless option E is chosen and the immediate peer is the configured proxy.** Untrusted `X-Forwarded-*` or identity headers never authenticate a reviewer (same posture as spec 0024’s default `api_trust_forwarded_for=false`).
+7. **Proxy headers are ignored.** Option **E** was not chosen. Untrusted `X-Forwarded-*` or identity headers never authenticate a reviewer (same posture as spec 0024’s default `api_trust_forwarded_for=false`).
 8. **Public `/v1` stays unauthenticated and write-free** for review decisions. A decide route, if added, is not part of the public catalog.
 9. **Raw SQL residual.** Identity binding closes service-call spoofing. The shared writer `naijaledger` can still INSERT or UPDATE `review_decisions` until option **C** (or equivalent GRANT/REVOKE) is also in place. Closing that hole has to cover INSERT or UPDATE that writes `approve_publish`, not only UPDATE of an already decided row. Implementation must not claim the DB hole is closed unless **C** (or that equivalent split) shipped. Whether **C** ships with identity binding stays open (§7).
 
@@ -90,9 +91,9 @@ Until the founder picks a mechanism, and after that pick whenever verification c
 
 ```text
 caller
-  → authenticator for the chosen option (§3.2)
+  → option D operator session authenticator (§3.2)
   → fail closed (§3.3) if identity cannot be proved
-  → ReviewerIdentity { id: "human:<stable-id>", mechanism: A|B|D|E }
+  → ReviewerIdentity { id: "human:<stable-id>", mechanism: D }
   → decide_review(..., identity)   # no caller-supplied reviewer
   → store reviewer = identity["id"]
   → existing spec 0022 transition + story materialize rules
@@ -119,7 +120,7 @@ from uuid import UUID
 
 from sqlalchemy.engine import Connection
 
-ReviewerMechanism = Literal["A", "B", "D", "E"]  # C is a DB grant, not a person id
+ReviewerMechanism = Literal["D"]  # founder pick; C is a DB grant, not a person id
 
 class ReviewerIdentity(TypedDict):
     id: str            # non-empty; must start with "human:"; must not start with "agent:" or "system:"
@@ -139,9 +140,9 @@ def decide_review(
     """Write reviewer = identity["id"]. Reject if identity is missing or not human:."""
 ```
 
-Exact credential type depends on the founder pick (bearer string, session, or proxy assertion). The implementation PR fills that in after §7 is closed. Until then, no code change.
+The credential is an operator session (cookie or OIDC), as option **D** already named. This spec PR does not implement login and does not pick cookie versus OIDC. The implementation PR fills session wiring after the remaining §7 questions close. Until then, no code change.
 
-Env names are chosen in the implementation PR after the pick. Secrets stay in `.env` / a secret manager. `.env.example` gets placeholder names only.
+Env names are chosen in the implementation PR. Secrets stay in `.env` / a secret manager. `.env.example` gets placeholder names only.
 
 If option **C** ships: human decide is an UPDATE of a `pending` row. The reviewer role may be granted that decide-UPDATE. The engine writer must keep INSERT of pending rows, UPDATE of pending `meta`, and INSERT of `system:verification` decided rows. Closing the SQL hole also has to cover INSERT or UPDATE that writes `approve_publish`. Revoke those decide writes from the public-API role once #129 exists. Local default user `naijaledger` is documented as a residual until that split is real. Whether **C** ships with the identity mechanism stays a founder question.
 
@@ -149,9 +150,9 @@ Identity strings: stable operator id, prefix `human:`. Do not store email or oth
 
 ## 5. Acceptance criteria (testable)
 
-These apply to the later implementation PR, after the founder closes §7. This spec PR adds the document only.
+These apply to the later implementation PR, after the founder closes the remaining §7 questions. This spec PR adds the document only. It does not implement login.
 
-- [ ] Founder pick of mechanism (A–E, and whether C is also required) is recorded on #126 before implementation merges.
+- [ ] Founder pick of option **D** (operator session login) is recorded. Remaining §7 questions — whether **C** ships with **D**, whether MVP identity is founder-only, and whether a decide HTTP route lands in #126 — are closed on #126 before implementation merges.
 - [ ] `decide_review` for a human decision takes `ReviewerIdentity` and writes `reviewer` from `identity["id"]`. A caller-supplied free-text reviewer is not accepted as authority.
 - [ ] Missing, blank, unknown, or expired credentials raise / 401 and leave the row `pending`.
 - [ ] With the mechanism’s configuration unset or empty, human decide fails closed.
@@ -161,7 +162,8 @@ These apply to the later implementation PR, after the founder closes §7. This s
 - [ ] Failed-verification enqueue still records `system:verification` + `needs_more_evidence` and still cannot produce `approve_publish`.
 - [ ] Agents can still `enqueue_review` pending rows without a reviewer identity.
 - [ ] If a decide HTTP route exists: unauthenticated request is 401; public `/v1` catalog still has no review write.
-- [ ] Partner-export bearer tokens do not authenticate a reviewer unless the founder explicitly chose that reuse.
+- [ ] Partner-export bearer tokens do not authenticate a reviewer.
+- [ ] A successful human decide authenticates through option **D** operator session login. Options **A**, **B**, and **E** are not used.
 - [ ] Untrusted forwarded or identity headers do not authenticate a reviewer.
 - [ ] Logs of failed auth include a reason code and omit secrets, tokens, and cookies.
 - [ ] Tests use an isolated test database. They do not write `naijaledger_demo` or live Memgraph.
@@ -172,20 +174,21 @@ These apply to the later implementation PR, after the founder closes §7. This s
 
 - **Caller-string spoofing** — current hole. Close it by taking `reviewer` only from authenticated identity; fail closed.
 - **Shared DB writer can still forge SQL** — remains until option C (or equivalent grants). Decide updates a `pending` row. A raw INSERT or UPDATE can still write `approve_publish`. Spec 0022 already noted the DB does not enforce the human gate. Do not claim otherwise. Whether C ships with identity binding stays open.
-- **Founder-only MVP vs multi-reviewer later** — options A and D/E can start with one identity. Do not build a public user table for citizens.
+- **Founder-only MVP vs multi-reviewer later** — option **D** can start with one session identity. Whether that identity is founder-only stays open. Do not build a public user table for citizens.
+- **Session login surface** — **D** needs an operator session. This spec PR does not implement login. Whether decide HTTP lands in #126 or waits for #102 stays open.
 - **Token in logs or git** — same rule as other secrets. Fingerprint like partner export if a token id must be logged.
 - **#102 / spec 0062 drift** — those tickets must reuse this identity contract. They must not add a second reviewer string convention.
 - **Stories already published** under `human:founder-2026-12-12` stay published. This ticket hardens future decides; it does not unpublish history.
 
 ## 7. Open questions
 
-Blocking. Implementation must not start until the founder answers. Label #126 `needs-human`.
+The founder picked option **D**. Remaining questions below stay blocking. Implementation must not start until the founder answers them. This spec PR does not implement login.
 
 | Question | Answer | Status |
 | --- | --- | --- |
-| Which auth mechanism binds `review_decisions.reviewer`? Options: **A** shared operator bearer, **B** per-reviewer bearers, **C** Postgres reviewer role, **D** operator session login, **E** reverse-proxy SSO. **F** public citizen login is out of scope. | | Open |
+| Which auth mechanism binds `review_decisions.reviewer`? Options: **A** shared operator bearer, **B** per-reviewer bearers, **C** Postgres reviewer role, **D** operator session login, **E** reverse-proxy SSO. **F** public citizen login is out of scope. | **D** operator session login. **A**, **B**, and **E** are not chosen. **C** is not the identity mechanism. **F** stays out of scope. | Closed |
 | Must option **C** (reviewer DB role / GRANT split) ship in the same implementation as the identity mechanism, or may identity binding land first with the SQL residual documented? | | Open |
 | For MVP, is the only allowed human identity the founder (`human:founder` or equivalent), matching #63 founder-only review? | | Open |
 | May a decide HTTP route land in #126, or must decide stay a service/CLI call until #102 admin auth exists? | | Open |
 
-Non-blocking: display names vs stable ids; token rotation runbook; whether `meta.auth_mechanism` is required on every new decide.
+Non-blocking: display names vs stable ids; session cookie versus OIDC within **D**; token rotation runbook; whether `meta.auth_mechanism` is required on every new decide.
