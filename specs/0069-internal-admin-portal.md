@@ -28,18 +28,25 @@ Derives from `docs/architecture/ROADMAP.md` E10.x (`#102`), `SYSTEM_DESIGN.md` �
 - **In scope (v1)**
   - Operator-only HTTP API under `/ops/v1`, fail-closed when the operator gate is
     unconfigured, missing, or invalid.
-  - Jobs queue: list/filter by status, kind, and source; show last error and attempts;
-    actions **requeue**, **run-now**, **reclaim stale**.
+  - Rate limit on `/ops/v1`, including failed auth. Separate from the public `/v1`
+    limiter unless that middleware is explicitly extended to cover `/ops/v1`.
+  - Jobs queue: list/filter by status, kind, and source; show last error, attempts,
+    and stored `result`; actions **requeue**, **run-now**, **reclaim stale**.
+  - Cadence enqueue (`enqueue_due_fetch_jobs`) skips a source that already has a
+    `queued` or `running` `fetch_source` job, including a manual one. At most one
+    active `fetch_source` job per source.
   - Sources list and health for operators, including statuses the public catalog hides
     by default (`proposed`, `retired`) and fields the public DTO omits
     (`last_fetched_at`, `last_success_hash`, `schema_fingerprint`).
   - Extraction quarantine: counts and a list of `extractions.status = 'quarantined'`
     rows, with the recorded reason.
-  - Review queue: **read-only** list of pending `review_decisions` so an operator can
-    see what is waiting. `approve_publish` stays on the existing service path until
+  - Review queue: **read-only** paged list of pending `review_decisions` so an operator
+    can see what is waiting. `approve_publish` stays on the existing service path until
     `#126` binds reviewer identity.
-  - Internal web UI at `/ops`, not linked from public civic nav. Information architecture
-    only; pixels wait on founder design review before frontend implementation.
+  - Dashboard summary counts for `/ops`.
+  - Internal web UI at `/ops`, outside `AppShell`, not linked from public civic nav.
+    Information architecture only; pixels wait on founder design review before
+    frontend implementation.
   - Tests on a fixture database. No live network. No live Memgraph write. Do not use
     `naijaledger_demo`.
 - **Out of scope**
@@ -54,6 +61,7 @@ Derives from `docs/architecture/ROADMAP.md` E10.x (`#102`), `SYSTEM_DESIGN.md` �
     jobs / quarantine / review on the public OpenAPI catalog.
   - Running fetch or normalize inside an HTTP request. The worker still claims jobs.
   - Memgraph, MinIO admin, or production deploy topology beyond “not anonymously public.”
+  - Editing `specs/README.md`.
 
 ## 3. Design
 
@@ -61,7 +69,7 @@ Derives from `docs/architecture/ROADMAP.md` E10.x (`#102`), `SYSTEM_DESIGN.md` �
 
 ```text
 Public civic UI (AppShell)          Internal operator UI
-  /, /explore, /sources, …           /ops  (no public nav link)
+  /, /explore, /sources, …           /ops  (SPA; no public nav; outside AppShell)
          │                                    │
          ▼                                    ▼
   GET /v1/...  (no operator gate)    /ops/v1/...  (operator gate, fail closed)
@@ -74,10 +82,12 @@ Public civic UI (AppShell)          Internal operator UI
 `/ops/v1` is excluded from the public OpenAPI document (`include_in_schema=False`).
 Public `/v1` must not grow jobs, `last_error`, quarantine payloads, or review rows.
 
-The operator UI is a separate route tree in the existing web app. It does not use
-`AppShell` civic nav. Vite may proxy `/ops` the same way it proxies `/api` locally.
-Exact pixels are not this spec. Founder reviews the IA / wireframes before frontend
-implementation.
+The operator UI is a separate SPA route tree (`/ops`, `/ops/jobs`, `/ops/sources`,
+`/ops/quarantine`, `/ops/review`). It is **not** wrapped in `AppShell`. Vite must
+**not** proxy `/ops` itself: that path is the operator UI. Proxy only the engine
+API: `/ops/v1` to the engine, or `/api/ops/v1` with the same `/api` rewrite the
+civic app already uses (`/api` stripped, leaving `/ops/v1`). Exact pixels are not
+this spec. Founder reviews the IA / wireframes before frontend implementation.
 
 ### 3.2 Operator-only gate (proposed; mechanism open)
 
@@ -108,6 +118,23 @@ Memgraph.
 Until the mechanism is chosen, this spec does **not** name a header, cookie, env
 var, or identity provider as decided. Implementation may not ship a guessed login.
 
+### 3.2.1 Rate limit
+
+Today the engine limiter applies only to `/v1` and `/v1/*`
+(`is_v1_path` in `engine/src/naijaledger/api/rate_limit.py`). `/ops/v1` would skip
+that limiter.
+
+v1 requires a rate limit on every `/ops/v1` request, **including** requests that
+later fail the operator gate (`401`). A burst over the limit returns `429` with
+`Retry-After`. Failed auth still consumes the budget, so credential guessing is
+bounded if a later mechanism uses a shared secret.
+
+Do **not** rely on the public `/v1` limiter unless this spec’s implementation
+explicitly extends `is_v1_path` (or equivalent) to `/ops/v1`. Preferred: a
+dedicated operator limiter, keyed by client IP the same way as the public limiter
+(`client_key`), default **60 requests per 60 seconds**. The public
+`API_RATE_LIMIT_PER_MINUTE` budget stays for civic `/v1` traffic.
+
 ### 3.3 Jobs
 
 Reuse `jobs` rows as stored. Kinds today: `fetch_source`, `normalize_load`. Statuses:
@@ -120,18 +147,32 @@ Source filter:
 - `fetch_source`: `jobs.subject_id = sources.id`
 - `normalize_load`: `jobs.subject_id = documents.id`, then `documents.source_id`
 
+**One active fetch per source.** `jobs` is unique only on `idempotency_key`. Cadence
+keys are `fetch_source:{source_id}:{due_bucket}` (spec 0010). Manual keys are
+`fetch_source:{source_id}:manual:{uuid}`. Those keys are different strings, so the
+unique constraint on `idempotency_key` still allows both rows.
+
+Invariant: a source may have **at most one** `fetch_source` row in `queued` or
+`running` at a time.
+
+- `enqueue_due_fetch_jobs` must skip a due source that already has such a row,
+  including a manual run-now job. Cadence keys still apply when no active fetch
+  exists.
+- Source run-now must refuse when such a row already exists (`409`).
+
 Actions (all operator-gated; none run the worker in-process):
 
 | Action | Allowed when | Effect |
 | --- | --- | --- |
 | Requeue | `dead` | `status=queued`, `attempts=0`, `run_after=now`, clear lock fields. Keep `last_error` until the next failure overwrites it. |
 | Run-now (job) | `queued` | Set `run_after=now` so the worker can claim it. No-op success if already due. |
-| Run-now (source) | source exists; no `queued` or `running` `fetch_source` job for that source | Insert `fetch_source` with idempotency key `fetch_source:{source_id}:manual:{uuid}`. Distinct from the cadence key in 0010. |
+| Run-now (source) | `sources.status = 'approved'`; no `queued` or `running` `fetch_source` job for that source | Insert `fetch_source` with idempotency key `fetch_source:{source_id}:manual:{uuid}`. Distinct from the cadence key in 0010. |
 | Reclaim stale | always | Call existing `reclaim_stale_jobs`. Return the reclaimed count. |
 
 Reject with `409` when the action does not match the row (for example requeue of
-`running` or `succeeded`, or run-now of `dead` — use requeue for `dead`). Reject
-with `404` when the job or source id is unknown.
+`running` or `succeeded`, run-now of `dead` — use requeue for `dead`, or source
+run-now of `proposed` or `retired`). Reject with `404` when the job or source id
+is unknown. Source run-now of a missing source is `404`, not `409`.
 
 List default order: `updated_at DESC`, then `id DESC`. Pagination reuses the public
 `limit` / `offset` helpers (`limit` default 50, max 200).
@@ -140,11 +181,13 @@ List default order: `updated_at DESC`, then `id DESC`. Pagination reuses the pub
 
 Operator list shows every `sources.status` unless filtered. Columns: id, name, url,
 jurisdiction, region, category, status, `health_status`, `last_fetched_at`,
-`expected_cadence`, `last_success_hash`, `schema_fingerprint`, `ingest_role`.
-Do not invent health. Show the stored `health_status`
-(`healthy|degraded|down|tls_expired|unknown`).
+`expected_cadence`, `last_success_hash`, `schema_fingerprint`, `ingest_role`,
+`reliability_score`. Do not invent health. Show the stored `health_status`
+(`healthy|degraded|down|tls_expired|unknown`). `reliability_score` is the stored
+non-null numeric (column default `0`).
 
-v1 is read-only for sources. Approving a proposed source stays `#21`.
+v1 is read-only for sources. Approving a proposed source stays `#21`. Listing a
+`proposed` or `retired` source is allowed; fetching it from the portal is not.
 
 ### 3.5 Extraction quarantine
 
@@ -159,20 +202,24 @@ Do not return archive bytes. Do not loosen Magika thresholds from this portal.
 
 ### 3.6 Review (read-only in v1)
 
-`GET` pending rows via existing `list_pending_reviews`. Show id, `subject_type`,
-`subject_id`, `created_at`, and `meta` only as already stored. No decide buttons
-in v1. `#126` remains the ticket that binds `reviewer` to an authenticated
-identity before publication writes.
+Pending rows come from `review_decisions` where `decision = 'pending'`. Today
+`list_pending_reviews` takes only `limit` (default 100) and has no `offset` or
+`total`. v1 extends or wraps that helper so the operator list accepts `limit` and
+`offset` and returns `total`. Default order stays `created_at ASC`.
+
+Show id, `subject_type`, `subject_id`, `created_at`, `updated_at`, and `meta` only
+as already stored. No decide buttons in v1. `#126` remains the ticket that binds
+`reviewer` to an authenticated identity before publication writes.
 
 ### 3.7 UI information architecture (not pixels)
 
 | Route | Contents |
 | --- | --- |
-| `/ops` | Counts: queued jobs, dead jobs, sources not `healthy`, quarantined extractions, pending reviews. Links to the four lists. If the gate is unconfigured or the request is unauthorized, show that state only. |
-| `/ops/jobs` | Filterable table. Row actions: requeue, run-now, reclaim stale. Show `last_error` and `attempts`. |
-| `/ops/sources` | Filter by status and `health_status`. Show last fetch time. |
+| `/ops` | Counts from `GET /ops/v1/summary`: queued jobs, dead jobs, sources not `healthy`, quarantined extractions, pending reviews. Links to the four lists. If the gate is unconfigured or the request is unauthorized, show that state only. |
+| `/ops/jobs` | Filterable table. Row actions: requeue, run-now, reclaim stale. Show `last_error`, `attempts`, and `result` when present. |
+| `/ops/sources` | Filter by status and `health_status`. Show last fetch time. Source run-now only for `approved`. |
 | `/ops/quarantine` | Counts + quarantined list with reason. |
-| `/ops/review` | Pending review list. No publish action. |
+| `/ops/review` | Paged pending review list. No publish action. |
 
 Empty states say the list is empty. They do not invent rows. Operator copy is
 plain operational English, not civic landing copy.
@@ -197,6 +244,7 @@ class OperatorJob(BaseModel):
     locked_at: datetime | None
     locked_by: str | None
     last_error: str | None
+    result: dict[str, Any] | None  # stored jobs.result; null until success
     created_at: datetime
     updated_at: datetime
 ```
@@ -209,7 +257,7 @@ Public `PublicSource` fields plus:
 last_fetched_at: datetime | null
 last_success_hash: str | null
 schema_fingerprint: str | null
-reliability_score: float | null
+reliability_score: float  # stored NOT NULL numeric; default 0
 ```
 
 ### 4.3 Quarantine
@@ -231,7 +279,27 @@ class OperatorQuarantineRow(BaseModel):
     created_at: datetime
 ```
 
-### 4.4 HTTP (all under the operator gate)
+### 4.4 Summary and pending review
+
+```python
+class OperatorSummary(BaseModel):
+    queued_jobs: int
+    dead_jobs: int
+    sources_not_healthy: int  # sources.health_status <> 'healthy'
+    quarantined_extractions: int
+    pending_reviews: int
+
+class OperatorPendingReview(BaseModel):
+    id: UUID
+    subject_type: str
+    subject_id: UUID
+    decision: Literal["pending"]
+    meta: dict[str, Any] | None
+    created_at: datetime
+    updated_at: datetime
+```
+
+### 4.5 HTTP (all under the operator gate and the `/ops/v1` rate limit)
 
 ```text
 GET  /ops/v1/jobs?status=&kind=&source_id=&limit=&offset=
@@ -244,12 +312,20 @@ GET  /ops/v1/sources?status=&health_status=&limit=&offset=
 GET  /ops/v1/quarantine/counts
 GET  /ops/v1/quarantine?limit=&offset=
 GET  /ops/v1/reviews/pending?limit=&offset=
-GET  /ops/v1/summary    # dashboard counts
+GET  /ops/v1/summary
 ```
 
-List responses use the existing page shape: `items`, `limit`, `offset`, `total`.
+List responses reuse the existing public page shape: `items`, `limit`, `offset`,
+`count` (page length), and `total` (filtered archive size). Same helper as
+`page_response`.
 
-### 4.5 Service helpers to add (functional)
+`GET /ops/v1/jobs/{job_id}` returns `200` with `OperatorJob`, or `404` when the id
+is unknown.
+
+`GET /ops/v1/summary` returns `OperatorSummary`. Counts are store counts, not
+invented.
+
+### 4.6 Service helpers to add (functional)
 
 ```python
 def list_jobs(connection, *, status=None, kind=None, source_id=None, limit, offset) -> list[Job]: ...
@@ -257,10 +333,16 @@ def count_jobs(...) -> int: ...
 def requeue_dead_job(connection, job_id, *, now) -> Job: ...
 def run_job_now(connection, job_id, *, now) -> Job: ...
 def enqueue_manual_fetch(connection, source_id, *, now) -> Job: ...
+    # 404 if source missing; 409 if status != approved or an active fetch_source exists
+def source_has_active_fetch(connection, source_id) -> bool: ...
 def quarantine_counts(connection) -> QuarantineCounts: ...
 def list_quarantined_extractions(connection, *, limit, offset) -> list[...]: ...
+def operator_summary(connection) -> OperatorSummary: ...
+def list_pending_reviews_page(connection, *, limit, offset) -> list[ReviewDecision]: ...
+def count_pending_reviews(connection) -> int: ...
 ```
 
+`enqueue_due_fetch_jobs` (spec 0010) gains the active-fetch skip in §3.3.
 `reclaim_stale_jobs` already exists. Job actions must be transactional and must not
 claim a `running` row out from under a live worker except through stale reclaim.
 
@@ -281,27 +363,49 @@ double or fixture. They do not choose the production mechanism.
       The response body contains no job, source, quarantine, or review fields.
 - [ ] Every `/ops/v1` route returns `401` for a missing or invalid operator
       credential. Public `GET /v1/sources` still succeeds without that credential.
+- [ ] A burst of `/ops/v1` requests over the operator rate limit returns `429`
+      with `Retry-After`. Failed-auth requests count toward that limit. The public
+      `/v1` limiter alone is not treated as covering `/ops/v1` unless the
+      implementation extends it.
 - [ ] Public OpenAPI (`/openapi.json`) does not list `/ops/v1` paths.
-- [ ] Public civic nav has no `/ops` link. `GET /v1` still has no jobs,
-      quarantine, or `review_decisions` routes.
+- [ ] Public civic nav has no `/ops` link. Operator SPA routes are outside
+      `AppShell`. Vite does not proxy `/ops` or `/ops/jobs` to the engine. Vite
+      proxies `/ops/v1` or `/api/ops/v1` to the engine. `GET /v1` still has no
+      jobs, quarantine, or `review_decisions` routes.
 - [ ] With a valid operator credential, `GET /ops/v1/jobs` filters by `status`,
-      `kind`, and `source_id`, and each item includes `last_error` and `attempts`.
+      `kind`, and `source_id`, and each item includes `last_error`, `attempts`,
+      and `result`. List pages include `items`, `limit`, `offset`, `count`, and
+      `total`.
+- [ ] `GET /ops/v1/jobs/{job_id}` returns `200` and the stored job, including
+      `result` when present. An unknown id returns `404`.
 - [ ] Requeue of a `dead` job sets `queued`, `attempts=0`, `run_after` now, and
       clears lock fields. Requeue of `running` or `succeeded` returns `409`.
 - [ ] Run-now of a `queued` job sets `run_after` to now and does not execute
       fetch in the request.
-- [ ] Run-now of a source with no active `fetch_source` job inserts one row whose
-      idempotency key starts with `fetch_source:{source_id}:manual:`. A second
-      run-now while that job is `queued` or `running` returns `409`.
+- [ ] Run-now of an `approved` source with no active `fetch_source` job inserts
+      one row whose idempotency key starts with `fetch_source:{source_id}:manual:`.
+      A second run-now while that job is `queued` or `running` returns `409`.
+- [ ] Source run-now of a `proposed` or `retired` source returns `409` and inserts
+      no job. A missing source id returns `404`.
+- [ ] With a queued manual `fetch_source` job for a due approved source,
+      `enqueue_due_fetch_jobs` inserts **0** cadence jobs for that source. After
+      the manual job is no longer `queued` or `running`, cadence enqueue may
+      insert the 0010 cadence key as usual.
 - [ ] Reclaim-stale returns the same count `reclaim_stale_jobs` would, and a
       stale `running` row becomes `queued`.
 - [ ] Operator source list can return `proposed` and `retired` rows and includes
-      `last_fetched_at` and `health_status` from the store. Public
-      `PublicSource` is unchanged.
+      `last_fetched_at`, `health_status`, and non-null `reliability_score` from
+      the store. Public `PublicSource` is unchanged.
 - [ ] Quarantine counts match `COUNT(*)` grouped by extraction status for
       `quarantined`, `unsupported`, and `failed`. The list returns only
       `quarantined` rows and includes `payload.quarantine.reason` when present.
-- [ ] Pending review list matches `list_pending_reviews`. The portal has no
+- [ ] `GET /ops/v1/summary` returns `OperatorSummary` whose five counts match
+      `COUNT(*)` on the fixture store (`queued` jobs, `dead` jobs, sources whose
+      `health_status` is not `healthy`, `quarantined` extractions, pending
+      reviews).
+- [ ] `GET /ops/v1/reviews/pending` accepts `limit` and `offset`, returns the
+      public page shape including `count` and `total`, and the pending set matches
+      `review_decisions` where `decision = 'pending'`. The portal has no
       `approve_publish` route in v1.
 - [ ] Operator tests use a fixture database. They do not write live Memgraph
       (`bolt://localhost:7687`) and do not open `naijaledger_demo`.
@@ -315,11 +419,17 @@ double or fixture. They do not choose the production mechanism.
   OpenAPI omits `/ops/v1`.
 - **Guessed public login** — this spec forbids it. Mechanism stays an open
   question.
+- **Credential stuffing / unbounded ops calls** — `/ops/v1` rate limit covers
+  failed auth; `429` over the limit.
 - **Partner tokens used as operator keys** — forbidden. Different audience.
-- **Double fetch** — run-now refuses a second active `fetch_source` job; cadence
-  idempotency keys stay as in 0010.
+- **Double fetch** — at most one active `fetch_source` per source; cadence enqueue
+  skips a source that already has a queued or running fetch, including a manual
+  job; source run-now refuses a second active fetch.
+- **Fetching unapproved sources** — source run-now requires `status = 'approved'`.
 - **Stealing a live job** — requeue only from `dead`; reclaim only stale locks
   using the existing timeout.
+- **SPA swallowed by API proxy** — `/ops` stays on Vite; only `/ops/v1` (or
+  `/api/ops/v1`) is proxied.
 - **Publication spoofing** — v1 review UI is read-only; writes wait on `#126`.
 - **Secret leakage in `last_error`** — operator-only; still do not log operator
   credentials. Truncation of `last_error` stays at the existing 4000-character
