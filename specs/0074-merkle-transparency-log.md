@@ -78,20 +78,20 @@ MTH(D[n]), n > 1  = SHA-256(0x01 || MTH(D[0:k]) || MTH(D[k:n]))
 - Leaf hash stored on the leaf row is `SHA-256(0x00 || d(i))`, hex-encoded.
 - Interior nodes use the `0x01` prefix. A verifier that hashes two children without the prefix must fail the proof tests.
 - `root_hash` is `MTH` of the current leaf list, hex-encoded.
-- Inclusion proof for leaf index `m` at tree size `n`: the RFC 6962 audit path. The verifier recomputes the root from `d(m)` and the path and compares it to the signed head for that `n`.
+- Inclusion proof for leaf index `m` at tree size `n`: the RFC 6962 audit path. The verifier recomputes the root from `d(m)` and the path and compares it to a signed head for that `n`. Heads that share a `tree_size` must share that size's `root_hash`.
 - Consistency proof from size `n1` to size `n2` (`0 < n1 ≤ n2`): the RFC 6962 consistency path. It must show that the earlier tree is a prefix of the later tree.
 
 Pure functions own hashing and proofs. Database and HTTP stay at the edges.
 
 ### 3.3 Signed tree heads
 
-A **tree head** is a checkpoint of the log at one size:
+A **tree head** is an append-only signed checkpoint of the log. It is identified by `tree_size` plus `created_at`. More than one head may share a `tree_size` when a later periodic checkpoint re-signs the same size. Each head keeps its own `created_at`.
 
 | Field | Meaning |
 | --- | --- |
-| `tree_size` | Leaf count `n` |
+| `tree_size` | Leaf count `n`. Not unique on its own |
 | `root_hash` | `MTH` at that size, 64 lowercase hex |
-| `created_at` | UTC timestamp of the checkpoint |
+| `created_at` | UTC timestamp of the checkpoint. Together with `tree_size` this identifies the head |
 | `signature` | Detached signature over the canonical head bytes |
 | `key_id` | Identifier of the verifying public key |
 
@@ -112,7 +112,7 @@ If the signing key is unset:
 - The checkpoint job fails closed. It does not write an unsigned head and call it signed.
 - The public API may still return the current unsigned size and root for operator debugging **only** when a setting `TRANSPARENCY_LOG_ALLOW_UNSIGNED_HEAD=true` is set. Default is false. Production must leave the default.
 
-Heads are append-only. A new head may only be written when `tree_size` is greater than or equal to the latest stored head, and the consistency proof from the previous head to the new head verifies. A smaller size, or a root that is not a prefix extension, is a hard error. Do not overwrite the previous head.
+Heads are append-only. A new head may only be written when `tree_size` is greater than or equal to the latest stored head, and the consistency proof from the previous head to the new head verifies. When `tree_size` is unchanged, that check is an equality of roots: the new `root_hash` must equal the previous head's `root_hash`. A smaller size, a changed root at the same size, or a root that is not a prefix extension, is a hard error. Insert a new row. Do not overwrite an earlier head.
 
 ### 3.4 Periodic checkpoint and anchoring
 
@@ -123,7 +123,7 @@ Reuse the existing Postgres `jobs` worker (`specs/0010`). Add two kinds:
 | `transparency_backfill` | Operator / migrate follow-up | Append missing document leaves in the stable order in §3.1 |
 | `transparency_checkpoint` | Periodic | Compute the current root, write a signed head if the size grew or the last head is older than the checkpoint interval, then attempt an anchor |
 
-Default checkpoint interval: **24 hours** (`TRANSPARENCY_CHECKPOINT_INTERVAL_SECONDS`, default `86400`). The job is also safe to run more often: if the tree size and the last signed head are unchanged and the last head is younger than the interval, it exits successfully with no new head.
+Default checkpoint interval: **24 hours** (`TRANSPARENCY_CHECKPOINT_INTERVAL_SECONDS`, default `86400`). The job is also safe to run more often: if the tree size is unchanged and the last head is younger than the interval, it exits successfully with no new head. If the interval has elapsed and the size is unchanged, the job still writes a new signed head at that same `tree_size`, with a new `created_at`. The earlier head stays in the table.
 
 **Anchoring**, until §7 is answered:
 
@@ -150,7 +150,7 @@ Add GET routes under the existing `/v1` prefix. Same rate limit, version header,
 | Method | Path | Notes |
 | --- | --- | --- |
 | GET | `/v1/transparency/sth` | Latest signed head. 404 if the log has never been checkpointed. |
-| GET | `/v1/transparency/sth/{tree_size}` | Signed head for that size, if stored. |
+| GET | `/v1/transparency/sth/{tree_size}` | Latest signed head for that size (greatest `created_at`). 404 if no head exists for that size. Earlier heads at the same size stay stored and are not returned by this route. |
 | GET | `/v1/transparency/leaves/{leaf_index}` | Leaf metadata for a 0-based index. |
 | GET | `/v1/transparency/proof/inclusion` | Query: `leaf_index`, `tree_size`. |
 | GET | `/v1/transparency/proof/consistency` | Query: `first_size`, `second_size`. |
@@ -194,11 +194,13 @@ Append assigns `leaf_index = current max + 1` (or `0` if empty) under a table lo
 | column | type | notes |
 | --- | --- | --- |
 | id | uuid | |
-| tree_size | bigint | unique |
+| tree_size | bigint | not unique on its own; a later same-size checkpoint inserts another row |
 | root_hash | text | |
 | signature | text | base64 Ed25519 signature |
 | key_id | text | |
 | created_at | timestamptz | the timestamp inside the signed bytes |
+
+Unique key: (`tree_size`, `created_at`). There is no unique constraint on `tree_size` alone. Rows are never updated or deleted. `GET /v1/transparency/sth/{tree_size}` selects the latest row for that size.
 
 ### 4.3 `transparency_anchors`
 
@@ -280,8 +282,9 @@ Each item maps to at least one automated test in the implementation PR.
 - [ ] Checkpoint with a fixture signing key writes a head whose signature verifies with the matching public key over `canonical_sth_bytes`.
 - [ ] Checkpoint with no signing key fails and writes no head.
 - [ ] A checkpoint that would shrink `tree_size`, or whose consistency check against the previous head fails, errors and leaves the previous head unchanged.
+- [ ] After a signed head exists, if `tree_size` is unchanged and the checkpoint interval has elapsed, the job inserts a second signed head at that same `tree_size` with a new `created_at`. The earlier head row is unchanged. `GET /v1/transparency/sth/{tree_size}` returns the later head. A uniqueness error on `tree_size` alone fails this test.
 - [ ] After a signed head, the checkpoint job inserts a `transparency_anchors` row with `status=pending` and `anchor_ref` null. Tests assert that the job made no outbound publish call.
-- [ ] `GET /v1/transparency/sth` returns the latest signed head. `GET /v1/transparency/leaves/{i}` returns `document_id` and `sha256` and does not return `archive_key`.
+- [ ] `GET /v1/transparency/sth` returns the latest signed head. `GET /v1/transparency/sth/{tree_size}` returns the latest head for that size when more than one head shares that size. `GET /v1/transparency/leaves/{i}` returns `document_id` and `sha256` and does not return `archive_key`.
 - [ ] Inclusion and consistency proof endpoints return proofs that the verify functions accept. Unknown index or size returns 404.
 - [ ] Public transparency JSON contains no `device_hash`, GPS, caption, signing private key, or archive bytes.
 - [ ] OpenAPI describes the log as an artifact-hash attestation, not a verified public claim.
