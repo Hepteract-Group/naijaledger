@@ -4,8 +4,9 @@
 - **Status**: In review
 - **Author**: agent
 - **Needs human decision?**: no — source and licence phrases below were read on 2026-12-30.
-  Implementation still must add a signed `docs/licences/` record before the GeoJSON is committed.
-  This spec does not sign that record and does not invent a licence.
+  Implementation still must add a founder-signed `docs/licences/` record
+  (`Signed by: human:founder-…`) before the GeoJSON is committed. Agents must not sign
+  that record. This spec does not sign it and does not invent a licence.
 
 ## 1. Problem
 
@@ -85,14 +86,16 @@ Product copy keeps `FCT` from `nigeria_states.json`.
 | Source | Why not v1 |
 | --- | --- |
 | GADM, https://gadm.org/license.html | `The data are freely available for academic use and other non-commercial use. Redistribution or commercial use is not allowed without prior permission.` |
-| Natural Earth 10m admin-1, https://www.naturalearthdata.com/about/terms-of-use/ | Public domain, and usable, but it is a global 1:10m layer. v1 uses the GRID3 / geoBoundaries Nigeria ADM1 file whose 37 units already match our codes. |
+| Natural Earth 10m admin-1, https://www.naturalearthdata.com/about/terms-of-use/ | Phrase as read on 2026-12-31: `All versions of Natural Earth raster + vector map data found on this website are in the public domain.` Usable, but it is a global 1:10m layer. v1 uses the GRID3 / geoBoundaries Nigeria ADM1 file whose 37 units already match our codes. |
 | United Nations Second Administrative Level Boundaries (UN SALB) via geoBoundaries API docs | API docs: `Non-commercial use under the UN SALB Terms of Use. Changes to geometry or source content require the contributor’s consent.` Simplifying would change geometry. |
 | OpenStreetMap via geoBoundaries API docs | `Open Database License (ODbL) 1.0` share-alike on adapted databases. v1 avoids that extra duty while a Creative Commons Attribution 4.0 (CC BY 4.0) Nigeria ADM1 file is available. |
 | Humanitarian Data Exchange (HDX) Common Operational Dataset for Administrative Boundaries (COD-AB) Nigeria | HDX pages returned HTTP 403 in this spec session. No COD-AB licence phrase was read here, so this spec does not adopt that file. |
 
 **Implementation gate.** Before any GeoJSON is committed, the implementation PR adds
 `docs/licences/nigeria-adm1-geojson.md` with: publication URL, download URL, licence phrase
-as read, date read, signer. CODEOWNERS already requires `@CaduceusInc` on `/docs/licences/`.
+as read, date read, and `Signed by: human:founder-…` in the same form as existing licence
+notes. Agents must not sign that record. CODEOWNERS already requires `@CaduceusInc` on
+`/docs/licences/`. An unsigned note, or a note signed by an agent, does not unlock vendoring.
 If the live GRID3 or geoBoundaries phrase is no longer CC BY 4.0, stop and do not vendor.
 Do not substitute another source without updating this spec.
 
@@ -171,8 +174,9 @@ Load:
   `/geo/nga-adm1.geojson` from the web origin when `/map` mounts.
 - Join in a pure helper. A feature whose `state_code` is missing from the metric rows
   still draws, with metric values treated as 0.
-- If the fetch fails or the file fails the §4 checks, keep `ColumnLayer` and show a
-  short civic note that state outlines could not be loaded. Do not invent polygons.
+- If the file is missing, the fetch fails, or the file fails the §4 checks, keep
+  `ColumnLayer` and show a short civic note that state outlines could not be loaded.
+  Do not invent polygons.
 
 `GET /v1/map/states` does not change. Centroids stay for camera fly-to and coverage
 markers.
@@ -182,11 +186,12 @@ markers.
 `NigeriaMap` currently sets `attributionControl={false}`. Basemap attribution can stay
 as it is. Boundary attribution is a visible `/map` footnote, not hover-only:
 
-`State outlines: GRID3 Nigeria Operational State Boundaries, via geoBoundaries. CC BY 4.0. Simplified for this map.`
+`State outlines: GRID3 Nigeria Operational State Boundaries, via geoBoundaries. CC BY 4.0. Simplified for this map. Properties rewritten for this product.`
 
 Link GRID3 (`https://grid3.gov.ng/` or the dataset URL recorded in the licence note),
 geoBoundaries (`https://www.geoboundaries.org/`), and
-`https://creativecommons.org/licenses/by/4.0/`. Say that the outlines were simplified.
+`https://creativecommons.org/licenses/by/4.0/`. Say that the outlines were simplified and
+that properties were rewritten.
 
 Public copy stays civic. Do not use the Nigerian coat of arms. Do not call the outlines
 survey-grade. Flags remain hypotheses; polygon height is still tender value or open-flag
@@ -253,19 +258,25 @@ function joinAdm1Metrics(
 `state_code`. The web join uses `properties.state_code`.
 
 Licence note fields match `docs/licences/README.md`: publication URL, licence phrase as
-read, date read, signer.
+read, date read, signer. The signer line must be `Signed by: human:founder-…`. Agents
+must not sign.
 
 No Postgres migration. No Memgraph write. No change to `PublicMapState`.
 
 ## 5. Acceptance criteria (testable)
 
 - [ ] Implementation PR adds `docs/licences/nigeria-adm1-geojson.md` whose licence phrase
-      matches the GRID3 / geoBoundaries CC BY 4.0 phrases in §3.1, with URL and date read.
-      No GeoJSON is committed without that file.
+      matches the GRID3 / geoBoundaries CC BY 4.0 phrases in §3.1, with URL and date read,
+      and with `Signed by: human:founder-…`. Agents must not sign that record. No GeoJSON
+      is committed without that founder-signed file. If the live GRID3 or geoBoundaries
+      phrase is no longer CC BY 4.0, stop and do not vendor.
 - [ ] `web/public/geo/nga-adm1.geojson` is a FeatureCollection of 37 features whose
       `state_code` set equals the 37 codes in `nigeria_states.json`.
 - [ ] Every geometry is Polygon or MultiPolygon with closed rings; coordinates are
       lon/lat; FCT is present as `FC` with product name `FCT`.
+- [ ] Simplification is topology-preserving: shared state borders stay coincident after
+      simplify and coordinate rounding. Independent per-polygon simplification is rejected.
+      The national-zoom visual check in §6 still applies.
 - [ ] Vendored file is ≤ 400 KiB and gzip ≤ 150 KiB; sidecar SHA-256 matches the file.
 - [ ] `/map` metric mode uses `GeoJsonLayer` with `extruded: true` when the file loads.
 - [ ] Elevation and fill still follow `elevationForMetric` / `columnFillColor` for the
@@ -273,8 +284,9 @@ No Postgres migration. No Memgraph write. No change to `PublicMapState`.
 - [ ] Clicking a polygon selects that state in the existing detail panel; focus facet
       still filters to one state.
 - [ ] Coverage mode still uses centroid scatter markers, not extruded polygons.
-- [ ] If the GeoJSON request fails, `/map` falls back to `ColumnLayer` and shows the
-      outlines-unavailable note.
+- [ ] If the GeoJSON file is missing, the request fails, or the file fails the §4
+      contract (invalid JSON, wrong feature count, or a bad `state_code` set), `/map`
+      keeps `ColumnLayer` and shows the outlines-unavailable note. Do not invent polygons.
 - [ ] `/map` shows the §3.4 attribution with working links to GRID3 or the recorded
       dataset, geoBoundaries, and CC BY 4.0.
 - [ ] The web app does not request geoBoundaries, GRID3, or HDX hosts for boundaries.
@@ -303,5 +315,6 @@ No Postgres migration. No Memgraph write. No change to `PublicMapState`.
 ## 7. Open questions
 
 None blocking. Licence phrases for the chosen source were read on 2026-12-30. The
-implementation PR still needs the signed `docs/licences/` record before vendoring.
+implementation PR still needs a founder-signed `docs/licences/` record
+(`Signed by: human:founder-…`) before vendoring. Agents must not sign that record.
 ADM2 polygons stay out of this ticket.
