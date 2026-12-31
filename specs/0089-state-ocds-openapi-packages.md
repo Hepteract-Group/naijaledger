@@ -134,13 +134,15 @@ Sampled package awards and contracts omitted `suppliers`. Example process `1150`
 
 Current `normalize_ocds_release` skips an award with no suppliers and a contract with no supplier. Feeding a raw package into that function would drop the contract period.
 
-Before normalize, for each award / contract that has no `suppliers`:
+The HTML adapter stores the listing contractor cell as the supplier. On current `main`, Ekiti HTML loads with `identity="legacy"`, and award lookup includes `supplier_id`. Get-or-create stays `(party_type, lower(canonical_name))`. Those two spellings are different party keys. The JSON path must use the list or HTML contractor name when that name is present, so HTML and JSON share one supplier party and one award.
 
-1. Use package parties whose roles include `Supplier`, `Tenderer`, or `Payee` (case-insensitive).
-2. If none, use the list row contractor name.
+Before normalize, resolve the supplier name for each award / contract:
+
+1. If the list row has `ContractorName` or `ContractorDisplay`, or the HTML listing contractor name is already the stored supplier for that `ocid`, use that same string. Do this even when the package already has a `suppliers` array.
+2. Only when that contractor name is absent, use package parties whose roles include `Supplier`, `Tenderer`, or `Payee` (case-insensitive).
 3. If still none, skip that award/contract and record the skip. Do not invent a supplier name.
 
-Copy the resolved supplier onto the OCDS `suppliers` array so the existing normalizer can emit the row. Same fill for awards so `contracts.awardID` can link.
+Copy the resolved supplier onto the OCDS `suppliers` array so the existing normalizer can emit the row. Same fill for awards so the rewritten `contracts.awardID` can link. Do not fuzzy-merge the package Payee spelling with the list contractor name. The package party name may stay in award or contract meta for debug; it is not the party key when the list or HTML contractor name is present.
 
 ### 3.5 Party roles and address
 
@@ -165,20 +167,21 @@ Persist `parties.address` only when the value is a dict and at least one string 
 
 Stamp `source_kind=live_portal` on tender / award / contract meta, same as other live portal loads.
 
-On `main` at inventory time, the Ekiti HTML adapter loads with `identity="legacy"` (`adapters.py`) and writes one award id `{ocid}-award`. This JSON path uses that same identity argument and the same stored award id so HTML and JSON upsert one tender and one award per `ocid`. If a shared-key identity rewrite (#208 / spec 0088) has already landed when implementation starts, both paths must already be on those keys. Do not invent a third identity scheme. Tender uniqueness stays `tenders.ocid`. Spec 0088 does not rewrite award-id strings.
+On `main` at inventory time, the Ekiti HTML adapter loads with `identity="legacy"` (`adapters.py`) and writes one award id `{ocid}-award`. Award lookup on that path is `(tender_id, meta->>'ocds_award_id', supplier_id)`. This JSON path uses that same identity argument, the same stored award id, and the §3.4 supplier name so HTML and JSON upsert one tender and one award per `ocid`. Same stored award id alone is not enough: a different supplier party still inserts a second award while lookup includes `supplier_id`. If a shared-key identity rewrite (#208 / spec 0088) has already landed when implementation starts, both paths must already be on those keys. Do not invent a third identity scheme. Tender uniqueness stays `tenders.ocid`. Spec 0088 does not rewrite award-id strings.
 
 Sampled packages print publisher award ids that are small integers, not `{ocid}-award`: process `1150` award `"12"`; process `4081` awards `"19"` and `"20"`. Storing those integers as `meta.ocds_award_id` would leave the HTML row and the JSON row as two awards for one OCID. Rules:
 
 1. The stored Ekiti award id is `{ocid}-award`, matching the HTML adapter.
-2. Keep each package `awards[].id` in award meta as `ocds_award_id_raw`, or as `ocds_award_ids_raw` when more than one publisher award id is present.
-3. When a package has more than one award, write one stored award. Prefer the award whose id equals a contract `awardID`. If none match, use the earliest release’s award. List the other publisher award ids in the load summary. Do not create a second award row in this ticket. Process `4081` award `"20"` is `unsuccessful` and has no contract; award `"19"` is the contract-linked award.
-4. A list-only award (contractor present, no package award) also uses `{ocid}-award`.
+2. Later implementation rewrites both `awards[].id` and `contracts[].awardID` to that stored `{ocid}-award` before load. Current `load_normalized_release` looks up `award_id_by_ocds[contract.award_ref]`, and `award_ref` is the publisher `awardID` (`"12"`, `"19"`). Leaving `awardID` as the publisher integer stores the contract with a null award link.
+3. Keep each package `awards[].id` in award meta as `ocds_award_id_raw`, or as `ocds_award_ids_raw` when more than one publisher award id is present. Keep the publisher `contracts[].awardID` in contract meta as `ocds_award_id_raw` when it differs from the stored award id.
+4. When a package has more than one award, write one stored award. Prefer the award whose publisher id equals a contract’s publisher `awardID`, chosen before that `awardID` is rewritten. If none match, use the earliest release’s award. List the other publisher award ids in the load summary. Do not create a second award row in this ticket. Process `4081` award `"20"` is `unsuccessful` and has no contract; award `"19"` is the contract-linked award.
+5. A list-only award (contractor present, no package award) also uses `{ocid}-award`.
 
 Contract ids on the same samples are publisher integers (`"10"`, `"16"`). HTML does not create contracts. While `identity="legacy"` is current, store the publisher contract id as other legacy loaders do, and keep the raw id in meta. If #208 has landed, namespace `{ocid}:{publisher_id}` with `ocds_contract_id_raw`.
 
 The HTML loader and this JSON path share OCIDs. Reload must upsert the same tender. JSON may fill `method` and contracts that HTML left empty. JSON must not blank a stored HTML field with null.
 
-Party names can differ by source (`YEELDA INTEGRATED SERVICES LTD` vs `Yeelda Integrated Services Limited`). Get-or-create stays `(party_type, lower(canonical_name))`. Do not fuzzy-merge in this ticket.
+Party names can differ by source (`YEELDA INTEGRATED SERVICES LTD` vs `Yeelda Integrated Services Limited`). Get-or-create stays `(party_type, lower(canonical_name))`. Do not fuzzy-merge in this ticket. Because those strings do not match, the JSON path must write the list or HTML contractor name whenever that name is present (§3.4). An HTML-then-JSON or JSON-then-HTML reload of the same Ekiti `ocid` then leaves one award row.
 
 ### 3.7 Portable config (seams for #239)
 
@@ -257,7 +260,7 @@ Empty-package example (process `5549`, `NoOfPublishedReleases=0`):
 
 Observed keys: `id`, `awardID`, `title`, `description`, `period`, `value`, `dateSigned`, `documents`, `milestones`, `amendments`. `status` may be null. `period` keys observed: `startDate`, `endDate`, `maxExtentDate`, `durationInDays`.
 
-Map `dateSigned` → `contracts.signed_at`, `period` → `contracts.period`, `value.amount` → kobo. Store publisher contract id in `meta` using the identity rules in §3.6. Link `awardID` to the stored `{ocid}-award` row after the §3.6 award-id map.
+Map `dateSigned` → `contracts.signed_at`, `period` → `contracts.period`, `value.amount` → kobo. Store publisher contract id in `meta` using the identity rules in §3.6. Rewrite `contracts[].awardID` to the stored `{ocid}-award` so the contract links to that award.
 
 ### 4.5 Functions (implementation)
 
@@ -287,14 +290,16 @@ These apply to the later implementation PR, not this spec PR.
 - [ ] Empty package fixture (`releases: []`) creates no `contracts` row.
 - [ ] Thin package fixture with releases and empty `contracts` creates no `contracts` row.
 - [ ] Multi-release fixture whose **first** release has a contract with `period` and whose **last** release has `contracts: []` creates one `contracts` row with that period. A last-release-only walker fails this test.
-- [ ] Contract fixture with missing `suppliers` still creates the contract when the list row or a `Payee` / `Supplier` party supplies the name.
+- [ ] Contract fixture with missing `suppliers` still creates the contract when the list row contractor name is present, even if the package `Payee` spelling differs.
+- [ ] When the list contractor name is absent, a `Payee` / `Supplier` / `Tenderer` party may supply the name. When the list contractor name is present, that list name is the stored supplier.
 - [ ] Package party with the BPP-style nonempty `address` stores `parties.address`. Empty `{}` does not write `{}` and does not erase a stored address.
 - [ ] Public `/v1/parties` JSON still omits `address` (spec 0023 regression).
 - [ ] List fixture rows that include `CreatedBy` / `LastUpdatedBy` do not store those values on parties, tenders, or meta.
 - [ ] Reload of the same fixtures does not create a second tender for the same `ocid`.
 - [ ] A fixture whose package award id is a publisher integer still stores `meta.ocds_award_id` `{ocid}-award` and keeps the publisher id in `ocds_award_id_raw`.
+- [ ] The same fixture rewrites `contracts[].awardID` to `{ocid}-award`. The stored contract `award_id` is not null.
 - [ ] A multi-award fixture like process `4081` stores one award `{ocid}-award`, linked from the contract, and does not insert a second award for the unsuccessful publisher id.
-- [ ] An HTML-then-JSON (or JSON-then-HTML) reload of the same Ekiti `ocid` leaves one award row.
+- [ ] An HTML-then-JSON (or JSON-then-HTML) reload of the same Ekiti `ocid` leaves one award row. The fixture uses list contractor `Yeelda Integrated Services Limited` and package Payee `YEELDA INTEGRATED SERVICES LTD`. Both loads share that list contractor party. The Payee spelling does not create a second party or a second award.
 - [ ] Reload of those fixtures still stores status and `tenders.method` for the sample OCIDs.
 - [ ] Each loaded tender / award / contract has a provenance edge to the archived document and extraction.
 - [ ] Loader requests only the allowlisted host. It does not call `/openapi/Releases` or any `POST /openapi/Post*` path.
@@ -308,7 +313,9 @@ These apply to the later implementation PR, not this spec PR.
 | --- | --- |
 | Treating the list JSON as an OCDS package | Dedicated list parser; do not reuse `_ocds_json_to_package` on `/openapi/Procurements`. |
 | Last-release-only read drops contracts | Walk every release; fixture with a planning-stub last release. |
-| Missing `suppliers` skips real contracts | Fill from party roles, then list contractor; skip only if still unknown. |
+| Missing `suppliers` skips real contracts | Use the list or HTML contractor name when present; use package Payee / Supplier / Tenderer only when that name is absent; skip only if still unknown. |
+| Package Payee spelling splits HTML and JSON awards | List contractor name wins. `identity="legacy"` award lookup includes `supplier_id`. No fuzzy-merge. |
+| Rewriting only `awards[].id` leaves `contracts.award_id` null | Rewrite `contracts[].awardID` to `{ocid}-award` in the same step. |
 | `"Procuring entity"` typed as company | Role fold includes the spaced form. |
 | Empty `{}` address wipes a stored address | Persist only nonempty address dicts; null-never-erases. |
 | Operator emails in `CreatedBy` | Drop those fields; do not store. |
@@ -329,5 +336,6 @@ Settled:
 - Cap for the first implementation PR: closed on the ticket as “bounded sample then expand”. Product default is still a full load; `--max-rows` is smoke-only, matching current portal-load CLI.
 - Public address display stays #232.
 - #237 reuses `StateOcdsPackage` / `StateOcdsRelease` / `StateOcdsParty` and the nonempty-address rule in §4.3.
-- Ekiti HTML and JSON share stored award id `{ocid}-award`. Publisher package award ids stay in raw meta.
+- Ekiti HTML and JSON share stored award id `{ocid}-award`. Publisher package award ids stay in raw meta. Implementation rewrites both `awards[].id` and `contracts[].awardID` to that stored id.
+- When the list or HTML contractor name is present, the JSON path uses that same supplier name. Package Payee / Supplier / Tenderer is used only when that contractor name is absent. No fuzzy-merge.
 - Implementation stays parked until a later delivery pick. This PR is the spec only.
