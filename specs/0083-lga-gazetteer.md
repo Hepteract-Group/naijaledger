@@ -3,7 +3,7 @@
 - **Epic / Issue**: E10 follow-up / #159 (succeeds spec 0034 / #151)
 - **Status**: In review
 - **Author**: agent
-- **Needs human decision?**: no — lawful ADM2 source and licence were confirmed on 2026-12-30 (see §3.1). Implementation still fails closed until a signed `docs/licences/` record exists. Signing that record is a later human act, not a missing source pick.
+- **Needs human decision?**: no — lawful ADM2 source and licence were confirmed on 2026-12-30 (see §3.1). Implementation still fails closed until the founder signs `docs/licences/cod-ab-nga-adm2.md` with `Signed by: human:founder-…`. Agents must not sign that record. Signing is a later human act, not a missing source pick.
 
 ## 1. Problem
 
@@ -21,7 +21,7 @@ Derives from `docs/architecture/SYSTEM_DESIGN.md` §4.1–4.2 (registry, capture
   - Map each COD-AB ADM1 name to an existing two-letter `state_code` via `engine/src/naijaledger/geo/nigeria_states.json` names and aliases.
   - Deterministic match of portal `tenders.lga` + `tenders.state_code` onto one gazetteer row. No fuzzy match. No invented aliases.
   - Keep the printed portal string. Write canonical match fields only on a unique in-state hit. Unmatched → those fields stay null.
-  - `GET /v1/facets` LGA list: gazetteer `adm2_name` values only (validated). Sort A–Z. Drop the 200-row cap.
+  - `GET /v1/facets` LGA list: distinct validated gazetteer names (`tenders.lga_canonical`) for matched tenders only. Sort A–Z. Drop the 200-row cap. Do not list the full gazetteer table.
   - `GET /v1/tenders?lga=` matches the canonical P-code / gazetteer name, not substring `ILIKE`.
   - Attribution required by Creative Commons Attribution for Intergovernmental Organisations (CC BY-IGO).
   - Fixture tests from a trimmed extract of the archived XLSX. No live network in unit tests. Isolated test database. Do not write live Memgraph. Do not touch `naijaledger_demo`.
@@ -87,7 +87,7 @@ COD-AB methodology on HDX: Nigeria ADM0–ADM2 boundaries from OSGOF, reviewed w
 
 | Source | Licence read | Why not v1 |
 | --- | --- | --- |
-| GRID3 NGA Operational LGA Boundaries, https://www.arcgis.com/home/item.html?id=2bb616a49ee84f409427cc2143787113 | Creative Commons Attribution 4.0 International (CC BY 4.0), read from the ArcGIS item `licenseInfo` on 2026-12-30 | Lawful, 774 operational polygons. Not the COD-AB P-coded name table. Polygons belong with #163 if ever used. |
+| GRID3 NGA Operational LGA Boundaries, https://www.arcgis.com/home/item.html?id=2bb616a49ee84f409427cc2143787113 | ArcGIS item `licenseInfo` as re-read on 2026-12-31: “The data is licensed under a Creative Commons Attribution 4.0 International License (https://creativecommons.org/licenses/by/4.0) and specified in legal code (https://creativecommons.org/licenses/by/4.0/legalcode).” | Lawful, 774 operational polygons. Not the COD-AB P-coded name table. Polygons belong with #163 if ever used. |
 | geoBoundaries gbOpen NGA ADM2, https://www.geoboundaries.org/api/current/gbOpen/NGA/ADM2/ | CC BY 4.0; `boundarySource` GRID3; `admUnitCount` 774; buildDate Nov 06, 2026 | Republication of GRID3. Extra hop. Same operational geometry family. |
 | GADM, https://gadm.org/license.html | Academic and other non-commercial use only. Redistribution or commercial use needs prior permission. | Not lawful for this open product without GADM permission. Do not download. |
 | HDX GeoJSON / SHP / Geodatabase of the same COD-AB package | Same CC BY-IGO as the XLSX | Same names, plus geometry. v1 needs names and P-codes only. |
@@ -96,7 +96,9 @@ If a later HDX release changes the licence id away from `cc-by-igo`, or the live
 
 ### 3.3 Licence record gate
 
-Implementation adds `docs/licences/cod-ab-nga-adm2.md` with: publication URL, XLSX download URL, licence phrase as read, date read, signer. Until that signed file exists, the loader records `skip_reason=no_licence_record` and does not download. This spec PR does not sign the record and does not enable a catalog source.
+The founder signs `docs/licences/cod-ab-nga-adm2.md`. Required fields match the other licence notes: publication URL, XLSX download URL, licence phrase as read, date read, and `Signed by: human:founder-…`. Agents must not write that signature and must not treat an unsigned or agent-signed file as permission to download.
+
+Until that founder-signed file exists, the loader records `skip_reason=no_licence_record` and does not download. A missing file, a file with no `Signed by:` line, and a file whose signer is not `human:founder-…` all take that same skip. This spec PR does not create or sign the record and does not enable a catalog source.
 
 ### 3.4 Seed rules
 
@@ -107,7 +109,7 @@ Implementation adds `docs/licences/cod-ab-nga-adm2.md` with: publication URL, XL
 5. Store printed `adm1_name` and `adm1_pcode` beside the mapped code.
 6. Copy non-empty `adm2_name1`–`adm2_name3` into `name_alt` only when the file actually prints them. Empty stays empty.
 7. Expected row count for the 2026-12-18 HDX release is 774. A different count is allowed only when a later signed fetch of the same dataset prints a different ADM2 row count. Unit tests use a trimmed fixture and expect one row per fixture P-code. A full-file seed check, when run, expects 774 for this release.
-8. Re-seed is idempotent on `adm2_pcode`. A changed printed name updates the row and rewires provenance. Do not delete a P-code that disappeared; set `retired_at` and stop matching new tenders to it.
+8. Re-seed is idempotent on `adm2_pcode` and keeps that row’s UUID `id`. A changed printed name updates the row and rewires provenance. Do not delete a P-code that disappeared; set `retired_at` and stop matching new tenders to it.
 9. Do not commit the full XLSX. Commit a small fixture extract whose names and P-codes are copied from the archived file.
 
 ### 3.5 Match rules
@@ -137,13 +139,14 @@ Run match after tender upsert and as a backfill over existing rows. Isolated DB 
 - When `lgas` is empty, FacetBar may keep the current free-text “LGA contains…” input. That input is unmatched search, not a validated value. Substring search on printed `tenders.lga` is allowed only for that free-text path.
 - When the user picks a validated facet value, `GET /v1/tenders?lga=` equals `lga_canonical` or `lga_pcode` after the same normalize key. No substring match on that path.
 - URL param stays `lga`. Prefer writing the gazetteer `name` into the URL when the pick came from the validated list.
-- Attribution: `GET /v1/facets` includes `lga_gazetteer` metadata (source title, publisher, licence, dataset URL). Explore shows a short credit when validated LGA options are present. Do not imply OCHA or OSGOF endorsement.
+- Attribution: `GET /v1/facets` includes `lga_gazetteer` metadata (source title, publisher, licence, licence URI, dataset URL). Explore shows a short credit when validated LGA options are present, including that licence URI. Do not imply OCHA or OSGOF endorsement.
 
 ## 4. Data contracts / schemas
 
 ```sql
 CREATE TABLE lga_gazetteer (
-  pcode text PRIMARY KEY,              -- adm2_pcode, e.g. NGA.###.### as printed
+  id uuid PRIMARY KEY,                 -- provenance_edges.subject_id; stable across re-seed of the same pcode
+  pcode text NOT NULL UNIQUE,          -- adm2_pcode, e.g. NGA.###.### as printed
   name text NOT NULL,                  -- adm2_name as printed
   name_alt text[] NOT NULL DEFAULT '{}',
   state_code text NOT NULL,            -- EK, LA, FC, …
@@ -166,7 +169,7 @@ CREATE INDEX ix_tenders_lga_pcode ON tenders (lga_pcode) WHERE lga_pcode IS NOT 
 
 `tenders.lga` stays the printed portal string from spec 0034.
 
-Provenance: each `lga_gazetteer` row gets a `provenance_edges` row (`subject_type=lga_gazetteer`) to the archived XLSX document and the XLSX extraction. Tender match provenance stays on the tender’s existing portal document; the match method is recorded on the tender (`meta.lga_match` = `gazetteer_v1` or `unmatched`).
+Provenance: each `lga_gazetteer` row gets a `provenance_edges` row (`subject_type=lga_gazetteer`, `subject_id` = that row’s UUID `id`) to the archived XLSX document and the XLSX extraction. Live `provenance_edges.subject_id` is a UUID (`engine/alembic/versions/20260710_0004_extractions.py`). Do not store the P-code in that column, and do not change `subject_id` to text in this ticket. Re-seed of the same `pcode` keeps the existing UUID. Tender match provenance stays on the tender’s existing portal document; the match method is recorded on the tender (`meta.lga_match` = `gazetteer_v1` or `unmatched`).
 
 ```python
 def normalize_lga_key(raw: str) -> str: ...
@@ -190,6 +193,7 @@ def match_lga(
     title: string;
     publisher: string;
     licence: "CC BY-IGO";
+    licence_url: "http://creativecommons.org/licenses/by/3.0/igo/legalcode";
     dataset_url: string;
   } | null; // null when the table is empty
 }
@@ -199,20 +203,23 @@ Catalog seed (implementation, after the signed licence record): one source, `for
 
 ## 5. Acceptance criteria (testable)
 
-- [ ] Loader refuses to download when `docs/licences/cod-ab-nga-adm2.md` is missing (`skip_reason=no_licence_record`).
-- [ ] Loader refuses to seed when the live HDX licence id is not `cc-by-igo`.
+- [ ] Loader refuses to download when `docs/licences/cod-ab-nga-adm2.md` is missing, unsigned, or not signed `Signed by: human:founder-…` (`skip_reason=no_licence_record`). Agents must not sign that record.
+- [ ] Loader refuses to seed when the live HDX licence id is not `cc-by-igo`, or when the live licence phrase is no longer CC BY-IGO (`skip_reason=licence_mismatch`).
 - [ ] Successful fetch writes `fetch_records` and archives bytes before parse; sha256 is stored.
 - [ ] Seed from the pinned fixture writes one row per fixture `adm2_pcode` and maps every fixture `adm1_name` to a known `state_code`, including Federal Capital Territory → `FC`.
+- [ ] Each seeded gazetteer row has a UUID `id` and a `provenance_edges` row (`subject_type=lga_gazetteer`, `subject_id` = that UUID) to the archived XLSX document and extraction.
 - [ ] Seed aborts if any fixture ADM1 name cannot be mapped. No partial gazetteer commit.
 - [ ] Fixture names and P-codes are copied from the COD-AB extract. Tests do not invent LGA names.
 - [ ] Unique in-state match sets `lga_pcode` and `lga_canonical` to the gazetteer values and leaves printed `tenders.lga` unchanged.
 - [ ] Same printed name with the wrong `state_code` does not match. Cross-state duplicate names stay unmatched unless the state agrees.
 - [ ] Unknown printed LGA leaves `lga_pcode` and `lga_canonical` null.
-- [ ] Match is not fuzzy: a one-letter typo stays unmatched.
+- [ ] Fixture Ekiti row `NGA.013.001` prints `Ado Ekiti`. Printed `ADO-EKITI` and `Ado Ekiti` in Ekiti both match that row. A one-letter typo stays unmatched.
 - [ ] `GET /v1/facets?state=` returns only gazetteer names for matched tenders in that state, A–Z, with no 200-row cap.
 - [ ] `GET /v1/tenders?lga=` with a validated name returns only tenders whose `lga_canonical` matches; unmatched printed strings are excluded.
-- [ ] Facets payload includes CC BY-IGO attribution when the gazetteer is loaded.
-- [ ] Re-seed of the same fixture does not duplicate P-codes.
+- [ ] `GET /v1/tenders?lga=` with that row’s gazetteer P-code returns the same matched tenders as the gazetteer name, and still excludes unmatched printed strings.
+- [ ] Facets payload includes CC BY-IGO attribution and `licence_url` `http://creativecommons.org/licenses/by/3.0/igo/legalcode` when the gazetteer is loaded. Explore credit includes that URI.
+- [ ] Re-seed of the same fixture does not duplicate P-codes and keeps each row’s UUID `id`.
+- [ ] Re-seed that changes a printed name updates `name` and does not delete the P-code. A P-code missing from the new file gets `retired_at` and is not used for new matches.
 - [ ] Unit tests use the isolated test database. They do not open live Memgraph or `naijaledger_demo`.
 
 ## 6. Risks & mitigations
@@ -229,6 +236,6 @@ Catalog seed (implementation, after the signed licence record): one source, `for
 
 None blocking. The ADM2 source and licence for v1 are confirmed in §3.1.
 
-Implementation still needs a signed `docs/licences/cod-ab-nga-adm2.md` before the first download. That is the standing licence-record gate, not an unconfirmed source.
+Implementation still needs the founder to sign `docs/licences/cod-ab-nga-adm2.md` with `Signed by: human:founder-…` before the first download. Agents must not sign that record. That is the standing licence-record gate, not an unconfirmed source.
 
 Non-blocking follow-ups: ADM2 polygons (#163); ward gazetteer; graph projection of `lga_canonical`.
