@@ -83,8 +83,9 @@ Today every `/v1` route uses `get_connection()`, which opens
 `Settings.database_url`. Graph is the exception: `GET /v1/graph/subgraph`
 opens Postgres only when `state` or `q` needs it, through
 `_open_archive_connection`, which today calls `get_engine().connect()`
-on the same writer URL. That helper must switch to the read engine.
-Leaving it on `get_engine()` is a spec miss.
+on the same writer URL and swallows a connect error as `None`. That
+helper must switch to the read engine. Leaving it on `get_engine()` is
+a spec miss.
 
 Read connections run `SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY`
 after connect. That is extra belt; the grants are the real control.
@@ -92,12 +93,17 @@ after connect. That is extra belt; the grants are the real control.
 If `API_READ_DATABASE_URL` is missing or cannot connect, public reads fail.
 They do **not** open `DATABASE_URL`. Local and CI defaults may point at the
 local read login the same way `DATABASE_URL` already has a local default.
-The two URLs must not be the same role.
+`API_READ_DATABASE_URL` and `DATABASE_URL` must not resolve to the same
+role. A live public GET connection must report
+`current_user = 'naijaledger_api_read'`. `INSERT` on that same connection
+must fail.
 
-Graph stays on Memgraph for Cypher. When the graph handler opens Postgres
-for state inheritance or archive search, that connection uses the read
-engine and never falls back to `DATABASE_URL`. This spec does not write
-Memgraph.
+Graph stays on Memgraph for Cypher. When `state` or `q` needs Postgres,
+that connection uses the read engine and never falls back to
+`DATABASE_URL`. If the read URL is missing or cannot connect, the GET
+fails. Do **not** treat that miss as `connection=None`. The no-Postgres
+path stays only when neither `state` nor `q` is set. This spec does not
+write Memgraph.
 
 ### 3.2 Role attributes
 
@@ -163,7 +169,11 @@ DTOs already hide. Deny those columns. Implementation must stop public
 getters from `SELECT`ing them: `get_public_party` currently calls
 `get_party` (loads `identifiers` and `address`); `get_public_source`
 currently calls `get_source` (loads operator hashes and `added_by` /
-`approved_by`). Those getters switch to the public column lists.
+`approved_by`); `get_public_open_flag` and `list_public_open_flags`
+currently call `get_flag` / `list_open_flags`, which `SELECT`
+`_FLAG_COLUMNS` (`created_by`, `reviewed_by`, `reviewed_at`, `meta`).
+Those getters switch to the public column lists. Owner-login flag writes
+stay on `DATABASE_URL`.
 
 `GRANT SELECT` is table-wide on the allowlist, then:
 
@@ -189,6 +199,12 @@ GRANT SELECT (
   id, contract_id, agency_id, beneficiary_id, amount, currency,
   paid_at, purpose, source_ref, created_at, updated_at
 ) ON payments TO naijaledger_api_read;
+
+REVOKE SELECT ON flags FROM naijaledger_api_read;
+GRANT SELECT (
+  id, subject_type, subject_id, rule, severity, evidence, status,
+  created_at, updated_at
+) ON flags TO naijaledger_api_read;
 ```
 
 Denied on purpose:
@@ -199,6 +215,7 @@ Denied on purpose:
 | `sources` | `last_fetched_at`, `last_success_hash`, `schema_fingerprint`, `reliability_score`, `added_by`, `approved_by` |
 | `fetch_records` | `status_code`, `ok`, `byte_count`, `sha256`, `headers`, `error`, `archive_key`, timestamps not listed above |
 | `payments` | `meta` |
+| `flags` | `created_by`, `reviewed_by`, `reviewed_at`, `meta` |
 
 `parties.meta` stays readable because public `roles` are projected from
 `meta.roles`. `documents.archive_key` and `documents.meta` stay readable
@@ -267,6 +284,14 @@ exist at first volume init, so grants cannot live there.
   `API_READ_DATABASE_URL` at the read login, then proves `GET /v1/sources`
   still works. The inverse (good writer, missing/bad read URL) must fail
   the GET.
+- A live public GET connection reports
+  `current_user = 'naijaledger_api_read'`, and `INSERT` on that same
+  connection fails. If `API_READ_DATABASE_URL` and `DATABASE_URL` resolve
+  to the same role, the implementation fails.
+- Graph `state` or `q` with a missing or unconnectable read URL fails the
+  GET. That miss is not `connection=None`. Graph with neither `state` nor
+  `q` still skips Postgres. A second graph test keeps a broken
+  `DATABASE_URL` and a valid read URL.
 - Tests use the ordinary test database. They do not use `naijaledger_demo`.
 - Implementation does not write live Memgraph.
 
@@ -304,6 +329,7 @@ implementation PR. Leaving a write route on the read alias is a spec miss.
 
 ```sql
 -- succeeds
+SELECT current_user;  -- naijaledger_api_read on a live public GET connection
 SELECT id FROM parties LIMIT 1;
 SELECT id FROM flags LIMIT 1;  -- only open rows visible
 
@@ -314,15 +340,21 @@ DELETE FROM sources;
 SELECT identifiers FROM parties LIMIT 1;
 SELECT address FROM parties LIMIT 1;
 SELECT added_by FROM sources LIMIT 1;
+SELECT created_by FROM flags LIMIT 1;
 SELECT headers FROM fetch_records LIMIT 1;
 SELECT * FROM jobs LIMIT 1;
 SELECT * FROM review_decisions LIMIT 1;
-SELECT device_hash FROM site_evidence WHERE status <> 'published_sighting';
+SELECT * FROM party_relationships LIMIT 1;
+SELECT * FROM alembic_version LIMIT 1;
 ```
 
-The last query returns zero rows under RLS even if unpublished rows exist
-(the `WHERE` cannot see them). A direct `SELECT id FROM site_evidence`
-as the read role returns only `published_sighting` ids.
+Unpublished `site_evidence.device_hash` is hidden by the row policy, not
+by a column deny. As the read role,
+`SELECT device_hash FROM site_evidence WHERE status <> 'published_sighting'`
+returns zero rows when unpublished rows exist. A direct
+`SELECT id FROM site_evidence` as the read role returns only
+`published_sighting` ids. Published `device_hash` stays readable for the
+K=3 count.
 
 ## 5. Acceptance criteria (testable)
 
@@ -333,25 +365,44 @@ as the read role returns only `published_sighting` ids.
 - [ ] Read role `INSERT` / `UPDATE` / `DELETE` on `parties` (and one other
       allowlisted table) fails with insufficient privilege.
 - [ ] Read role `SELECT` on `jobs`, `review_decisions`, `extractions`,
-      `party_match_proposals`, and `enhancer_documents` fails.
+      `party_match_proposals`, `party_relationships`,
+      `enhancer_documents`, and `alembic_version` fails.
 - [ ] Read role `SELECT identifiers` or `SELECT address` on `parties`
       fails.
 - [ ] Read role `SELECT added_by` or `SELECT last_success_hash` on
       `sources` fails.
+- [ ] Read role `SELECT created_by` on `flags` fails. Public flag reads
+      select only the granted public flag columns.
 - [ ] Read role sees only `flags.status = 'open'` and only
       `site_evidence.status = 'published_sighting'`.
+- [ ] As the read role,
+      `SELECT device_hash FROM site_evidence WHERE status <> 'published_sighting'`
+      returns zero rows when unpublished rows exist.
 - [ ] Owner login still sees non-open flags and unpublished site-evidence
-      rows (RLS not forced).
+      rows (RLS not forced). Owner-login flag writes stay on
+      `DATABASE_URL`.
 - [ ] Public GET handlers and partner export GETs use
       `API_READ_DATABASE_URL`. Site-evidence POSTs use `DATABASE_URL`.
       Graph archive/search Postgres (`_open_archive_connection`) uses the
       read URL, not `get_engine()` on `DATABASE_URL`.
+- [ ] A live public GET connection reports
+      `current_user = 'naijaledger_api_read'`, and `INSERT` on that same
+      connection fails.
+- [ ] Implementation fails if `API_READ_DATABASE_URL` and `DATABASE_URL`
+      resolve to the same role.
 - [ ] Public GET does not fall back to `DATABASE_URL` when the read URL is
       missing or the read login cannot connect.
+- [ ] When graph `state` or `q` needs Postgres and the read URL is missing
+      or cannot connect, `GET /v1/graph/subgraph` fails. That miss is not
+      treated as `connection=None`. When neither `state` nor `q` is set,
+      graph still skips Postgres.
 - [ ] With a broken `DATABASE_URL` and a valid read URL, `GET /v1/sources`
-      still succeeds.
+      still succeeds, and a graph `state` or `q` request still succeeds.
 - [ ] `POST /v1/site-evidence` still persists when the writer URL is valid
       (write path is not on the read role).
+- [ ] `POST /v1/site-evidence/{id}/moderate` still writes when
+      `DATABASE_URL` is valid, including a case where the read role cannot
+      see the unpublished row.
 - [ ] `.env.example` documents `API_READ_DATABASE_URL` with a placeholder
       password. No real secret is committed.
 - [ ] CI creates/grants the role and sets `API_READ_DATABASE_URL` before
@@ -364,18 +415,25 @@ as the read role returns only `published_sighting` ids.
 - **Site-evidence writes on a SELECT-only login** — split dependencies;
   keep POSTs on `DATABASE_URL`. A later spec can add a narrow write role.
 - **Public getters still `SELECT` denied columns** — switch
-  `get_public_party` / `get_public_source` to public column lists in the
-  same implementation PR; privilege tests catch leftovers.
-- **Graph Postgres left on the writer engine** — `_open_archive_connection`
-  currently calls `get_engine().connect()`. Implementation must point that
-  helper at the read engine; tests cover a graph `state` or `q` request
-  with a broken `DATABASE_URL` and a valid read URL.
+  `get_public_party` / `get_public_source` / public flag getters to public
+  column lists in the same implementation PR; privilege tests catch
+  leftovers, including `SELECT created_by FROM flags`.
+- **Graph Postgres left on the writer engine, or a bad read URL swallowed
+  as `connection=None`** — `_open_archive_connection` currently calls
+  `get_engine().connect()` and returns `None` on connect failure.
+  Implementation must point that helper at the read engine and fail the
+  GET when `state` or `q` needs Postgres and the read URL is missing or
+  cannot connect. Tests cover both that fail-closed graph case and a
+  graph `state` or `q` request with a broken `DATABASE_URL` and a valid
+  read URL.
 - **Read role can still read `parties.meta` and published
   `device_hash`** — required for current queries; DTOs still omit them.
   Column-level leak inside a compromised API process is residual; grants
-  still block personally identifiable information (PII) identifiers/address
-  and all writes.
-- **Fallback to owner URL** — forbidden; tests cover missing read URL.
+  still block personally identifiable information (PII) identifiers/address,
+  flag operator columns, and all writes.
+- **Fallback to owner URL, or both URLs resolving to the same role** —
+  forbidden; tests cover missing read URL, live GET `current_user`, and
+  same-role rejection.
 - **Migrator cannot `CREATE ROLE` in prod** — fail the migration clearly,
   or pre-create the role; do not skip grants.
 - **Future tables silently readable** — no default GRANT; each new public
