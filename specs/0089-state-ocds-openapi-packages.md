@@ -9,7 +9,7 @@ This spec PR writes the contract only. It does not implement the loader, change 
 
 Spec [0032](0032-ekiti-html-portal-load.md) is the HTML `Home/Procurements` table load. This spec is the JSON path: `GET /openapi/Procurements` plus child `GET /openapi/PackagesApi/{ContractingProcessId}`.
 
-Inventory base: `origin/main` at `bd873af27f48334a53538fa38571e61c812b612e`. Live probe of the Ekiti reference host: 30 Dec 2026, about 23:44–23:52 Europe/London (UTC+0). Project notes: `docs/data-sourcer-findings.md` §§2–3, §7 DS1.
+Inventory base: `origin/main` at `f50da5ac68033e3532220a77856d552c91776677`. Live probe of the Ekiti reference host: 30 Dec 2026, about 23:44–23:52 Europe/London (UTC+0). Project notes: `docs/data-sourcer-findings.md` §§2–3, §7 DS1. Spec [0090](0090-state-awards-adapter-kit.md) already names the Ekiti OpenAPI path hooks; live fetch stays this spec. Spec [0088](0088-ocds-identity-backfill.md) is the shared-key rewrite contract; issue #208 is still open.
 
 ## 1. Problem
 
@@ -165,7 +165,16 @@ Persist `parties.address` only when the value is a dict and at least one string 
 
 Stamp `source_kind=live_portal` on tender / award / contract meta, same as other live portal loads.
 
-On `main` at inventory time, the Ekiti HTML adapter loads with `identity="legacy"` (`adapters.py`). This JSON path uses that same argument so HTML and JSON upsert one tender per `ocid`. If a shared-key identity rewrite (#208) has already landed when implementation starts, both paths must already be on those keys. Do not invent a third identity scheme. Tender uniqueness stays `tenders.ocid`.
+On `main` at inventory time, the Ekiti HTML adapter loads with `identity="legacy"` (`adapters.py`) and writes one award id `{ocid}-award`. This JSON path uses that same identity argument and the same stored award id so HTML and JSON upsert one tender and one award per `ocid`. If a shared-key identity rewrite (#208 / spec 0088) has already landed when implementation starts, both paths must already be on those keys. Do not invent a third identity scheme. Tender uniqueness stays `tenders.ocid`. Spec 0088 does not rewrite award-id strings.
+
+Sampled packages print publisher award ids that are small integers, not `{ocid}-award`: process `1150` award `"12"`; process `4081` awards `"19"` and `"20"`. Storing those integers as `meta.ocds_award_id` would leave the HTML row and the JSON row as two awards for one OCID. Rules:
+
+1. The stored Ekiti award id is `{ocid}-award`, matching the HTML adapter.
+2. Keep each package `awards[].id` in award meta as `ocds_award_id_raw`, or as `ocds_award_ids_raw` when more than one publisher award id is present.
+3. When a package has more than one award, write one stored award. Prefer the award whose id equals a contract `awardID`. If none match, use the earliest release’s award. List the other publisher award ids in the load summary. Do not create a second award row in this ticket. Process `4081` award `"20"` is `unsuccessful` and has no contract; award `"19"` is the contract-linked award.
+4. A list-only award (contractor present, no package award) also uses `{ocid}-award`.
+
+Contract ids on the same samples are publisher integers (`"10"`, `"16"`). HTML does not create contracts. While `identity="legacy"` is current, store the publisher contract id as other legacy loaders do, and keep the raw id in meta. If #208 has landed, namespace `{ocid}:{publisher_id}` with `ocds_contract_id_raw`.
 
 The HTML loader and this JSON path share OCIDs. Reload must upsert the same tender. JSON may fill `method` and contracts that HTML left empty. JSON must not blank a stored HTML field with null.
 
@@ -187,6 +196,8 @@ class StateOcdsOpenApiConfig(TypedDict):
 ```
 
 A second host is added by config only after a lawful probe confirms the same list + package paths. This spec does not name that second host.
+
+Spec 0090’s kit config already records the same Ekiti hooks: `openapi_list_path` `/openapi/Procurements`, `openapi_package_path` `/openapi/PackagesApi/{id}`, `openapi_process_id_field` `ContractingProcessId`. Implementation may use this `TypedDict` or those kit fields. The path values stay the same. This spec PR does not edit 0090.
 
 ## 4. Data contracts / schemas
 
@@ -246,7 +257,7 @@ Empty-package example (process `5549`, `NoOfPublishedReleases=0`):
 
 Observed keys: `id`, `awardID`, `title`, `description`, `period`, `value`, `dateSigned`, `documents`, `milestones`, `amendments`. `status` may be null. `period` keys observed: `startDate`, `endDate`, `maxExtentDate`, `durationInDays`.
 
-Map `dateSigned` → `contracts.signed_at`, `period` → `contracts.period`, `value.amount` → kobo. Store publisher contract id in `meta` using the identity rules in §3.6.
+Map `dateSigned` → `contracts.signed_at`, `period` → `contracts.period`, `value.amount` → kobo. Store publisher contract id in `meta` using the identity rules in §3.6. Link `awardID` to the stored `{ocid}-award` row after the §3.6 award-id map.
 
 ### 4.5 Functions (implementation)
 
@@ -281,6 +292,9 @@ These apply to the later implementation PR, not this spec PR.
 - [ ] Public `/v1/parties` JSON still omits `address` (spec 0023 regression).
 - [ ] List fixture rows that include `CreatedBy` / `LastUpdatedBy` do not store those values on parties, tenders, or meta.
 - [ ] Reload of the same fixtures does not create a second tender for the same `ocid`.
+- [ ] A fixture whose package award id is a publisher integer still stores `meta.ocds_award_id` `{ocid}-award` and keeps the publisher id in `ocds_award_id_raw`.
+- [ ] A multi-award fixture like process `4081` stores one award `{ocid}-award`, linked from the contract, and does not insert a second award for the unsuccessful publisher id.
+- [ ] An HTML-then-JSON (or JSON-then-HTML) reload of the same Ekiti `ocid` leaves one award row.
 - [ ] Reload of those fixtures still stores status and `tenders.method` for the sample OCIDs.
 - [ ] Each loaded tender / award / contract has a provenance edge to the archived document and extraction.
 - [ ] Loader requests only the allowlisted host. It does not call `/openapi/Releases` or any `POST /openapi/Post*` path.
@@ -302,6 +316,7 @@ These apply to the later implementation PR, not this spec PR.
 | `/openapi/Releases` 500 | Do not depend on it. |
 | Write APIs on the same swagger | GET only. |
 | JSON load blanks HTML fields | Null-never-erases on shared `ocid`. |
+| Package award id `"12"` splits from HTML `{ocid}-award` | Store `{ocid}-award`; keep publisher ids in raw meta. Spec 0088 does not rewrite award-id strings. |
 | Licence field on the package is a site URL | Cite the homepage PDDL notice, not `package.license`. |
 | Second state assumed without a probe | Config seams only; no second seed in this spec. |
 
@@ -314,4 +329,5 @@ Settled:
 - Cap for the first implementation PR: closed on the ticket as “bounded sample then expand”. Product default is still a full load; `--max-rows` is smoke-only, matching current portal-load CLI.
 - Public address display stays #232.
 - #237 reuses `StateOcdsPackage` / `StateOcdsRelease` / `StateOcdsParty` and the nonempty-address rule in §4.3.
+- Ekiti HTML and JSON share stored award id `{ocid}-award`. Publisher package award ids stay in raw meta.
 - Implementation stays parked until a later delivery pick. This PR is the spec only.
