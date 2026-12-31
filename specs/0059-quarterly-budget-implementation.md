@@ -104,6 +104,8 @@ Child `documents.meta`:
 
 Skip / log reasons for operators: `off_origin`, `not_download`, `http_error`, `empty_body`. Size is not a skip for archive.
 
+A listed file can be refused by the portal. On 2026-12-27 the 2023 first, second and third quarter downloads redirected to the portal login page, and the 2022 third quarter download returned HTTP 404. The loader does not follow the login redirect. It records a failed fetch with `login_required`, `not_pdf`, `redirected_away`, `portal_error`, `too_many_redirects`, or one of the reasons above, archives nothing for that URL, and tries it again on the next run. On 2026-12-30 the whole portal returned its crash page with HTTP 200. An index that lists no year folders is therefore recorded as a failed fetch, `no_year_folders`. The licence note is signed. The seed still stays `proposed` until a maintainer records `approved_by` on the catalog entry.
+
 Implementation adds a `docs/licences/` note for this public Budget Office tree.
 
 Follow-up normalize contract (not built here): printed table rows only; unit as printed; dedicated table; provenance to page; never `budget_lines`.

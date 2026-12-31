@@ -10,3 +10,4 @@ Punch + Vanguard news enhancers (spec 0052 / #252): `punch-vanguard-news.md`. De
 
 National Assembly Stories enhancers (spec 0053 / #253): `nass-loan-budget.md`. Records the 2026-12-12 copyright line and missing terms. No reuse-licence phrase was found.
 
+Budget Office quarterly implementation reports (spec 0059 / #330): `budget-office-quarterly-implementation.md`. Signed 2026-12-30. Records the site copyright line. No reuse-licence phrase was found.

@@ -17,6 +17,10 @@ from naijaledger.fetch.link_discovery import (
     absorb_batch_summary,
     discover_and_fetch_catalog_children,
 )
+from naijaledger.fetch.quarterly_reports import (
+    fetch_quarterly_reports,
+    is_quarterly_reports_index,
+)
 from naijaledger.http.client import create_http_client
 from naijaledger.sources.health import validate_probe_url
 from naijaledger.sources.models import SourceRecord
@@ -65,17 +69,29 @@ def static_fetch_source(
             minio_client=minio_client,
             bucket=bucket,
         )
-        child_summary = discover_and_fetch_catalog_children(
-            connection,
-            source,
-            catalog_result=result,
-            catalog_html=response.content,
-            catalog_url=url,
-            http_client=http_client,
-            minio_client=minio_client,
-            bucket=bucket,
-            requested_at=when,
-        )
+        if is_quarterly_reports_index(url):
+            child_summary = fetch_quarterly_reports(
+                connection,
+                source,
+                index_result=result,
+                index_html=response.content,
+                http_client=http_client,
+                minio_client=minio_client,
+                bucket=bucket,
+                requested_at=when,
+            )
+        else:
+            child_summary = discover_and_fetch_catalog_children(
+                connection,
+                source,
+                catalog_result=result,
+                catalog_html=response.content,
+                catalog_url=url,
+                http_client=http_client,
+                minio_client=minio_client,
+                bucket=bucket,
+                requested_at=when,
+            )
         if batch_summary is not None:
             absorb_batch_summary(batch_summary, child_summary)
         return result
