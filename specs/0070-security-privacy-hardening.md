@@ -59,12 +59,18 @@ the tickets named in §2.
   - `#102` admin portal auth model.
   - `#56` / `#57` election observer capture, OCR, and encryption-at-rest
     schema (this spec only states the future PII contract those tickets
-    must meet).
+    must meet). Field-level encryption of future observer tables is
+    `#56` only.
   - `#60` Merkle log, `#61` observability stack, `#63` FOI pipeline,
     `#92` poisoning threat model.
   - `#232` which party enrichment fields may appear publicly.
   - Choosing AWS/GCP/Vault or any other secret-manager product.
-  - Disk/volume encryption vendor.
+  - Disk/volume encryption vendor. Volume encryption at deploy is
+    `#220`. This ticket does not add field-level encryption for current
+    site-evidence rows.
+  - Editing `specs/0054-site-evidence-mvp.md` in this spec PR. The
+    implementation PR updates 0054 for hashed `device_hash` storage
+    and K=3 counting.
   - Reversing Scrapling impersonation already specified in `specs/0004`.
   - Enabling sources, live Memgraph writes, or `naijaledger_demo`.
   - Widening `HTTP_INSECURE_TLS_HOSTS` beyond the founder NOCOPO allowlist.
@@ -76,10 +82,10 @@ the tickets named in §2.
 | Rule bullet | Already on `main` | Gap | Close in |
 | --- | --- | --- | --- |
 | Never commit secrets. `.env` local; secret manager in prod. `.env.example` placeholders only. | `.gitignore` ignores `.env` / `.env.*` except `.env.example`. Example file uses placeholders (`changeme`, empty keys). | No CI secret scan. `Settings` and `DEFAULT_DATABASE_URL` boot with local compose passwords. No production fail-closed check. No secret-manager client (and none is required if the host injects env). | This spec §3.2. Deploy runbook `#220` may later name the manager. |
-| Minimize PII. Observers/tipsters: minimum collect, hash identifiers, encrypt at rest, restrict access. | Public `PublicParty` / journey embeds omit `identifiers` and `address` (`specs/0023`, `#232`). Site-evidence EXIF/GPS stripped from archived bytes; public DTOs omit `device_hash`; unpublished photos 404. Spec `0009` prefers local OCR for election scans. Spec `0015` forbids tipster/observer PII in LLM match payloads. | Observer/tipster capture is not built (`#56`). `device_hash` is stored as submitted (min length 32). Published sightings expose capture GPS per approved `specs/0054`. No field-level encryption. `#232` still open. | This spec §3.4 for current surfaces. `#56` / `#232` keep their own decisions. |
-| SSRF guards on any endpoint that fetches a user-supplied URL (block localhost/link-local/`file:`; validate scheme+host). PeaDF blocked-host pattern. | Public GET API has no URL-fetch endpoint (`specs/0023`). Enhancer ingest: scheme, userinfo, hostname, IP literal, DNS answers, CGNAT, per-redirect allowlist (`url_guard.py`). Health/static/scrapling/playwright/catalog children call `validate_probe_url`. | `validate_probe_url` does not block private IP literals (`http://10.0.0.1/`), link-local literals, userinfo, or DNS answers that resolve privately. Static/catalog/finance fetches use `follow_redirects=True` with no hop re-check. Several finance loaders (`ocp_load`, `govspend_load`, `adamawa_projects_fetch`) GET with no SSRF helper at all. | This spec §3.3. |
+| Minimize PII. Observers/tipsters: minimum collect, hash identifiers, encrypt at rest, restrict access. | Public `PublicParty` / journey embeds omit `identifiers` and `address` (`specs/0023`, `#232`). Site-evidence EXIF/GPS stripped from archived bytes; public DTOs omit `device_hash`; unpublished photos 404. Spec `0009` prefers local OCR for election scans. Spec `0015` forbids tipster/observer PII in LLM match payloads. | Observer/tipster capture is not built (`#56`). `device_hash` is stored as submitted (min length 32). Published sightings expose capture GPS per approved `specs/0054`. No field-level encryption on stored capture GPS or captions. `#232` still open. | This spec §3.4 hashes the device key and defers field-level encryption. Volume encryption owner: deploy `#220`. Future observer tables: `#56` only. `#232` keeps its own decision. |
+| SSRF guards on any endpoint that fetches a user-supplied URL (block localhost/link-local/`file:`; validate scheme+host). PeaDF blocked-host pattern. | Public GET API has no URL-fetch endpoint (`specs/0023`). Enhancer ingest: scheme, userinfo, hostname, IP literal, DNS answers, CGNAT, per-redirect allowlist (`url_guard.py`). Health/static/scrapling/playwright/catalog children call `validate_probe_url`. Anambra DataTables and publication URLs also call `validate_probe_url`. | `validate_probe_url` does not block private IP literals (`http://10.0.0.1/`), link-local literals, userinfo, or DNS answers that resolve privately. Static/catalog fetches, OCP, and Adamawa use `follow_redirects=True` with no hop re-check. GovSpend `httpx.Client` leaves the default `follow_redirects=False` and still has no SSRF helper. Anambra’s session `GET` of `ANAMBRA_URL` skips `validate_probe_url`. Scrapling uses `follow_redirects=True` and does not inspect the final URL. Playwright `DynamicFetcher` checks the final host only for the insecure-TLS allowlist. Health probes follow redirects when TLS is verified and do not re-check the final URL. | This spec §3.3. |
 | Respect law/ToS. Closed/paywalled sources go through FOI/legal, not brute-force scraping. | Enhancer text policy in `specs/0051`. Loader pacing. Licence files under `docs/licences/`. `SECURITY.md` private reporting. | None that `#62` should “fix” by scraping harder. Closed sources stay `#63`. | This spec §3.6 (keep existing gates). |
-| Least privilege. Separate read vs write roles for the public API. | Public handlers are SELECT-only by convention (`specs/0023`). Partner export uses bearer tokens. | Public API `get_connection` uses `DATABASE_URL` (writer). Site-evidence upload/moderate write through that same engine. One MinIO key pair for archive read and write. Memgraph compose has no auth; API Bolt defaults to unauthenticated local URI. | `#129` owns the Postgres read role. This spec §3.5 owns production fail-closed defaults and documents MinIO/Memgraph split as follow-up unless a production boot check is cheap. |
+| Least privilege. Separate read vs write roles for the public API. | Public handlers are SELECT-only by convention (`specs/0023`). Partner export uses bearer tokens. `.env.example` lists `MEMGRAPH_USER` and `MEMGRAPH_PASSWORD`. | Public API `get_connection` uses `DATABASE_URL` (writer). Site-evidence upload/moderate write through that same engine. One MinIO key pair for archive read and write. Memgraph compose has no auth; API Bolt defaults to unauthenticated local URI. `MemgraphClient.from_url` always opens the driver with `auth=None`. `Settings` never reads `MEMGRAPH_USER` or `MEMGRAPH_PASSWORD`. | `#129` owns the Postgres read role. This spec §3.5 owns production fail-closed defaults, Memgraph client credentials, and documents MinIO split as follow-up unless a production boot check is cheap. |
 | Lawful & nonpartisan. No evasion/anonymity tooling; no partisan targeting. Openness is the security model. | README / CONTRIBUTING / SYSTEM_DESIGN P4. | None for `#62`. Do not add anonymity tooling. Scrapling stealth stays as already specified fetch adaptivity. | No change. |
 
 Related tickets this spec must not absorb: `#126`, `#129`, `#102`, `#56`,
@@ -97,10 +103,13 @@ Local development keeps compose defaults and `.env`. Production must not.
    add ignore rules for real credentials.
 3. Introduce an explicit environment flag, `NAIJALEDGER_ENV`, values
    `development` (default) and `production`. When `production`:
-   - refuse to start if `DATABASE_URL` is missing or still the local
-     default `naijaledger:naijaledger@localhost`;
-   - refuse to start if MinIO access/secret are missing or still
-     `changeme`;
+   - refuse to start if `DATABASE_URL` is missing, or if the URL uses
+     the documented local username/password pair `naijaledger` /
+     `naijaledger` on any host (including
+     `naijaledger:naijaledger@localhost` and
+     `naijaledger:naijaledger@db:5432/naijaledger`);
+   - refuse to start if MinIO access or secret is missing or still
+     `changeme`, on any endpoint;
    - refuse to start if `API_PARTNER_EXPORT_TOKENS` is unset only when
      export is required — empty tokens already 401 export; production
      may keep export disabled;
@@ -150,19 +159,27 @@ Redirects:
   before the next request. Cap hops (implementation picks a small
   integer, default 5). A blocked hop fails the fetch; do not archive
   the redirect target.
+- Scrapling (`fetch/scrapling_fetch.py`) and Playwright
+  (`fetch/playwright_fetch.py`) must reject the fetch when any hop or
+  the final URL fails `assert_outbound_url_allowed`. Do not archive
+  that body. Checking only the seed URL is not enough.
+- Health probes must re-check the final URL after redirects, including
+  when TLS is verified.
 
-Call sites that must use the shared check (non-exhaustive; the
-implementation PR greps remaining `httpx` / Scrapling / Playwright
-GETs):
+Every engine outbound HTTP GET/POST and browser fetch uses the shared
+check. The implementation PR greps remaining `httpx` / Scrapling /
+Playwright requests. Named examples:
 
 - `sources.health.validate_probe_url` becomes a thin wrapper or is
-  replaced;
+  replaced; the health-probe final URL is checked too;
 - `fetch/static.py`, `fetch/scrapling_fetch.py`,
   `fetch/playwright_fetch.py`, `fetch/link_discovery.py`;
 - health TLS `create_connection` to the probe host (check before TCP);
-- `finance/ocp_load.py`, `finance/govspend_load.py`,
-  `finance/adamawa_projects_fetch.py`, `finance/anambra_awarded_fetch.py`,
-  and any other finance GET added later;
+- `finance/ocp_load.py`, `finance/govspend_load.py` (shared check
+  before GET even though GovSpend does not follow redirects by
+  default), `finance/adamawa_projects_fetch.py`,
+  `finance/anambra_awarded_fetch.py` including the session `GET` of
+  `ANAMBRA_URL`, and any other finance GET or POST added later;
 - enhancer paths keep `assert_enhancer_url_allowed` **and** the shared
   blocked-address class (already true if enhancer guard calls the
   shared helper).
@@ -185,11 +202,16 @@ Keep:
 
 Change:
 
-1. **Device key.** On `POST /v1/site-evidence`, hash the submitted
-   `device_hash` with SHA-256 (UTF-8, stripped) and store only the hex
-   digest. Clients that already send a 64-char hex digest still produce
-   a stable distinct key (hash of the submitted string). Do not log the
-   raw form field. K=3 still counts distinct stored values.
+1. **Device key.** On `POST /v1/site-evidence`, keep the minimum-length
+   check on the submitted string (`DEVICE_HASH_MIN_LEN`, currently 32),
+   not on the 64-char digest. Then hash the stripped UTF-8 value with
+   SHA-256 and store only the hex digest. Clients that already send a
+   64-char hex digest still produce a stable distinct key (hash of the
+   submitted string). Do not log the raw form field. K=3 counts
+   distinct stored digests. This spec PR edits only
+   `specs/0070-security-privacy-hardening.md`. The implementation PR
+   updates `specs/0054-site-evidence-mvp.md` for hashed storage and
+   K=3.
 2. **Moderation privilege.** `POST /v1/site-evidence/{id}/moderate`
    currently accepts `API_PARTNER_EXPORT_TOKENS`. That mixes a newsroom
    export secret with a write that can publish a sighting. Split:
@@ -203,11 +225,14 @@ Change:
 3. **Capture GPS on published sightings.** Keep the approved `0054`
    public contract (`capture_lat` / `capture_lng` when stored). Do not
    add names, phone numbers, or account ids to that payload.
-4. **Future observer/tipster stores (`#56`).** When those tables land
-   they must: collect the minimum; store a hash of any observer
-   identifier (`data-model.md` already sketches `observer_ref` hashed);
-   restrict read access; encrypt identifier material at rest. `#62`
-   does not create those tables.
+4. **Encryption at rest.** Field-level encryption is deferred. Current
+   site-evidence rows keep stored capture GPS and captions without
+   field-level encryption. Volume/disk encryption at deploy is owned
+   by `#220`. This spec names no encryption vendor. Future
+   observer/tipster tables (`#56` only) must: collect the minimum;
+   store a hash of any observer identifier (`data-model.md` already
+   sketches `observer_ref` hashed); restrict read access; encrypt
+   identifier material at rest. `#62` does not create those tables.
 5. **Logs.** Request logs must not include `device_hash`, captions,
    partner/moderate tokens, or photo bytes.
 
@@ -226,10 +251,17 @@ default (`VISION_LLM_ENABLED=false`) per `0009`.
   read vs write users are desirable and may land in the same
   implementation PR if the change stays small; otherwise file a
   follow-up. Do not make the archive bucket public-read.
-- Production Memgraph must not rely on an unauthenticated Bolt listener
-  exposed beyond localhost. If `NAIJALEDGER_ENV=production` and
-  `MEMGRAPH_URI` is non-local, require `MEMGRAPH_USER` and
-  `MEMGRAPH_PASSWORD`. Local compose may stay unauthenticated.
+- `MemgraphClient.from_url` currently opens every driver with
+  `auth=None`. `Settings` does not read `MEMGRAPH_USER` or
+  `MEMGRAPH_PASSWORD`. Implementation must send those credentials
+  whenever they are set, including on a local URI.
+- Local Memgraph hosts are exactly `localhost`, `127.0.0.1`, and
+  `::1` (including `[::1]`). Any other host is non-local, including
+  the compose service hostname `memgraph`.
+- If `NAIJALEDGER_ENV=production` and `MEMGRAPH_URI` is non-local,
+  require `MEMGRAPH_USER` and `MEMGRAPH_PASSWORD`, and open the
+  driver with those credentials rather than `auth=None`. Development
+  may keep unauthenticated local compose.
 
 ### 3.6 Law, ToS, nonpartisan
 
@@ -248,9 +280,9 @@ Suggested order so each PR stays reviewable:
 2. Secrets: `NAIJALEDGER_ENV` fail-closed boot, CI secret scan, log
    redaction tests.
 3. Site-evidence device-hash + moderate-token split + public DTO
-   regression tests.
-4. Production Memgraph credential check; MinIO default-key refusal
-   (already in slice 2).
+   regression tests. Implementation updates `specs/0054` in that PR.
+4. Production Memgraph credential wiring and check; MinIO default-key
+   refusal (already in slice 2).
 
 `#129` can proceed in parallel; it is not blocked on slice 1.
 
@@ -282,6 +314,10 @@ def follow_outbound_redirects(
 def hash_device_key(submitted: str) -> str: ...  # sha256 hex
 def require_moderate_token(...) -> str: ...
 def assert_production_secrets(settings: Settings) -> None: ...
+def memgraph_auth(
+    user: str | None, password: str | None
+) -> tuple[str, str] | None: ...
+def is_local_memgraph_host(hostname: str | None) -> bool: ...
 ```
 
 `assert_enhancer_url_allowed` remains, implemented with the shared
@@ -290,13 +326,16 @@ blocked-address helpers plus the enhancer host allowlist.
 ### Site-evidence store
 
 `site_evidence.device_hash` stores `hash_device_key(submitted)`.
-Public responses unchanged except that stored values are digests.
+Length checks apply to `submitted` before hashing. Public responses
+unchanged except that stored values are digests. Implementation
+updates `specs/0054-site-evidence-mvp.md`.
 
 ### Production boot
 
 `assert_production_secrets` raises before serving traffic when
-`NAIJALEDGER_ENV=production` and a required secret is missing or still
-a documented local default.
+`NAIJALEDGER_ENV=production` and a required secret is missing, MinIO
+keys are still `changeme`, or `DATABASE_URL` still uses the
+`naijaledger` / `naijaledger` username/password pair on any host.
 
 ## 5. Acceptance criteria (testable)
 
@@ -306,6 +345,8 @@ Inventory / spec PR (this change):
       security-and-privacy rule bullet to a gap or a “already met” note.
 - [ ] Spec lists `#126`, `#129`, `#102`, `#56`, `#232` as out of scope
       with owners.
+- [ ] This spec PR changes only `specs/0070-security-privacy-hardening.md`
+      and states that implementation updates `specs/0054`.
 
 Implementation (later PRs; each maps to at least one automated test):
 
@@ -314,25 +355,40 @@ Implementation (later PRs; each maps to at least one automated test):
       `http://169.254.1.1/`, `http://192.168.0.1/`, CGNAT literals,
       and a hostname whose mocked DNS answers include a private
       address.
-- [ ] Static fetch, catalog child fetch, health probe, Scrapling,
-      Playwright, OCP load, GovSpend load, Adamawa fetch, and Anambra
-      fetch call the shared check (unit tests with mocks).
+- [ ] Every engine outbound HTTP GET/POST and browser fetch uses
+      `assert_outbound_url_allowed` on the request URL (unit tests with
+      mocks). Named examples include static fetch, catalog child
+      fetch, health probe, Scrapling, Playwright, OCP load, GovSpend
+      load, Adamawa fetch, Anambra DataTables/publication fetches, and
+      the Anambra session `GET` of `ANAMBRA_URL`.
 - [ ] A 302 to `http://127.0.0.1/` or a private literal is not
       followed; no archive row for the blocked hop.
+- [ ] Scrapling and Playwright reject the fetch when any hop or the
+      final URL fails `assert_outbound_url_allowed`, and do not archive
+      that body.
+- [ ] Health probe re-checks the final URL after a verified-TLS
+      redirect.
 - [ ] Enhancer ingest still rejects off-allowlist hosts and still
       re-checks every redirect.
 - [ ] Public `/v1` OpenAPI still has no route that accepts a URL to
       fetch.
 - [ ] CI runs a secret scan; a fixture with a planted fake key fails
       the scan job (or the scan config is tested).
-- [ ] `NAIJALEDGER_ENV=production` with default `DATABASE_URL` or
-      MinIO `changeme` raises at startup; development still boots with
-      compose defaults.
-- [ ] Production + non-local `MEMGRAPH_URI` without user/password
-      raises at startup.
-- [ ] `POST /v1/site-evidence` stores SHA-256 of the submitted device
-      key; two uploads with the same submitted key still count as one
-      device for K=3; public list/photo JSON still omit `device_hash`.
+- [ ] `NAIJALEDGER_ENV=production` raises at startup when
+      `DATABASE_URL` uses `naijaledger` / `naijaledger` on any host,
+      or when MinIO access or secret is `changeme`. Development still
+      boots with compose defaults.
+- [ ] Production + non-local `MEMGRAPH_URI` (any host other than
+      `localhost`, `127.0.0.1`, or `::1`) without user/password raises
+      at startup. A non-local production URI opens the driver with
+      `MEMGRAPH_USER` / `MEMGRAPH_PASSWORD`, not `auth=None`. When
+      those env vars are set, the client sends them even on a local
+      URI.
+- [ ] `POST /v1/site-evidence` still rejects a submitted device key
+      shorter than 32 characters; stores SHA-256 of the submitted
+      value; two uploads with the same submitted key still count as
+      one device for K=3; public list/photo JSON still omit
+      `device_hash`. Implementation PR updates spec 0054.
 - [ ] Partner export token on `POST .../moderate` returns 401;
       moderate token succeeds; empty moderate token list returns 401.
 - [ ] Public party JSON still omits `identifiers` and `address`.
@@ -357,6 +413,9 @@ Implementation (later PRs; each maps to at least one automated test):
 - None blocking this spec.
 - Secret-manager **product** is deferred to deploy (`#220`); env
   injection is enough for the production boot check.
+- Field-level encryption of current site-evidence GPS and captions is
+  deferred. Volume encryption owner is deploy `#220`. Future observer
+  tables are `#56` only. No vendor is named.
 - Distinct MinIO read vs write users: in the implementation PR if
   small, otherwise a follow-up issue after this spec merges.
 - `#232` remains the human decision for party identifiers/address on
