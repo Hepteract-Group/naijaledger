@@ -141,8 +141,9 @@ v1 PDF path uses table extract. If required headers cannot be read, skip the doc
 
 ### 3.7 Amounts, dates, identity
 
-- Parse naira with the existing `parse_naira_amount` after trim. Thousands separators are stripped. Then `amount_to_kobo`. `5,047,246,197.78` naira → `504724619778` kobo.
-- Fail closed (amount null, row still loads) for published malformed prices observed on 2026-12-30: `15,757,878,54.80` (2019 CSV) and `469,296,632.93k` (2021 CSV). Do not repair those strings.
+- Parse a well-formed naira cell with the existing `parse_naira_amount` after trim. Thousands separators are stripped. Then `amount_to_kobo`. `5,047,246,197.78` naira → `504724619778` kobo.
+- Reject the published malformed price `15,757,878,54.80` (2019 CSV row 5). Store a null amount. Keep the raw string. Do not repair it. The current `parse_naira_amount` accepts that string and returns `1575787854.8`, so the later Ondo mapper must reject it before calling the parser. A fixture of that exact cell is required. The row still loads.
+- Fail closed (amount null, row still loads) for published malformed price `469,296,632.93k` (2021 CSV). The current parser already returns null for that string. Do not repair it.
 - Current `parse_portal_date` does not accept several published Ondo date forms. The Ondo mapper must parse, without guessing a missing day or month:
   - `7TH JANUARY, 2019`, `1ST JULY 2019`, `28TH JANUARY 2019`
   - `19.01.2021`, `01.06.2022`
@@ -150,7 +151,7 @@ v1 PDF path uses table extract. If required headers cannot be read, skip the doc
   - slash and dotted dates are day/month/year (publisher also prints `13/5/2020` and `23RD MARCH, 2020`)
 - `MARCH, 2019` has no day → `award_date` null. Do not invent `2019-03-01`.
 - No publisher OCID, contract number, or OCDS id appears in these files. Synthetic OCID: `ocds-nl-od-{sha256(title|amount_raw|contractor|award_date|source_filename)[:16]}`. Include `source_filename` so two published lists do not silently merge. Byte-identical SME files still collapse at document hash.
-- `nlStateCode=OD`. Fiscal year from a parsed award date when present.
+- `nlStateCode=ON`. Ondo in `engine/src/naijaledger/geo/nigeria_states.json` is `ON`. `normalize_state_code("ON")` stores `ON`. `OD` is not a repo state code and `normalize_state_code("OD")` returns null. Fiscal year from a parsed award date when present.
 - Duration, location, description, and the 2019 address cell go to release meta. They are not invented into amount or title.
 
 Reload upserts on that OCID. A second load of the same fixture must not add tenders.
@@ -163,7 +164,7 @@ Implementation (not this spec PR):
 - Adapter id: `ondo-award-csv-pdf`. Catalog-load source key `ondo`. Formats `csv` and `pdf`.
 - Converter: `ondo_award_rows_to_ocds_package`. Method version `ondo-award-csv-pdf-1`.
 - Required logical fields: `title`, `amount`, `contractor`, `entity`. Missing required header → no releases from that file.
-- Output: OCDS release package consumed by the existing normalizer. `identity="legacy"` (no OCP Ondo bulk in spec 0041).
+- Output: OCDS release package consumed by the existing normalizer. `identity="legacy"` (no OCP Ondo bulk in spec 0041). Each release stamps `tender.nlStateCode` as `ON`. The stored `tenders.state_code` must be `ON`.
 - Provenance: every loaded tender/award cites `document_id`, `extraction_id`, and page (PDF) or row index (CSV).
 - CLI: `naijaledger-catalog-load --source ondo` plus a `make catalog-load-ondo` target. Load summary: inserted, updated, skipped.
 - Startup registry: add the source only in a later implementation PR, and only after a founder-signed `docs/licences` record for that source is on `main`. Not in this spec PR.
@@ -192,7 +193,8 @@ These criteria bind the **implementation** PR. This spec PR only has to make the
 - [ ] Allowlist unit test accepts the §3.1 / §3.2 award filenames and rejects a registration-form PDF, a vendor-list CSV, and the OCDS request PDF.
 - [ ] Fixture test loads at least two rows from a saved copy of `7-2019-Contract-Awards-2022-03-04.csv`. Stored amounts are kobo (`5,047,246,197.78` → `504724619778`).
 - [ ] Re-load of that fixture does not duplicate tenders.
-- [ ] Malformed prices `15,757,878,54.80` and `469,296,632.93k` store null amounts.
+- [ ] Fixture of published price `15,757,878,54.80` stores a null amount and keeps that raw string. The later mapper rejects that cell even though current `parse_naira_amount` returns `1575787854.8`. Price `469,296,632.93k` also stores a null amount.
+- [ ] Loaded Ondo tenders store `state_code` `ON`. A release stamped `nlStateCode=OD` would store a null `state_code` and is not allowed.
 - [ ] Date `MARCH, 2019` stores a null award date. Date `7TH JANUARY, 2019` stores `2019-01-07`.
 - [ ] Health-PDF fixture (frozen table or saved PDF) yields the Meditrust row with amount kobo `5324093375` and award date `2026-04-15`.
 - [ ] Loader and discovery tests never request `eprocurement.on.gov.ng`.
@@ -206,12 +208,13 @@ These criteria bind the **implementation** PR. This spec PR only has to make the
 | `Contract-Awards` media search misses 2026 SUBEB PDF and `2020-ODSG-Contract.csv` | Also search `awards` / `CSV`, read homepage menu links, and pin the SUBEB URL |
 | Registration or request PDFs parsed as awards | Filename ignore list; required award headers |
 | Header spelling drift (`AN` vs `AND`, extra spaces, trailing empty columns) | Alias table in §4; skip file if required headers missing |
-| Malformed naira strings | Null amount; never repair |
+| Malformed naira strings | Reject `15,757,878,54.80` with a fixture and store null, even though current `parse_naira_amount` accepts it. Null amount for `469,296,632.93k`. Never repair |
 | Combined contractor+address or entity+phone cells | Store published cell; do not invent a split |
 | Contact phones in published cells | Store with the source row; public display stays behind #232 |
 | Duplicate SME uploads | Document sha256 dedup; OCID includes filename for non-identical lists |
 | Dead eprocurement host | Catalog is `bpp.on.gov.ng` only; no fetch of the timed-out host |
 | PDF table extract merges wrapped rows | Fail closed / skip row when required cells missing; fixture uses frozen grids in unit tests |
+| Ondo stamped as `OD` instead of repo code `ON` | Stamp `nlStateCode=ON` so `normalize_state_code` stores `state_code` `ON` |
 | Source seeded, approved, or enabled with no founder-signed licence note | Later implementation must not seed, approve, or enable until that signed record is on `main` |
 | Agent writes or signs a licence file, or treats a quoted reuse sentence as a signature | Only the founder signs. Quote the sentence in this spec. Do not treat an agent-written file as signed |
 
