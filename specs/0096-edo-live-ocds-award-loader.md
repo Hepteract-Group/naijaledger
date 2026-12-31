@@ -85,11 +85,12 @@ GET  https://e-procurement.edostate.gov.ng/ocds
   → follow ?page=N while the archived page still contains award rows
 GET  each same-origin JSON child linked from those rows
      sample: /ocds/20/json
-     → archive child bytes + fetch record BEFORE parse
+     → archive that child as its own document + fetch record BEFORE parse
   → extract the OCDS 1.1 JSON object from the HTML “OCDS JSON View” page
-  → edo_live_rows_to_ocds_package
-  → create_extraction(payload=package)
+  → one extraction per child document
+  → edo_live_rows_to_ocds_package for that OCID
   → normalize_ocds_document → load_normalized_release(identity="ocp")
+     award and contractor provenance cite the child document, not the list HTML
 ```
 
 `robots.txt` on 2026-12-31 returned HTTP 200 with `User-agent: *` and an empty
@@ -115,7 +116,7 @@ replace `meta` wholesale, wiping `ocp_retrieved_on`.
 | Key | Rule |
 | --- | --- |
 | `tenders.ocid` | The OCID printed on the list and in the JSON child, unchanged. Sample: `ocds-fmoaoq-edsg-629462`. |
-| `ocds_award_id` | Prefer the award `id` printed in the JSON child. Sample: `ocds-fmoaoq-edsg-629462-award`. If that id is missing, emit `{ocid}:award:0` for a single-award row. Never insert an award with a null `ocds_award_id`. |
+| `ocds_award_id` | Prefer the award `id` printed in the JSON child. Sample: `ocds-fmoaoq-edsg-629462-award`. If that id is missing, emit `{ocid}:award:0` for a single-award row. Never insert an award with a null `ocds_award_id`. Spec 0088 records that `{ocid}:award:0` does not match an archive `{ocid}-award` row. Keep the printed id first so a live child that prints `{ocid}-award` can converge with the OCP Edo archive. |
 | `ocds_contract_id` | The 2026-12-31 JSON sample recorded no contract object in the probe notes. If a later child prints a contract id, store the namespaced form `{ocid}:{publisher_id}` (spec 0041). If a contract row is written and no id is printed, emit `{ocid}:contract:0`. Do not invent a publisher contract id. |
 | Award lookup | `(tender_id, ocds_award_id)` — not supplier. A drifted company string updates the existing award. |
 | Parties | Same get-or-create path as `load_normalized_release`: `party_type` + `lower(canonical_name)` after strip. |
@@ -152,7 +153,7 @@ dates on that page are March 2026.
 | --- | --- |
 | OCID | Discovery key. Skip the row if the text does not match `ocds-…`. |
 | MDA | Fallback buyer / procuring entity only when the JSON child omits buyer. Prefer the JSON buyer when both are present. |
-| Project | Fallback tender title only when the JSON child omits title. Prefer the JSON title when both are present. Empty title → store the `ocid` as title. Do not invent a project name. |
+| Project | Fallback tender title only when the JSON child omits title. Prefer the JSON title when both are present. Empty title → store the `ocid` as title, because `NormalizedTender.title` is a required `str` and cannot be stored null. Do not invent a project name. |
 | Amount | List amount is a cross-check, not the award payload. Canonical amount comes from the JSON award value, then JSON tender value. Parse naira with `parse_naira_amount`. Unparseable → null. Do not invent a figure. |
 | Published Date | `tender.nlPublicationDate` when parseable. Observed shape: `YYYY-MM-DD HH:MM:SS`. Store it as a publication stamp. Award date comes from the JSON child. |
 | Actions (JSON) | Same-origin child URL for that row. Follow the printed href. |
@@ -228,10 +229,16 @@ award row actually present on the live pages.
 ### 3.6 Fetch, archive, provenance
 
 Follow P1/P2: archive list HTML and each JSON-child body, and write a
-`fetch_records` row, before parse. The catalog URL stays the HTML leaf
-`https://e-procurement.edostate.gov.ng/ocds`. Provenance region should identify
-the `ocid` (and the leaf URL, child URL, or fetch id). Every loaded tender and
-award needs a `provenance_edge`.
+`fetch_records` row, before parse. Each JSON child is its own archived
+document. Do not fold several children into one document. The catalog URL
+stays the HTML leaf `https://e-procurement.edostate.gov.ng/ocds`.
+
+Award and contractor provenance must cite that child’s `document_id`, its
+extraction, the child URL or fetch id, and the `ocid`. Contractor provenance
+must not cite only the list HTML: the list does not print contractor. List
+HTML may still be archived for discovery. Tender fields that exist only on the
+list may cite the list document. Every loaded tender and award needs a
+`provenance_edge`.
 
 If a JSON child returns HTTP 200 with no extractable OCDS object, that child is
 a failed fetch. Do not invent contractor or award id from the list. The list
@@ -277,8 +284,10 @@ Implementation (not this spec PR):
   `load_normalized_release(identity="ocp")`.
 - `tender.nlStateCode` = `ED`.
 - Amounts stored as integer kobo.
-- Provenance: every loaded tender and award cites `document_id`,
-  `extraction_id`, and a region that identifies the `ocid`.
+- Provenance: each JSON child is archived as its own document. Award and
+  contractor provenance cite that child `document_id`, its `extraction_id`,
+  the child URL or fetch id, and the `ocid`. Contractor provenance must not
+  cite only the list HTML.
 - Load summary: inserted, updated, skipped, plus `pagination_claimed`,
   `rows_present`, `pagination_mismatch`, `ocid_mismatch`, `amount_mismatch`.
 - CLI: `naijaledger-portal-load --source edo` plus a `make portal-load-edo`
@@ -325,11 +334,16 @@ These apply to the implementation PR, not this spec PR.
       `pagination_mismatch`. The missing row is not invented.
 - [ ] List OCID and JSON child OCID disagreement writes neither row for that
       pair and increments `ocid_mismatch`.
-- [ ] JSON child fetch archives bytes before parse. A list-only fixture with
-      no JSON child loads zero contractors.
+- [ ] JSON child fetch archives bytes before parse. Each JSON child is its
+      own document. A list-only fixture with no JSON child loads zero
+      contractors.
 - [ ] Loaded tenders store `state_code` `ED`.
-- [ ] Each loaded tender and award has a `provenance_edge` whose region
-      identifies the `ocid`.
+- [ ] Empty title stores the `ocid` as title because `NormalizedTender.title`
+      cannot be stored null. The loader does not invent a project name.
+- [ ] Award and contractor provenance cite the archived JSON child
+      `document_id`, its extraction, the child URL or fetch id, and the
+      `ocid`. A fixture fails if contractor provenance cites only the list
+      HTML document.
 - [ ] Until a founder-signed `docs/licences` record for the live Edo `/ocds`
       leaf is on `main`, the implementation PR does not seed that URL, does
       not set `approved_by` for it, and does not enable it.
@@ -349,6 +363,8 @@ These apply to the implementation PR, not this spec PR.
 | --- | --- |
 | Loader reads the registration homepage and finds no awards | Catalog leaf is `/ocds`; `/` is out of scope |
 | Contractor invented from the list | List has no contractor; contractor comes only from the JSON child |
+| Contractor provenance cites the list HTML | Each JSON child is its own document; award and contractor edges cite that child |
+| Fallback `{ocid}:award:0` fails to match archive `{ocid}-award` | Keep the printed JSON award id first; record the mismatch if a later child omits the id |
 | Null award date filled from Published Date | Award date stays null when the JSON date is null |
 | Missing pagination row invented to match “11 results” | Load only rows present; record `pagination_mismatch` |
 | Guessed `/ocds/{n}/json` URLs | Follow printed JSON hrefs only |
