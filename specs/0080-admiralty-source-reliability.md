@@ -196,11 +196,16 @@ This ordering does not approve, reject, or publish anything.
 
 ### 3.7 Contract for #90
 
-#90 reads `trust_inputs_for_subject`. It must keep the letter, the number, both
-assessment ids, both rationales, `reliability_is_default`, and
-`credibility_is_default` in any stored confidence audit payload. It may
-map grades to weights only with the §4.4 tables, and only as a derived input. It
-must not persist a weight as a replacement for the Admiralty grades.
+Spec 0071 (`specs/0071-claim-confidence-scoring.md`) is the claim-confidence
+contract that consumes this Admiralty model. #90 reads `trust_inputs_for_subject`.
+It must keep the letter, the number, both assessment ids, both rationales,
+`reliability_is_default`, and `credibility_is_default` in any stored confidence
+audit payload. It may map **judged** grades only: reliability **A–E** and
+credibility **1–5**, and only as a derived input. Unjudged **F** and **6** are
+omitted from that mapping, not scored as `0.00`. #90 must not use `0.000` for
+**F** or **6** as a scorer input. It must not persist a weight as a replacement
+for the Admiralty grades. The §4.4 table is only the derived
+`sources.reliability_score` compatibility mapping. It is not a #90 scorer table.
 
 **F** means reliability cannot be judged. **6** means truth cannot be judged.
 That is true for create/backfill defaults and for a later recorded **F** or **6**.
@@ -327,22 +332,17 @@ Stored for backward compatibility with spec 0001. Not independently writable.
 | F | `0.000` |
 
 This table exists only to keep `sources.reliability_score` derived and readable.
-#90 owns composite claim-confidence weights. If #90 needs a reliability weight, it
-may use this table or its own published mapping. Either way it must store the
-Admiralty letter, not the weight, as the trust signal.
+**F** maps to `0.000` here solely as that derived compatibility value. It is not
+a judgment that the source is unreliable, and it is not a claim-confidence
+weight. Spec 0071 / #90 must not read this table as scorer input, and must not
+map **F** or **6** to `0.000` in the weakest-link minimum. Spec 0071 maps judged
+grades **A–E** and **1–5** only. Unjudged **F** and **6** stay omitted, not
+`0.00`, and do not force low. #90 still stores the Admiralty letter and the
+credibility integer as the trust signal.
 
-Credibility weights, if a later scorer needs a derived number:
-
-| Grade | suggested weight |
-| --- | --- |
-| 1 | `1.000` |
-| 2 | `0.800` |
-| 3 | `0.600` |
-| 4 | `0.400` |
-| 5 | `0.200` |
-| 6 | `0.000` |
-
-Those weights are derived. The stored credibility remains the integer grade.
+There is no credibility-to-`0–1` weight table in this spec. Credibility stays
+the integer grade **1–6**. Spec 0071 owns the claim-confidence weights for
+judged credibility **1–5**. Grade **6** stays unjudged and is omitted.
 
 ### 4.5 `fetch_records` snapshot columns
 
@@ -510,7 +510,8 @@ Same prefix convention as spec 0022:
       `reliability_score`, `reliability_grade`, credibility fields, rationales, and
       assessment ids.
 - [ ] Unit tests cover the grade→score mapping, including F → `0.000` and A →
-      `1.000`.
+      `1.000`. That mapping is the derived `sources.reliability_score` only.
+      Tests must not treat `0.000` as a #90 scorer input for F or 6.
 - [ ] Implementation updates `data-model.md`, `SYSTEM_DESIGN.md` §4.1, and spec 0001
       as in §3.9.
 - [ ] Lint, typecheck, and tests pass. Engine tests do not write the live Memgraph
@@ -534,8 +535,10 @@ Same prefix convention as spec 0022:
 - **#90 stores only a blended weight** — `TrustInputs` requires grades, ids,
   rationales, and the default flags; #90 must keep them in its audit payload.
 - **F/6 treated as a judged fail** — F and 6 mean cannot be judged. #90 omits
-  them, forbids high, and does not force low. E and 5 stay the judged weak
-  grades. Default flags stay in the audit payload.
+  them, forbids high, and does not force low. It must not map F or 6 to
+  `0.000`. Derived `reliability_score` F → `0.000` is compatibility storage
+  only. E and 5 stay the judged weak grades. Default flags stay in the audit
+  payload.
 - **Public rating of named agencies** — public DTOs omit grades until a later
   publication decision.
 - **Queue sort mistaken for publication** — triage helper is read-only; P3 unchanged.
@@ -550,5 +553,6 @@ Deferred, not guessed here:
 
 - Whether public pages may later show Admiralty grades (needs a publication call).
 - Election `polling_unit_result` credibility, after #55.
-- #89 matcher details, and #90 composite weights beyond the derived tables in §4.4.
+- #89 matcher details, and #90 composite weights. Spec 0071 owns those weights
+  for judged grades. This spec does not publish a #90 weight for F or 6.
 - Operator UI for writing assessments (#102).
