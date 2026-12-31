@@ -202,8 +202,8 @@ Required repoints, in this order:
 Flag uniqueness on `main` is `uq_flags_open_rule_subject`: unique `(rule, subject_type, subject_id)` **where `status = 'open'`**. Dismissed and confirmed rows may share that triple. Spec 0017 sticky dismissal also blocks a new open flag when a row already has `dismissed` or `confirmed` for that `(rule, subject_type, subject_id)`. After repoint:
 
 - If the keeper already has an open flag for that rule, audit-delete the duplicate’s open flag.
-- If the keeper already has a `dismissed` or `confirmed` flag for that rule, audit-delete the duplicate’s open flag. Do not change the keeper’s dismissed or confirmed row.
-- Keep dismissed and confirmed rows from the duplicate. Do not change flag status or evidence on those rows.
+- If either row in the merge group has `dismissed` or `confirmed` for that rule, audit-delete any remaining `open` flag for that rule on the keeper. Keep the dismissed and confirmed rows. Do not change their status or evidence.
+- That covers both directions: keeper `dismissed` or `confirmed` plus duplicate `open`, and keeper `open` plus duplicate `dismissed` or `confirmed`.
 
 Review uniqueness on `main` is `uq_review_decisions_pending_subject`: unique `(subject_type, subject_id)` **where `decision = 'pending'`**. After repoint:
 
@@ -443,6 +443,7 @@ Each item maps to an automated test on a disposable pytest database, except the 
 - [ ] `provenance_edges`, `flags`, and `review_decisions` with `subject_type` `award` or `contract` that pointed at a deleted duplicate now point at the keeper, except rows removed by the open-flag, pending-review, or provenance de-dupe rules in §3.4. Those removals have audit rows.
 - [ ] Two open flags with the same `(rule, subject_type)` on keeper and duplicate leave one open flag on the keeper.
 - [ ] If the keeper already has a `dismissed` or `confirmed` flag for that rule, the duplicate open flag is audit-deleted. The keeper dismissed or confirmed row is unchanged.
+- [ ] If the keeper has an `open` flag for a rule and the duplicate has `dismissed` or `confirmed` for that rule, the keeper open flag is audit-deleted. The duplicate dismissed or confirmed row remains on the keeper id, with status and evidence unchanged.
 - [ ] Two pending review rows on keeper and duplicate leave one pending row on the keeper. Decided rows from both sides remain, now on the keeper id. No `decision` value changes. This criterion does not settle disagreeing decided reviews; that question stays open in §7.
 - [ ] Seed two awards in one group with different non-null `value_amount`. Upgrade fails. Both seed awards still exist. No unique index from this spec exists.
 - [ ] Seed two awards in one group with different non-null `place_lat`. Upgrade fails the same way.
@@ -469,7 +470,7 @@ Each item maps to an automated test on a disposable pytest database, except the 
 | Preflight aborts two contracts that should merge after award merge | Compare contract `award_id` only after award merge and `contracts.award_id` repoint. |
 | `LIKE` treats `_` or `%` in an `ocid` as a wildcard | Use `starts_with` for the `{ocid}:` prefix. |
 | A stored contract id with a foreign colon prefix is silently re-namespaced | Preflight and upgrade abort. Failed upgrade leaves seed rows unchanged. |
-| A duplicate open flag reopens a dismissed or confirmed keeper flag | Audit-delete the duplicate open flag. Leave the keeper decision unchanged. |
+| An open flag survives beside a dismissed or confirmed flag for the same rule | If either row in the merge group has `dismissed` or `confirmed`, audit-delete any remaining open flag for that rule on the keeper. Keep dismissed and confirmed rows unchanged. |
 | Merge drops archive `meta` keys | Shallow-merge duplicate `meta`. Abort on two different non-null values, except `source_kind` and `additional_supplier_names`. |
 | Archive-only keys land on a live keeper | Keep archive-only keys off a keeper whose `source_kind` becomes `live_portal`. |
 | Delete fails or orphans children | Repoint `payments`, `site_evidence`, provenance, flags, and reviews first. Both money and site-evidence FKs are `RESTRICT`. |
